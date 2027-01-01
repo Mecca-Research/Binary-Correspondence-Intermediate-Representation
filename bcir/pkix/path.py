@@ -132,7 +132,7 @@ class Verifier:
     def check(
         self, key: x509.PublicKey, alg_id: x509.AlgorithmId, message: bytes, signature: bytes
     ):
-        cache_key = (repr(key.key), key.kind, alg_id, message, signature)
+        cache_key = (repr(key.key), key.kind, key.name, key.pss, alg_id, message, signature)
         if cache_key in self.cache:
             return self.cache[cache_key]
         self.calls += 1
@@ -908,6 +908,16 @@ def _dns_matches(pattern: str, name: str) -> bool:
     return pattern == name
 
 
+def names(cert: Certificate, peer: GeneralName) -> bool:
+    """Whether a certificate names a peer, among its subjectAltNames of the same kind."""
+    sans = [n for n in (cert.subject_alt_names or ()) if n.kind == peer.kind]
+    if peer.kind == "dNSName":
+        return any(_dns_matches(n.value, peer.value) for n in sans)
+    if peer.kind == "rfc822Name":
+        return any(_email_within(peer.value, n.value) and "@" in n.value for n in sans)
+    return any(n.value == peer.value for n in sans)
+
+
 def _end_entity(cert: Certificate, role: Role) -> None:
     if role.purpose is not None and cert.ext_key_usage is not None:
         if role.purpose not in cert.ext_key_usage and ANY_EKU not in cert.ext_key_usage:
@@ -917,17 +927,8 @@ def _end_entity(cert: Certificate, role: Role) -> None:
     for bit in role.key_usage:
         if cert.key_usage is not None and bit not in cert.key_usage:
             raise PathError("key-usage", f"the end entity's key usage lacks {bit}")
-    if role.peer_name is not None:
-        want = role.peer_name
-        sans = [n for n in (cert.subject_alt_names or ()) if n.kind == want.kind]
-        if want.kind == "dNSName":
-            ok = any(_dns_matches(n.value, want.value) for n in sans)
-        elif want.kind == "rfc822Name":
-            ok = any(_email_within(want.value, n.value) and "@" in n.value for n in sans)
-        else:
-            ok = any(n.value == want.value for n in sans)
-        if not ok:
-            raise PathError("peer-name", f"the end entity does not name {want.text()}")
+    if role.peer_name is not None and not names(cert, role.peer_name):
+        raise PathError("peer-name", f"the end entity does not name {role.peer_name.text()}")
 
 
 def _aki_matches(cert: Certificate, issuer: Certificate) -> bool:

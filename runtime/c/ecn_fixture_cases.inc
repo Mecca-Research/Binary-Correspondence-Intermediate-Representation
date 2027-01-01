@@ -15,7 +15,7 @@ ECN_WRITES(reading, 48, "000000faff05",
 ECN_NO_ENCODING(reading, "i5 c1024 c0 a h0 g0: ", "#Load")
 ECN_NO_ENCODING(reading, "i5 c1 c0 a h0 a ", "#Load")
 ECN_REFUSES(reading, "292c01485124150000019ff6666f67", "#Load.sum")
-ECN_REFUSES(reading, "2b2c01495124150000019ff6666f67", "")
+ECN_REFUSES(reading, "2b2c01495124150000019ff6666f67", "#Load.celsius")
 ECN_REFUSES(reading, "000000feff05", "#Load")
 ECN_REFUSES(reading, "000000faff", "#Load.sum")
 ECN_CODEC(chain)
@@ -26,9 +26,9 @@ ECN_WRITES(chain, 32, "9d578c00",
     "h3 i3 a a j2 d1 i3 a a j1 c2748 i3 a a j0 c0 ",
     "h3 i3 d1\" c0\" j2 d1 i3 d1\" c2\" j1 c2748 i3 d0\" c3\" j0 c0 ")
 ECN_NO_ENCODING(chain, "h0 ", "#Load")
-ECN_NO_ENCODING(chain, "h1 i3 a a j1 c4096 ", "")
-ECN_REFUSES(chain, "30", "")
-ECN_REFUSES(chain, "f2", "")
+ECN_NO_ENCODING(chain, "h1 i3 a a j1 c4096 ", "#Load.*.what.large")
+ECN_REFUSES(chain, "30", "#Load.*.what")
+ECN_REFUSES(chain, "f2", "#Load.*.kind")
 ECN_CODEC(words)
 ECN_WRITES(words, 56, "3a34b232800000",
     "i3 d1 g4:116,105,100,101, g0: ",
@@ -36,10 +36,10 @@ ECN_WRITES(words, 56, "3a34b232800000",
 ECN_WRITES(words, 48, "8032b1310000",
     "i3 d0 g0: g3:101,98,98, ",
     "i3 d0 g0: g3:101,98,98, ")
-ECN_NO_ENCODING(words, "i3 d1 g1:8364, g0: ", "")
+ECN_NO_ENCODING(words, "i3 d1 g1:8364, g0: ", "#Load.first")
 ECN_NO_ENCODING(words, "i3 d1 g1:0, g0: ", "#Load.first")
 ECN_REFUSES(words, "3a34", "#Load.first")
-ECN_REFUSES(words, "", "")
+ECN_REFUSES(words, "", "#Load.quiet")
 ECN_CODEC(marks)
 ECN_WRITES(marks, 24, "3e885f",
     "i2 h2 j0 c1000 j1 c5 b ",
@@ -61,7 +61,7 @@ ECN_WRITES(digits, 24, "a205f0",
     "c-205 ",
     "c-205 ")
 ECN_NO_ENCODING(digits, "c100000 ", "#Load")
-ECN_REFUSES(digits, "b0", "")
+ECN_REFUSES(digits, "b0", "#Load")
 ECN_REFUSES(digits, "0971f0", "#Load")
 ECN_REFUSES(digits, "a005f0", "#Load")
 ECN_CODEC(codes)
@@ -97,11 +97,11 @@ ECN_WRITES(frame, 88, "0600010002ffff7e7e0565",
 ECN_WRITES(frame, 40, "00d202ef8d",
     "i3 a h0 a ",
     "i3 c0\" h0 a ")
-ECN_NO_ENCODING(frame, "i3 a h1 c65536 a ", "")
+ECN_NO_ENCODING(frame, "i3 a h1 c65536 a ", "#Load.words.*")
 ECN_REFUSES(frame, "0200010000", "#Load.sum")
 ECN_REFUSES(frame, "01", "#Load.words")
 ECN_REFUSES(frame, "00d202ef8c", "#Load.sum")
-ECN_REFUSES(frame, "0100d202ef8d", "")
+ECN_REFUSES(frame, "0100d202ef8d", "#Load.words.*")
 ECN_CODEC(places)
 ECN_WRITES(places, 40, "154e45bb80",
     "i4 a a g2:78,69, c3000 ",
@@ -134,10 +134,10 @@ ECN_WRITES(tree, 120, "df8180bfb500ec00002cc0c041c000",
 ECN_WRITES(tree, 40, "1a160480c0",
     "i5 g4:99,97,102,101, a a e9:0180 h0 ",
     "i5 g4:99,97,102,101, c5' a e9:0180 h0 ")
-ECN_NO_ENCODING(tree, "i5 g0: a a e0: h0 ", "")
-ECN_NO_ENCODING(tree, "i5 g2:111,120, a a e0: h0 ", "")
-ECN_REFUSES(tree, "df8180bf", "")
-ECN_REFUSES(tree, "df8180bfb500ec01002cc0c041c000", "")
+ECN_NO_ENCODING(tree, "i5 g0: a a e0: h0 ", "#Load")
+ECN_NO_ENCODING(tree, "i5 g2:111,120, a a e0: h0 ", "#Load")
+ECN_REFUSES(tree, "df8180bf", "#Load")
+ECN_REFUSES(tree, "df8180bfb500ec01002cc0c041c000", "#Load")
 ECN_CODEC(parcel)
 ECN_WRITES(parcel, 24, "296400",
     "i2 c2 i2 c300 d1 ",
@@ -157,7 +157,7 @@ ECN_WRITES(orders, 16, "c2e0",
     "i3 j2 b i1 d1 f1:2e ")
 ECN_NO_ENCODING(orders, "i3 j0 c4 i1 d1 f1:21 ", "#Load.shade")
 ECN_REFUSES(orders, "f3f0", "#Load.shade")
-ECN_REFUSES(orders, "80", "")
+ECN_REFUSES(orders, "80", "#Load.plain.held")
 ECN_CODEC(listed)
 ECN_WRITES(listed, 8, "2a",
     "g3:114,101,100, ",
@@ -205,7 +205,7 @@ ECN_NO_ENCODING(told, "i8 e4:10 c4 c2 j0 d1 a a h1 i2 c7 c3 a ", "#Load.number")
 ECN_NO_ENCODING(told, "i8 e4:10 c5 c1 j0 d1 a a h1 i2 c7 c3 a ", "#Load.what")
 ECN_NO_ENCODING(told, "i8 e4:10 c4 c1 j0 d1 a a h1 i2 c7 c2 a ", "#Load.list")
 ECN_NO_ENCODING(told, "i8 e4:10 c4 c1 j0 d1 a c1 h1 i2 c7 c3 a ", "#Load.tail")
-ECN_REFUSES(told, "1997c0", "")
+ECN_REFUSES(told, "1997c0", "#Load")
 ECN_REFUSES(told, "0987c0", "#Load.number")
 ECN_REFUSES(told, "6a6ca99170", "#Load.number")
 ECN_CODEC(halves)
@@ -215,7 +215,7 @@ ECN_WRITES(halves, 48, "214384c2298f",
 ECN_WRITES(halves, 48, "0000ffff010e",
     "i5 c0 c65535 c20 d0 d0 ",
     "i5 c0 c65535 c20 d0 d0 ")
-ECN_NO_ENCODING(halves, "i5 c0 c0 c21 d0 d0 ", "")
+ECN_NO_ENCODING(halves, "i5 c0 c0 c21 d0 d0 ", "#Load.tenth")
 ECN_REFUSES(halves, "214384c2a98f", "#Load.tenth")
 ECN_REFUSES(halves, "214384c229", "#Load.sign")
 ECN_CODEC(grid)
@@ -226,7 +226,7 @@ ECN_WRITES(grid, 32, "1ab34fe0",
     "i5 c0 a a a h1 c15 ",
     "i5 c0 a c1\" c4\" h1 c15 ")
 ECN_NO_ENCODING(grid, "i5 c0 a a a h0 ", "#Load.list")
-ECN_NO_ENCODING(grid, "i5 c0 a a a h15 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 ", "")
+ECN_NO_ENCODING(grid, "i5 c0 a a a h15 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 c1 ", "#Load.size")
 ECN_REFUSES(grid, "bab54e24", "#Load.list")
 ECN_REFUSES(grid, "bab50e2460", "#Load.list")
 ECN_CODEC(fields)
@@ -236,9 +236,9 @@ ECN_WRITES(fields, 16, "6344",
 ECN_WRITES(fields, 24, "080a10",
     "i3 c1 a c70 ",
     "i3 c1 i2' c1 c2 c70 ")
-ECN_NO_ENCODING(fields, "i3 c2 a c0 ", "")
+ECN_NO_ENCODING(fields, "i3 c2 a c0 ", "#Load.kind")
 ECN_REFUSES(fields, "880a10", "#Load")
-ECN_REFUSES(fields, "38", "")
+ECN_REFUSES(fields, "38", "#Load.kind")
 ECN_CODEC(sign)
 ECN_WRITES(sign, 72, "181b28bab0bc901980",
     "i2 a g6:81,117,97,121,32,51, ",
@@ -249,11 +249,11 @@ ECN_WRITES(sign, 32, "98184848",
 ECN_WRITES(sign, 48, "98190a5a5b80",
     "i2 i2 a c41 g2:105,110, ",
     "i2 i2 c3' c41 g2:105,110, ")
-ECN_NO_ENCODING(sign, "i2 i2 c8 c9 g0: ", "")
+ECN_NO_ENCODING(sign, "i2 i2 c8 c9 g0: ", "#Load.lamp")
 ECN_NO_ENCODING(sign, "i2 a g100:120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,"
     "120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,12"
     "0,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,"
     "120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120,120, ", "#Load.text")
-ECN_REFUSES(sign, "189d00", "")
+ECN_REFUSES(sign, "189d00", "#Load.text")
 ECN_REFUSES(sign, "181b28ba", "#Load.text")
 ECN_REFUSES(sign, "1818c13f80", "#Load")

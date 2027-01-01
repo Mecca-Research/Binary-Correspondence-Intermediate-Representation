@@ -116,6 +116,86 @@ GURMUKHI = Repertoire(
     5611,
 )
 
+GUJARATI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1",
+    "e9bf337888172a18e8f47062277a273485495c5bc7d24ba713ba88b1fc71a6b5",
+    "679112f860bdb3adc57df5506e506271524a91389ff2bad9edd1e3d9e3b8d20d",
+    "e0cd8f4b14cd6e6a86bf5e4f19bc83ce937a8062f260de829c7afd43ef3d698f",
+    5702,
+)
+
+ODIA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-v1",
+    "14e09a7a713b5634a3b10ea55c993e60d049a3fca62058e45b45b2fc75e00067",
+    "1b6eb0e53040853df7c72f53fc06a0979cf5c8d9f1fedea21a5716ab6751058c",
+    "e368bef4fffc061eed7e5ac11f9d572c0259153332e76ce87cb053f71305ecf4",
+    5793,
+)
+
+TAMIL = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-v1",
+    "c3538254d94841347ae52e33800979136441f350a54a6539f0c084e1f8f96c05",
+    "8356c828c329d89d97692e98ff3a0206d4ee2ad2a1f1a2f01ea1726d589237ef",
+    "a224279f34020a73d29b0e019c9b4c419fd56200b7598110f3ffa8ffd49e9797",
+    5865,
+)
+
+TELUGU = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-v1",
+    "2a6dad3b16be859b07e99aa99de8a2c0f891d9572575fbc484c30660086df53d",
+    "35372288ee17e2f146c70839f69badff24bfe837637aa01b3f8595ac4472b657",
+    "2c646dafc1179ec04fe4a3eca0f249b542e8a365d25c9f062bd61c435141600c",
+    5966,
+)
+
+KANNADA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-v1",
+    "41ba48395f3e75231552ff0addb7b5988aaa10267fec5a1c490cc6742bca9401",
+    "98168bc5c5478aced2db60ca1157dd68af36dddb8ec6dc158484313307f93ef6",
+    "6f122181c3759379392b233ea119e654688a44b3f53ed5c90eabb7da653b6aa0",
+    6058,
+)
+
+MALAYALAM = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-v1",
+    "e3cfb13698cbb68044c09ec5ca6e0195ed2e1e160ef0e757610ef12807e1e1ef",
+    "eb0dfb90d5d23b06242e0ed8b32cdb8e0461d8d293405ee6b84a280e826e7f30",
+    "4c17c27ed733629c9fb01b380922c24557424c3cfacc1526a38a02fedd98962c",
+    6176,
+)
+
+SINHALA = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-v1",
+    "a5bd0b5916e233e13f9f3a8ab9279eb357a8b4f52082c7910af113c3ca5234db",
+    "7403703d5235ad6f0082cab76296c889886e19e7b1e31d4ea29b90f982b0b2ed",
+    "ea41a6c3a7e256cd1846255af41534c606027d6aa9b26ecf14fc10603fc805f0",
+    6287,
+)
+
+THAI = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-v1",
+    "3c205ee96e659ad4bee8c4ecc698d941d24522bf0414c3aa6c659dff6f07250b",
+    "841cce8a568e0cf168b86dad33a0251e9b2e8a3fb53c9bc7360ef17557ce0453",
+    "31e366c3aad8c2e79c0aa69811d3e18f8a6cf1e05b5af508fc7cdd4e32d145d8",
+    6374,
+)
+
+LAO = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-v1",
+    "47dac33bad4a7b4dde4ff8a29266c8410e670310537f9fe927f756ecf4a983cb",
+    "81c735fbe0fa0e70c6a2674b9a2a0e6e8886c5b58807e5e0118ef145fa8522de",
+    "8f013c9ed1e2c1662bdd42e820905403c10352fd7ab3a5d73554058ba38c9728",
+    6457,
+)
+
+TIBETAN = Repertoire(
+    "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1",
+    "4c184f4e4ba3051f2c80e427a655aa608f528bed7adc26554093bfa9ef3245d4",
+    "1aba2da2924d13c6486b981cba7b958555af10548f8d5369d08f0e67211097a9",
+    "de7105e94546eff569ac1fcfb8e3f83f53a796f58fbb767ae4e776861b8208c5",
+    6668,
+)
+
 REPERTOIRES = (
     LATIN,
     GREEK,
@@ -130,6 +210,16 @@ REPERTOIRES = (
     DEVANAGARI,
     BENGALI,
     GURMUKHI,
+    GUJARATI,
+    ODIA,
+    TAMIL,
+    TELUGU,
+    KANNADA,
+    MALAYALAM,
+    SINHALA,
+    THAI,
+    LAO,
+    TIBETAN,
 )
 
 
@@ -138,3 +228,17 @@ def pinned(digest: str) -> Repertoire:
         if digest == item.generation:
             return item
     raise ValueError("unsupported Unicode generation")
+
+
+# Read-only storage qualification. Keep the 23 language experiments frozen.
+HANGUL_STORAGE = Repertoire(
+    "hangul-storage-v1",
+    "a1a79305c214b9dd09c8b4c4adc7619921706cee7becd1f2f878dbf1f2e9efc0",
+    "03cb848abc1f861a4794941de2c15c8fe21a38fd09310c1b68c56980f717530e",
+    "fc81f454d2a9e377af6f272659a4f7029a45327a00063b161a99faf034f020d0",
+    18291,
+)
+
+
+def catalog_pin(digest: str) -> Repertoire:
+    return HANGUL_STORAGE if digest == HANGUL_STORAGE.generation else pinned(digest)

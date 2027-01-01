@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "lao"
+  ],
+  "faults": [
+    {
+      "expects": "lao",
+      "label": "wrong Lao block identifier",
+      "new": "(32,), LAO_ADDITIONS",
+      "old": "(33,), LAO_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "lao",
+      "label": "mistag Lao HO NO",
+      "new": "\"script\": \"Thai\" if record.code_point == 0xEDC else record.script,",
+      "old": "\"script\": record.script,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "lao",
+      "label": "change Lao zero",
+      "new": "\"numeric_num\": 1 if record.code_point == 0xED0 else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "lao",
+      "label": "leave Lao tones ahead of lower vowels",
+      "new": "key=lambda p: 1 if p == 0xEC8 else self.combining[p]",
+      "old": "key=self.combining.__getitem__",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "lao",
+      "label": "skip preposed vowel contractions",
+      "new": "while probe != \"\u0ec4\" and probe in prefixes and",
+      "old": "while probe in prefixes and",
+      "path": "training/tools/unicode/collate.py"
+    }
+  ]
+}

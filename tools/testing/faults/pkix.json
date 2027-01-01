@@ -17,7 +17,8 @@
   "bcir.tests.test_pkix:test_a_pem_text_is_read_by_rfc_7468",
   "bcir.tests.test_pkix:test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
   "bcir.tests.test_pkix:test_a_policy_is_one_node_whatever_it_stands_under",
-  "bcir.tests.test_pkix:test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has"
+  "bcir.tests.test_pkix:test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has",
+  "bcir.tests.test_pkix:test_a_key_for_rsassa_pss_verifies_nothing_else"
  ],
  "faults": [
   {
@@ -565,6 +566,76 @@
    "new": "            for c in pool.certificates\n",
    "expects": "test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has",
    "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-43 a signature of another kind by a key for RSASSA-PSS alone",
+   "old": "        if key.name == \"rsa-pss\" and sig.family != \"rsa-pss\":\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-44 an RSASSA-PSS signature by another digest than its key's",
+   "old": "(sig.digest != key.pss[0] or sig.salt_length < key.pss[1])",
+   "new": "sig.salt_length < key.pss[1]",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-45 an RSASSA-PSS signature by a shorter salt than its key's",
+   "old": "(sig.digest != key.pss[0] or sig.salt_length < key.pss[1])",
+   "new": "sig.digest != key.pss[0]",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-46 an RSASSA-PSS signature by a longer salt than its key's refused",
+   "old": "sig.salt_length < key.pss[1]",
+   "new": "sig.salt_length != key.pss[1]",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-47 an RSASSA-PSS key's parameters not read",
+   "old": "        pss = _pss(alg.parameters) if limited and alg.parameters is not None else None\n",
+   "new": "        pss = None\n",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-48 one verdict on a signature for an RSA key under both algorithms",
+   "old": "key.kind, key.name, key.pss, alg_id",
+   "new": "key.kind, key.pss, alg_id",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-49 one verdict on a signature for an RSASSA-PSS key with and without parameters",
+   "old": "key.kind, key.name, key.pss, alg_id",
+   "new": "key.kind, key.name, alg_id",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-50 a key for RSASSA-PSS alone whose certificate is not for signatures",
+   "old": "            if not cert.key_usage & signs:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-51 a CA's key for RSASSA-PSS held to an end entity's usages",
+   "old": "            signs = _SIGNING_ONLY if cert.ca else {\"digitalSignature\", \"nonRepudiation\"}\n",
+   "new": "            signs = {\"digitalSignature\", \"nonRepudiation\"}\n",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-52 an end entity's key for RSASSA-PSS taken by a CA's usages",
+   "old": "            signs = _SIGNING_ONLY if cert.ca else {\"digitalSignature\", \"nonRepudiation\"}\n",
+   "new": "            signs = _SIGNING_ONLY\n",
+   "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
+   "path": "bcir/pkix/x509.py"
   }
  ]
 }

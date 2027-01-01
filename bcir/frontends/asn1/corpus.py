@@ -571,9 +571,9 @@ def census(
     from .lexer import Asn1SyntaxError
     from .lower import (
         Asn1SemanticError,
+        Links,
         SiblingRefused,
         all_run,
-        denoted,
         identifier,
         lower,
         sibling_lowerers,
@@ -598,15 +598,24 @@ def census(
     identifiers = {key: identifier(node.oid) for key, node in nodes.items()}
     renamed: dict[str, list[str]] = {}
 
-    def resolve(key: str, item) -> str | None:
-        """The module an IMPORTS list of `key` takes from (`denoted`); by its name, the one in the
-        importing module's own source first, then in the latest source that carries one."""
-        name = item.module
+    def named(key: str, name: str) -> str | None:
+        """The module that `name` means in `key`: the one in its own source first, then in the latest source
+        that carries one."""
         carrying = [key.split("/", 1)[0], *reversed(sources)]
-        named = next((f"{s}/{name}" for s in carrying if f"{s}/{name}" in by_key), None)
-        found = denoted(item, identifiers, named, key)
-        if found in nodes and nodes[found].name != name:
-            renamed.setdefault(key, []).append(f"{name} -> {found}")
+        return next((f"{s}/{name}" for s in carrying if f"{s}/{name}" in by_key), None)
+
+    def near(key: str, other: str) -> tuple:
+        """How near to `key` a module is, by where a name is sought (`named`)."""
+        source = other.split("/", 1)[0]
+        return source == key.split("/", 1)[0], sources.index(source) if source in sources else -1
+
+    links = Links(nodes, identifiers, named, near)
+
+    def resolve(key: str, item) -> str | None:
+        """The module an IMPORTS list of `key` takes from, and a note where that has another name."""
+        found = links.taken(key, item)
+        if found in nodes and nodes[found].name != item.module:
+            renamed.setdefault(key, []).append(f"{item.module} -> {found}")
         return found
 
     def taken_from(node) -> list:
@@ -683,6 +692,7 @@ def census(
     def run(key: str, lowerer=None) -> None:
         def lowering() -> None:
             made = lowerer.run() if lowerer is not None else lower(nodes[key], imports_of(key))
+            links.hold(key, made)
             digest = inventory_digest(made)
             lowered[key] = made
             rows[key] = {

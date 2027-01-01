@@ -76,11 +76,12 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   one, `identity.py`; a refusal that shows a value cuts it, `value_shown`, as `bcir/refusals.py` does outside ASN.1. X.692's codec is
   `ecn_notation.py`, `ecn_defined.py`, `ecn_generated.py`, `ecn_structure.py` and `ecn_spec.py` for what a specification
   says, `ecn_plan.py` for what it decides, `ecn_codec.py`, `ecn_builtin.py`, `ecn_mappings.py`, `ecn_transforms.py` and `cer.py`
-  for the bits; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their kin, writes only, and stays until
-  `bcir/net/packets.py`, `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
+  for the bits, and `bcir/net/packets.py` runs on it; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their
+  kin, writes only, and stays until `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
   outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
-  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`.
+  `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,
+  and one that moves a verdict on asn1c's compiler tests, or its words, `--exam DIR --update`, with a clause for each verdict that is not asn1c's.
   3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
   `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the

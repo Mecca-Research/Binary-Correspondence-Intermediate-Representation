@@ -97,7 +97,7 @@
     },
     "bcir_unicode": {
       "class": "freestanding_core",
-      "sources": ["bcir_unicode.c", "bcir_uc_segment.c", "bcir_uc_catalog.c", "bcir_uc_source.c", "bcir_uc_idna.c", "bcir_uc_bpe.c"],
+      "sources": ["bcir_unicode.c", "bcir_uc_segment.c", "bcir_uc_catalog.c", "bcir_uc_source.c", "bcir_uc_idna.c", "bcir_uc_bpe.c", "bcir_uc_text.c"],
       "libraries": ["bcir_asn1", "bcir_base"]
     },
     "bcir_devman": {
@@ -618,7 +618,7 @@
     "bcir_asn1_streampack.c", "bcir_per.c", "bcir_per_plan.c", "bcir_oer.c", "bcir_xer.c", "bcir_jer.c",
     "bcir_emit.c", "bcir_sp_listing.c", "bcir_ab_listing.c", "bcir_etl.c", "bcir_rng.c",
     "bcir_digest_hw.c", "bcir_tokload.c", "bcir_dma.c", "bcir_serve.c",
-    "bcir_unicode.c", "bcir_uc_segment.c", "bcir_uc_catalog.c", "bcir_uc_source.c", "bcir_uc_idna.c", "bcir_uc_bpe.c",
+    "bcir_unicode.c", "bcir_uc_segment.c", "bcir_uc_catalog.c", "bcir_uc_source.c", "bcir_uc_idna.c", "bcir_uc_bpe.c", "bcir_uc_text.c",
     "bcir_devman.c", "bcir_prom.c", "bcir_redfish.c", "bcir_ecn.c", "bcir_ecn_codec.c"
   ]
 }

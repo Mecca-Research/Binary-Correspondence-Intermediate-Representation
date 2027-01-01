@@ -701,6 +701,18 @@ def test_the_cpp_census_finds_an_imported_name_where_the_oracle_does():
     assert seen.get("compiled", 0) >= 1000 and seen.get("refused", 0) >= 24, seen
 
 
+def test_the_cpp_census_identifies_a_module_as_the_oracle_does():
+    """What IMPORTS identifies a module by (X.680 13.9, 13.11, 13.16 e): arcs, or a value that the module assigns or takes
+    from another, and of two modules with one identifier which is meant."""
+    exe = _build()
+    if exe is None:
+        return
+    seen = _parity(exe, lf.identified_sets())
+    assert seen.get("compiled", 0) >= 500 and seen.get("refused", 0) >= 30, seen
+    absent = [(lf.identified(*case[:2]), None) for case in lf.IDENTIFIED_BY_ABSENT]
+    assert _parity(exe, absent, absent=True).get("refused", 0) == 2
+
+
 def test_the_cpp_census_reads_a_class_field_type_where_the_class_is_written():
     """S1AP's shape: an object set of a class whose value fields' types only the class's own module imports, censused
     whole and with that type renamed away, so both the compiled rows and the refusals are the oracle's: the class's

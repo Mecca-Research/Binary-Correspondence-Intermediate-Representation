@@ -206,8 +206,178 @@ GURMUKHI = (
 GURMUKHI_DIGITS = str.maketrans("0123456789", "੦੧੨੩੪੫੬੭੮੯")
 
 
+# Natural names and labels, then two spelling controls with nukta
+# on opposite sides of virama. The capture retains its original order.
+GUJARATI = (
+    ("સુરત", "સુરત"),
+    ("અમદાવાદ", "અમદાવાદ"),
+    ("વડોદરા", "વડોદરા"),
+    ("શાળા", "શાળા"),
+    ("કૉલેજ", "કૉલેજ"),
+    ("શ્રી", "શ્રી"),
+    ("ક\u0acd\u0abcષ", "ક\u0abc\u0acdષ"),
+    ("જ\u0abc\u0acdઞ", "જ\u0acd\u0abcઞ"),
+)
+GUJARATI_DIGITS = str.maketrans("0123456789", "૦૧૨૩૪૫૬૭૮૯")
+
+
+# All three split vowels and both excluded nukta letters, in opposite
+# capture/query directions. The last label tests mark order in a conjunct.
+ODIA = (
+    ("ବୈଠକ", "ବୈଠକ"),
+    ("ଗୋପାଳ", "ଗୋପାଳ"),
+    ("ନୌକା", "ନୌକା"),
+    ("ଓଡ଼ିଆ", "ଓଡ଼ିଆ"),
+    ("ଆଷାଢ଼", "ଆଷାଢ଼"),
+    ("କ୍ଷେତ୍ର", "କ୍ଷେତ୍ର"),
+    ("ଶ୍ରୀ", "ଶ୍ରୀ"),
+    ("କ\u0b4d\u0b3cଷ", "କ\u0b3c\u0b4dଷ"),
+)
+ODIA_DIGITS = str.maketrans("0123456789", "୦୧୨୩୪୫୬୭୮୯")
+
+
+# Exercise independent AU and the three two-part vowel signs in
+# both capture/query directions. Preserve the original source bytes.
+TAMIL = (
+    ("ஔவை", "ஔவை"),
+    ("கொடி", "கொடி"),
+    ("கோவை", "கோவை"),
+    ("கௌரி", "கௌரி"),
+    ("ஔடதம்", "ஔடதம்"),
+    ("மொழி", "மொழி"),
+    ("தோட்டம்", "தோட்டம்"),
+    ("மௌனம்", "மௌனம்"),
+)
+TAMIL_DIGITS = str.maketrans("0123456789", "௦௧௨௩௪௫௬௭௮௯")
+
+
+# Use both spellings of Telugu AI in each direction. Captures retain
+# the original bytes even when the query uses the other spelling.
+TELUGU = (
+    ("చైత్రం", "చైత్రం"),
+    ("శైలి", "శైలి"),
+    ("మైత్రి", "మైత్రి"),
+    ("వైశాఖం", "వైశాఖం"),
+    ("రైతు", "రైతు"),
+    ("వైద్యం", "వైద్యం"),
+    ("కైలాసం", "కైలాసం"),
+    ("సైన్యం", "సైన్యం"),
+)
+TELUGU_DIGITS = str.maketrans("0123456789", "౦౧౨౩౪౫౬౭౮౯")
+
+
+# Exercise all five Kannada vowel compositions. OO can be written
+# with one, two or three signs. Keep the actual bytes in each capture.
+KANNADA = (
+    ("ಕೀರ್ತಿ", "ಕೀರ್ತಿ"),
+    ("ಸೇತುವೆ", "ಸೇತುವೆ"),
+    ("ಮೈಸೂರು", "ಮೈಸೂರು"),
+    ("ಕೊಡಗು", "ಕೊಡಗು"),
+    ("ಕೋಲಾರ", "ಕೋಲಾರ"),
+    ("ಕೋಣೆ", "ಕೋಣೆ"),
+    ("ತೋಟ", "ತೋಟ"),
+    ("ಕೋಳಿ", "ಕೋಳಿ"),
+)
+KANNADA_DIGITS = str.maketrans("0123456789", "೦೧೨೩೪೫೬೭೮೯")
+
+
+# Keep the captured O, OO and AU spellings. A single AU length mark and
+# atomic chillus remain distinct from superficially similar sequences.
+MALAYALAM = (
+    ("കൊച്ചി", "കൊച്ചി"),
+    ("കോട്ടയം", "കോട്ടയം"),
+    ("കൌതുകം", "കൌതുകം"),
+    ("കൊല്ലം", "കൊല്ലം"),
+    ("ലോകം", "ലോകം"),
+    ("തോണി", "തോണി"),
+    ("കൊടുങ്ങല്ലൂർ", "കൊടുങ്ങല്ലൂർ"),
+    ("കോഴിക്കോട്", "കോഴിക്കോട്"),
+)
+MALAYALAM_DIGITS = str.maketrans("0123456789", "൦൧൨൩൪൫൬൭൮൯")
+
+
+# The prompt and the captured field deliberately use different
+# canonical spellings. Preserve the captured bytes for citations.
+SINHALA = (
+    ("කොළඹ", "කොළඹ"),
+    ("කෝට්ටේ", "කෝට්ටේ"),
+    ("මාතලේ", "මාතලේ"),
+    ("කෞතුකාගාරය", "කෞතුකාගාරය"),
+    ("කොස්ගම", "කොස්ගම"),
+    ("හෝමාගම", "හෝමාගම"),
+    ("කෑගල්ල", "කෑගල්ල"),
+    ("මොරටුව", "මොරටුව"),
+)
+SINHALA_DIGITS = str.maketrans("0123456789", "෦෧෨෩෪෫෬෭෮෯")
+
+
+# Capture the first tone before its lower vowel. NFC restores the prompt
+# order. The SARA AM in the second place stays intact under NFC.
+THAI = (
+    ("ทุ่งสง", "ทุ่งสง"),
+    ("ลำปาง", "ลำปาง"),
+    ("เชียงใหม่", "เชียงใหม่"),
+    ("กรุงเทพ", "กรุงเทพ"),
+    ("ขอนแก่น", "ขอนแก่น"),
+    ("ภูเก็ต", "ภูเก็ต"),
+    ("ตรัง", "ตรัง"),
+    ("ระยอง", "ระยอง"),
+)
+THAI_DIGITS = str.maketrans("0123456789", "๐๑๒๓๔๕๖๗๘๙")
+
+
+# Capture the first tone before its lower vowel. NFC restores the prompt
+# order. The LAO VOWEL SIGN AM in the second place stays intact under NFC.
+LAO = (
+    ("ທຸ່ງໄຫຫີນ", "ທຸ່ງໄຫຫີນ"),
+    ("ຫຼວງນ້ຳທາ", "ຫຼວງນ້ຳທາ"),
+    ("ວຽງຈັນ", "ວຽງຈັນ"),
+    ("ຫຼວງພະບາງ", "ຫຼວງພະບາງ"),
+    ("ປາກເຊ", "ປາກເຊ"),
+    ("ສະຫວັນນະເຂດ", "ສະຫວັນນະເຂດ"),
+    ("ວັງວຽງ", "ວັງວຽງ"),
+    ("ທ່າແຂກ", "ທ່າແຂກ"),
+)
+LAO_DIGITS = str.maketrans("0123456789", "໐໑໒໓໔໕໖໗໘໙")
+
+
+# DHA is a canonical composition exclusion. Keep the source scalar
+# in the capture while asking with DA and SUBJOINED HA in the prompt.
+TIBETAN = (
+    ("དྷ་རམ་ས་ལ", "དྷ་རམ་ས་ལ"),
+    ("ལྷ་ས", "ལྷ་ས"),
+    ("གཞིས་ཀ་རྩེ", "གཞིས་ཀ་རྩེ"),
+    ("རྒྱལ་རྩེ", "རྒྱལ་རྩེ"),
+    ("སྐྱིད་གྲོང", "སྐྱིད་གྲོང"),
+    ("རྩེ་ཐང", "རྩེ་ཐང"),
+    ("ཆབ་མདོ", "ཆབ་མདོ"),
+    ("ནག་ཆུ", "ནག་ཆུ"),
+)
+TIBETAN_DIGITS = str.maketrans("0123456789", "༠༡༢༣༤༥༦༧༨༩")
+
+
 def _suffix(language, i):
     label = f"{i:02}"
+    if language == "Tibetan":
+        return label.translate(TIBETAN_DIGITS)
+    if language == "Lao":
+        return label.translate(LAO_DIGITS)
+    if language == "Thai":
+        return label.translate(THAI_DIGITS)
+    if language == "Sinhala":
+        return label.translate(SINHALA_DIGITS)
+    if language == "Malayalam":
+        return label.translate(MALAYALAM_DIGITS)
+    if language == "Kannada":
+        return label.translate(KANNADA_DIGITS)
+    if language == "Telugu":
+        return label.translate(TELUGU_DIGITS)
+    if language == "Tamil":
+        return label.translate(TAMIL_DIGITS)
+    if language == "Odia":
+        return label.translate(ODIA_DIGITS)
+    if language == "Gujarati":
+        return label.translate(GUJARATI_DIGITS)
     if language == "Gurmukhi":
         return label.translate(GURMUKHI_DIGITS)
     if language == "Bengali":
@@ -265,6 +435,36 @@ def _fields(language, i):
     if language == "Gurmukhi":
         name, prompt = GURMUKHI[i // 2]
         return name + suffix, prompt + suffix, "ਸ਼ਹਿਰ", "ਜ਼ਿਲ੍ਹਾ", ("ਸੂਰਜ", "ਚੰਦ")
+    if language == "Gujarati":
+        name, prompt = GUJARATI[i // 2]
+        return name + suffix, prompt + suffix, "શહેર", "જિલ્લો", ("સૂર્ય", "ચંદ્ર")
+    if language == "Odia":
+        name, prompt = ODIA[i // 2]
+        return name + suffix, prompt + suffix, "ସହର", "ଜିଲ୍ଲା", ("ସୂର୍ଯ୍ୟ", "ଚନ୍ଦ୍ର")
+    if language == "Tamil":
+        name, prompt = TAMIL[i // 2]
+        return name + suffix, prompt + suffix, "நகரம்", "மாவட்டம்", ("சூரியன்", "நிலா")
+    if language == "Telugu":
+        name, prompt = TELUGU[i // 2]
+        return name + suffix, prompt + suffix, "నగరం", "జిల్లా", ("సూర్యుడు", "చంద్రుడు")
+    if language == "Kannada":
+        name, prompt = KANNADA[i // 2]
+        return name + suffix, prompt + suffix, "ನಗರ", "ಜಿಲ್ಲೆ", ("ಸೂರ್ಯ", "ಚಂದ್ರ")
+    if language == "Malayalam":
+        name, prompt = MALAYALAM[i // 2]
+        return name + suffix, prompt + suffix, "നഗരം", "ജില്ല", ("സൂര്യൻ", "ചന്ദ്രൻ")
+    if language == "Sinhala":
+        name, prompt = SINHALA[i // 2]
+        return name + suffix, prompt + suffix, "නගරය", "දිස්ත්‍රික්කය", ("හිරු", "සඳ")
+    if language == "Thai":
+        name, prompt = THAI[i // 2]
+        return name + suffix, prompt + suffix, "เมือง", "จังหวัด", ("อาทิตย์", "จันทร์")
+    if language == "Lao":
+        name, prompt = LAO[i // 2]
+        return name + suffix, prompt + suffix, "ເມືອງ", "ແຂວງ", ("ແດດ", "ຝົນ")
+    if language == "Tibetan":
+        name, prompt = TIBETAN[i // 2]
+        return name + suffix, prompt + suffix, "གྲོང་ཁྱེར", "རྫོང", ("ཉི་མ", "ཆར་པ")
     raise ValueError("unknown transfer panel")
 
 

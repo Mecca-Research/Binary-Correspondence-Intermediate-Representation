@@ -1,0 +1,52 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "query-program"
+  ],
+  "faults": [
+    {
+      "expects": "query-program",
+      "label": "charge a further byte of mask storage",
+      "new": "memory = 1 + 2 * sum(elements)",
+      "old": "memory = 2 * sum(elements)",
+      "path": "bcir/kbcir/query.py"
+    },
+    {
+      "expects": "query-program",
+      "label": "admit lossy scores for a protected query",
+      "new": "q.fusion",
+      "old": "(q.protected or q.fusion)",
+      "path": "bcir/kbcir/query.py"
+    },
+    {
+      "expects": "query-program",
+      "label": "ignore hot lookup pressures",
+      "new": "return cost",
+      "old": "return cost.couple(tuple(256 + pressures.get(axis, 0) // 100 for axis in DIMS))",
+      "path": "bcir/kbcir/query.py"
+    },
+    {
+      "expects": "query-program",
+      "label": "skip seek in the hydrated program",
+      "new": "codes.append(4 if n == 3 else OPS.index(parts[1]) + 1)",
+      "old": "codes.append(OPS.index(parts[1]) + 1)",
+      "path": "bcir/gem/query.py"
+    },
+    {
+      "expects": "query-program",
+      "label": "lose the second Q15 distance in sum fusion",
+      "new": "d, i",
+      "old": "d + second[i], i",
+      "path": "bcir/gem/query.py"
+    },
+    {
+      "expects": "query-program",
+      "label": "score denied rows in the native query",
+      "new": "memset(mask, 1, rows);",
+      "old": "memcpy(mask, admission, rows);",
+      "path": "runtime/c/bcir_ai_kernels.c"
+    }
+  ]
+}

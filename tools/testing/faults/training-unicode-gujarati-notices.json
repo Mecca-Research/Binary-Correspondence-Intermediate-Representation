@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "gujarati-notices"
+  ],
+  "faults": [
+    {
+      "expects": "gujarati-notices",
+      "label": "read the abbreviation sign as a word",
+      "new": "",
+      "old": "\u0af0",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gujarati-notices",
+      "label": "remove nukta from words",
+      "new": "yield word.replace(\"\u0abc\", \"\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gujarati-notices",
+      "label": "equate candra O and O",
+      "new": "yield word.replace(\"\u0ac9\", \"\u0acb\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    },
+    {
+      "expects": "gujarati-notices",
+      "label": "collapse native and ASCII digits",
+      "new": "yield word.replace(\"\u0ae7\", \"1\").replace(\"\u0ae8\", \"2\")",
+      "old": "yield word",
+      "path": "training/tools/unicode/documents.py"
+    }
+  ]
+}

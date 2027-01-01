@@ -3761,6 +3761,55 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "            units += -(at + units * self.unit) % run.unit // self.unit\n",
    "new": "            units -= -(-(at + units * self.unit) % run.unit) // self.unit\n"
+  },
+  {
+   "label": "XE-1033 a refusal of a built-in rule names no element",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    if type(error) in (Asn1Error, EcnError) and not str(error).startswith(\"#\"):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XE-1034 nor does one of a transform or a mapping",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "    if type(error) in (Asn1Error, EcnError) and not",
+   "new": "    if type(error) in (Asn1Error,) and not"
+  },
+  {
+   "label": "XE-1035 a refusal names the elements around its own",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": " and not str(error).startswith(\"#\"):\n        error = EcnError(",
+   "new": ":\n        error = EcnError("
+  },
+  {
+   "label": "XE-1036 a field that cannot say a length is not named",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        return _placed(op, error)\n",
+   "new": "        return error\n"
+  },
+  {
+   "label": "XE-1037 an encoder's refusal leaves without its element",
+   "expects": "test_a_value_without_an_encoding_is_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            return self._bits_of(op, value, pos, way, spot, wanted)\n        except Asn1Error as error:\n            raise _placed(op, error) from None\n",
+   "new": "            return self._bits_of(op, value, pos, way, spot, wanted)\n"
+  },
+  {
+   "label": "XE-1038 a decoder's refusal leaves without its element",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "            value, after = op.decode(self, pos, end, way, spot)\n        except Asn1Error as error:\n            raise _placed(op, error) from None\n",
+   "new": "            value, after = op.decode(self, pos, end, way, spot)\n        except Asn1Error:\n            raise\n"
+  },
+  {
+   "label": "XE-1039 nor is the message named whose bits are no whole number of units",
+   "expects": "test_bits_that_are_no_encoding_are_refused",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "                    f\"{self.op.name}: {len(bits)} bits are no whole number of units (X.692 22.12.3.1)\"",
+   "new": "                    f\"{len(bits)} bits are no whole number of units (X.692 22.12.3.1)\""
   }
  ]
 }

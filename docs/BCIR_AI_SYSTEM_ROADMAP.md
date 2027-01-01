@@ -13,8 +13,8 @@
 > It is a companion roadmap in the repository's authority order. It changes no law (R1–R25), no
 > frozen ABI and no landed slice; every mechanism it names is either landed (with the slice that
 > landed it) or labeled proposed. [Master §3.1](BCIR_MASTER_ROADMAP.md)
-> schedules AIS-1 through AIS-4 after the first offline database and
-> model lookup gates. Later slices retain their driver prerequisites.
+> pairs AIS-1 through AIS-5 with Malayalam through Tibetan after the
+> offline database and model lookup gates. Later slices retain their driver prerequisites.
 
 ## 1. The answer in brief
 
@@ -91,13 +91,16 @@
 
 ## 3. The unified system
 
-### 3.1 One identity: the knowledge epoch (AIS-1, proposed)
+### 3.1 One identity: the knowledge epoch (AIS-1)
 
-For distributed memory, extend the proposal below with the source registry
-generation (including policy), selected revisions and derived catalog pins.
-Bind the request's principal, purpose, admission time and eligibility proof
-to the lookup receipt. Use these in cache isolation and recheck current
-authority at delivery. A historical epoch permits verification only.
+The [installed ASN.1 module](../bcir/asn1/BCIR-Knowledge.asn1) defines a
+bounded `KnowledgeEpochV1` and a detached `EpochCertificateV1`. The
+[scope binding](../bcir/kbcir/knowledge.py) and the [hosted lookup](../training/tools/unicode/LOOKUP.md#knowledge-epochs)
+share this record. The source registry generation includes policy. A
+second digest binds the selected revisions. The request-specific grant
+is bound separately to the evidence so access by one user never grants
+access to another. A historical proof permits verification only.
+
 The [source registry](../training/TRAINING_LANGREF.md#source-registry)
 supplies an offline input to this design. [Offline RAG](../training/tools/slm/SLM67_RESULTS.md)
 now checks captured revisions, byte spans and fresh authority on replay.
@@ -115,36 +118,48 @@ checks conjuncts and logical source bytes across eleven bindings.
 [Bengali](../training/tools/slm/UC9_BENGALI.md) checks two-part vowel signs,
 conjuncts and cited spans across twelve bindings. [Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md)
 tests virama, addak and Punjabi notice updates across thirteen bindings.
-Gujarati comes next.
-Cross-service epoch binding
-remains open for AIS-1.
+[Gujarati](../training/tools/slm/UC9_GUJARATI.md) tests mark order, conjuncts
+and Gujarati notice updates across fourteen bindings. [Odia](../training/tools/slm/UC9_ODIA.md)
+tests vowel composition, nukta and citations across fifteen bindings.
+[Tamil](../training/tools/slm/UC9_TAMIL.md)
+tests split vowels, pulli and original source spans across sixteen bindings.
+[Telugu](../training/tools/slm/UC9_TELUGU.md)
+tests split AI, conjuncts and source ranges across seventeen bindings.
+[Kannada](../training/tools/slm/UC9_KANNADA.md) checks recursive OO,
+virama and original byte ranges across eighteen profiles.
+[Malayalam](../training/tools/slm/UC9_MALAYALAM.md) repeats the comparison
+on nineteen profiles and binds two source revisions per profile as well
+as nine training runs.
 
-A **knowledge epoch** is one DER record binding the generations that every result in it read:
+The epoch pins Unicode, catalog generations, fingerprints and ID order,
+embedding definitions and codes, tokenizer, optional projection and
+checkpoint, the plan baseline and any registry and revision pair.
+The SHA-256 identity covers canonical DER. It excludes elapsed times.
+The detached representation preserves the original evidence bytes.
 
-```
-KnowledgeEpochV1 ::= SEQUENCE {
-  unicode      GenerationRef,     -- UC-3..8: version, profile, pins, schema and ordered rows bound to identity
-  catalogs     SEQUENCE OF GenerationRef,   -- the chunk table, the character table (UC-3), ...
-  sets         SEQUENCE OF SetRef,          -- embedding sets bound by ids-in-order
-  tokenizer    Digest,            -- bcir.byte_bpe.v2 (SLM-1)
-  projection   Digest OPTIONAL,   -- the frozen query projection (SLM-5)
-  checkpoint   GenerationRef OPTIONAL,      -- the model generation
-  planBaseline Digest             -- training/plans/baseline-v1.json's digest
-}
-```
+- **One epoch per certificate.** Selection, lookup, plan, TMSAO, training
+  stage, checkpoint, inference and action share the same certificate
+  shape. Verify the kind, scope, epoch, exact payload and any admission
+  against trusted inputs. The binding is an integrity check. A signed
+  artifact still needs its own signature verification.
+- **One epoch per plan.** Reject mixed reads before pricing. Only an
+  explicit migration may name both the old and destination epochs.
+- **Publish at quiescence.** The in-process publisher checks the prior
+  epoch and refuses activation while any reader holds a lease. Protected
+  delivery separately rechecks the live grant, revision and citation.
+  Interprocess publication and buffer leases belong to AIS-6 and AIS-7.
+- **Scope stability.** `ExecutionScopeV1.G.knowledgeEpoch` carries the
+  digest. Rebinding the same record is idempotent. Changing only the
+  epoch moves only G. The version and other components stay fixed.
 
-The ASN.1 sketch is illustrative; the module is UC-8's `BCIR-Unicode`, extended append-only, or
-the ABI document's choice at AIS-1. The rules:
-- **Every certificate binds an epoch.** A lookup envelope (SLM-4), a training-ledger stage, a
-  checkpoint, an inference record and an agent action each name the epoch digest.
-- **The epoch generalizes SLM-2's `generation` rule.** A plan reading two epochs is refused
-  unless the plan is a declared migration.
-- **Epochs change only at quiescent boundaries**, as every generation does today: artifacts
-  are immutable within a generation (the master roadmap's invariant 4).
-- **The epoch is declared in the scope identity.** `ExecutionScopeV1` (G0) already has a
-  generations component, `G` ("generations of hardware profile, calibration, firmware, driver,
-  model, artifacts"). The epoch digest goes there, so a TMSAO certificate states which data it
-  holds for. There is no new component and no new scope version.
+Use `knowledge_epoch=` on the exact schedule and selection solvers,
+`scope_for`, the measured-plan producer and dispatch and the three
+GEM certificate builders. A saved search frontier belongs to that
+epoch. Timing lookup and hardware attestation counts use a key over the
+workload and epoch. The scope still declares the workload in W and the
+epoch in G. A missing measurement falls back to the heuristic. A plan
+statement must name the resulting scope and its program. Its signature
+and trust window are checked independently by G21.
 
 ### 3.2 One planner, one artifact path
 
@@ -154,8 +169,8 @@ Training already is (NDT-GEM, PX-2b). The table names the claim family for each 
 | Workload | Claim family | Status |
 |---|---|---|
 | A training step | kernel calls, launches, arena spans | landed (PX-2b) |
-| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | proposed (AIS-2) |
-| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | proposed (AIS-5) |
+| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | [implemented for hosted Q15](../training/tools/unicode/LOOKUP.md#query-programs) (AIS-2) |
+| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | [AIS-5](../training/tools/slm/UC9_TIBETAN.md) native text and hosted feature alignment |
 | An inference request | lookup, prompt assembly, decoder steps (L0) | proposed (AIS-6) |
 | An agent action | retrieve, propose, build, verify, record | proposed (AIS-8) |
 
@@ -172,6 +187,32 @@ plan and row for row (the parity gate, §2 seam 3). What this buys:
 - TMSAO-1/2 certificates on small query plans from the exact solvers (G4, G28);
 - signed plans (G21) for every service request.
 
+The [AIS-2 study](../training/tools/slm/UC9_SINHALA.md) compares 6,720
+candidates and 984 decisions, then replays 2,560 Sinhala requests over
+twenty profiles. Each program uses the existing dispatch opcode. Exact
+selection and placement certificates apply to the dispatch graph.
+The service signature and co-scheduling goals above remain separate.
+
+The [AIS-3 study](../training/tools/slm/UC9_THAI.md) groups compatible
+Q15 scans for 2,688 Thai requests under 42 serving epochs. It retains
+each solo receipt and records the shared packed bytes separately. G22
+prices handle reuse from observed replay counts. Live admission and
+independent delivery checks remain mandatory on hits.
+
+The [AIS-4 study](../training/tools/slm/UC9_LAO.md) joins catalog
+indexes and restricts reader inputs using the subject and relation
+of each ranked fact. Its [next experiments](../training/tools/slm/UC9_LAO.md#next-experiments)
+separate syntax supervision, compressed retrieval and review of generated
+records so each change has an independent baseline.
+
+The [AIS-5 study](../training/tools/slm/UC9_TIBETAN.md) decodes borrowed
+UTF-8 chunks in C. The result distinguishes original from normalized
+offsets. The caller can retain the original chunks for citations and
+use the existing SLM-1 records for features. The tokenizer may merge
+across word or chunk boundaries. For retrieval, the Tibetan controls
+also check that a shared lexical vector can reuse a ranking while the
+two questions require different decisions.
+
 ### 3.3 One certificate family
 
 Certificates are DER out, BER in. Each records its legal and refused candidates and the chosen
@@ -180,11 +221,11 @@ one, separated from cost:
 | Certificate | Where it comes from | Status |
 |---|---|---|
 | The `SelectionEnvelope` | the ASN.1 rail (`bcir/asn1/manifest.py`) | landed |
-| The `LookupEnvelope` | [SLM-4](../training/tools/unicode/LOOKUP.md#replay) | hosted replay implemented, knowledge epoch pending AIS-1 |
+| The `LookupEnvelope` | [SLM-4](../training/tools/unicode/LOOKUP.md#replay) | hosted replay and optional epoch receipt implemented |
 | The plan statement | `PlanStatementV1`, G21 | landed |
 | The TMSAO certificate | G4 onward | landed |
 | The training ledger's stage records | `TrainingPipelineLedger` | landed |
-| The knowledge epoch | AIS-1 | proposed |
+| The knowledge epoch | [AIS-1](../bcir/asn1/knowledge_epoch.py) | implemented for hosted execution with detached certificates |
 
 A measured sidecar stays outside the digest and labeled measured. This is what full traceability
 means operationally: any number the system reports carries the epoch, the plan and the
@@ -369,10 +410,10 @@ its parity gate corpus-side.
 |---|---|---|---|
 | **AIS-0** | this design | — | docs governance |
 | **AIS-1** | the knowledge epoch: the record, its binding in every certificate, its declaration in `ExecutionScopeV1`'s `G` component | SLM-4, UC-8 | an epoch-mixed plan is refused; every certificate kind names one epoch; the scope digest moves when the epoch does and only then |
-| **AIS-2** | the lookup as a StreamPack program: the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
-| **AIS-3** | batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
-| **AIS-4** | equi-joins (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
-| **AIS-5** | the fused native text pipeline (AL3) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
+| **AIS-2** | [hosted lookup implemented](../training/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
+| **AIS-3** | [implemented](../training/tools/unicode/LOOKUP.md#batched-lookup) batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
+| **AIS-4** | [implemented catalog equi-joins](../training/tools/unicode/LOOKUP.md#catalog-joins) (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
+| **AIS-5** | [fused native text pipeline](../training/tools/slm/UC9_TIBETAN.md) (AL3, complete) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
 | **AIS-6** | services at rung I1: text, store, train, infer and ledger in one process over RuntimeChannel; the control record's v2 request and completion kinds, on both rails; the pipeline priced as G23/G24 regions | AIS-2, AIS-5 | results identical to the direct calls; every v1 record still decodes byte-identically and every malformed v2 record is refused on both rails; the cycle-time certificate reproduces |
 | **AIS-7** | services at rung I2: separate processes, read-only generation mappings, leased buffers, channel-mode selection (AL5) | AIS-6; DMA's lease laws (driver order 2) | rung I2's comparator (memfd + futex2 + eventfd); zero copies of generation bytes, counted; peer-death and stale-generation semantics |
 | **AIS-8** | the agent loop: verify as a service, `bounded_reasoning_search` over code proposals, the sandbox's bounds | AIS-6, SLM-6 | a candidate failing any verify engine is never accepted, even when a witness gives it the best score; every accepted action names its epoch and certificate |
@@ -387,12 +428,15 @@ the driver ladder (driver roadmap §5.6) and are not slices here.
    [joint tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
    from source registration through SLM-2–5, offline RAG and UC-9.
    The SLM-1 control stays pinned to UC-8b.
-2. **AIS-1 through AIS-4** follow those database gates. Prove one epoch,
-   execution parity, batching, caching and joins before the Han workload.
-   UC-10 supplies the scale for AL1, AL2 and the approximation decision.
-   Then reconcile UC-11. Hardware tuning remains deferred.
-3. **AIS-5 and AIS-6** keep their own prerequisites and alternate with
-   drivers and SLM-8–13 when those tracks resume.
+2. **Five paired builds.** Malayalam exercises AIS-1 epoch binding.
+   Sinhala tests AIS-2 execution parity. Thai tests AIS-3 batching and
+   cache isolation. Lao tests AIS-4 joins. Tibetan tests AIS-5 fused
+   text processing. Keep each earlier profile as a regression control.
+3. **Hangul and performance qualification.** Extend the bounded storage
+   layout for Hangul, then measure complete training and retrieval runs
+   before and after host-specific kernel and peephole changes. Retain
+   portable fallbacks and compare to the reference before the UC-10 Han
+   and UC-11 reconciliation work. AIS-6 keeps its driver prerequisites.
 4. **AIS-7 to AIS-9 run with driver orders 2–7**: DMA, virtio, ACPI, PCIe, NVMe and the I1–I4
    IPC rungs. Rung I5 and the native processes come with the master kernel (order 13).
 

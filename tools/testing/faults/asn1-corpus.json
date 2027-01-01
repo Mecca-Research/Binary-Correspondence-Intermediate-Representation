@@ -24,7 +24,14 @@
   "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_an_open_type_resolves_to",
   "bcir.tests.test_asn1_corpus:test_every_vendored_module_that_parses_prints_and_reparses_to_itself",
   "bcir.tests.test_asn1_corpus:test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
-  "bcir.tests.test_asn1_corpus:test_the_corpus_quotes_only_errata_that_make_a_module_readable"
+  "bcir.tests.test_asn1_corpus:test_the_corpus_quotes_only_errata_that_make_a_module_readable",
+  "bcir.tests.test_asn1_corpus:test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+  "bcir.tests.test_asn1_corpus:test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused",
+  "bcir.tests.test_asn1_corpus:test_red_a_crash_is_said_of_its_file_and_the_others_are_asked",
+  "bcir.tests.test_asn1_corpus:test_an_exam_is_held_to_its_record",
+  "bcir.tests.test_asn1_corpus:test_the_tool_sits_the_exam_and_makes_its_record_again",
+  "bcir.tests.test_asn1_corpus:test_the_exams_record_has_a_clause_for_each_verdict_that_is_not_asn1cs",
+  "bcir.tests.test_asn1_corpus:test_ci_sits_the_exam_over_the_checkout_that_asn1c_is_built_from"
  ],
  "faults": [
   {
@@ -213,14 +220,14 @@
    "label": "AC25 an import's object identifier does not find its module",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        found = denoted(item, identifiers, named, key)\n",
-   "new": "        found = named\n"
+   "old": "        found = links.taken(key, item)\n",
+   "new": "        found = named(key, item.module)\n"
   },
   {
    "label": "AC26 a module found by object identifier under another name goes unrecorded",
    "expects": "test_an_import_with_an_object_identifier_finds_its_module_by_it",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        if found in nodes and nodes[found].name != name:\n",
+   "old": "        if found in nodes and nodes[found].name != item.module:\n",
    "new": "        if False:\n"
   },
   {
@@ -250,6 +257,195 @@
    "path": "bcir/frontends/asn1/corpus.py",
    "old": "        out.append(Module(what, entry[\"name\"], corrected(text, entry, key)))\n",
    "new": "        out.append(Module(what, entry[\"name\"], text))\n"
+  },
+  {
+   "label": "AC30 a file that is no notation is one that asn1c reads",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "r\"-(SE|NP)\\.asn1\"",
+   "new": "r\"-(SE)\\.asn1\""
+  },
+  {
+   "label": "AC31 what is said of a file has the name that it is recorded by",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": ".removeprefix(f\"{name}:\")",
+   "new": ""
+  },
+  {
+   "label": "AC32 a crash ends the exam, and no file after it is asked",
+   "expects": "test_red_a_crash_is_said_of_its_file_and_the_others_are_asked",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "        return f\"crash: {type(exc).__name__}: {exc}\"\n",
+   "new": "        raise\n"
+  },
+  {
+   "label": "AC33 a crash is no refusal, and none is said",
+   "expects": "test_red_a_crash_is_said_of_its_file_and_the_others_are_asked",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "        return f\"crash: {type(exc).__name__}: {exc}\"\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "AC34 a directory without a grammar is an exam that holds",
+   "expects": "test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    if not names:\n",
+   "new": "    if names is None:\n"
+  },
+  {
+   "label": "AC35 a file is read as far as the bound and no further, and none is longer",
+   "expects": "test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "fh.read(_MOST + 1)",
+   "new": "fh.read(_MOST)"
+  },
+  {
+   "label": "AC36 a file that has the most octets is refused",
+   "expects": "test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "len(data) > _MOST",
+   "new": "len(data) >= _MOST"
+  },
+  {
+   "label": "AC37 a file under another name is the same exam",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "{hashlib.sha256(data).hexdigest()} {name}\\n",
+   "new": "{hashlib.sha256(data).hexdigest()}\\n"
+  },
+  {
+   "label": "AC38 a file with other octets is the same exam",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "{hashlib.sha256(data).hexdigest()} {name}\\n",
+   "new": "{name}\\n"
+  },
+  {
+   "label": "AC39 a byte order mark is part of the notation",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "\"utf-8-sig\"",
+   "new": "\"utf-8\""
+  },
+  {
+   "label": "AC40 octets that are no UTF-8 end the exam",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": ", \"replace\")",
+   "new": ")"
+  },
+  {
+   "label": "AC41 octets that are no UTF-8 are passed over",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "\"replace\"",
+   "new": "\"ignore\""
+  },
+  {
+   "label": "AC42 what is read though asn1c's authors expect that it is not goes unsaid",
+   "expects": "test_an_exam_says_what_is_refused_and_what_its_authors_say_otherwise",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "(name in refused) == is_to_be_read(name)",
+   "new": "name in refused and is_to_be_read(name)"
+  },
+  {
+   "label": "AC43 another record is read as the exam's",
+   "expects": "test_red_an_exam_without_a_file_and_one_of_too_many_octets_are_refused",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    if record.get(\"schema\") != EXAM_SCHEMA:\n",
+   "new": "    if not record:\n"
+  },
+  {
+   "label": "AC44 a clause is kept for a verdict that is asn1c's again",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    return {**record, **sat, \"apart\": clauses}\n",
+   "new": "    return {**record, **sat, \"apart\": {**record[\"apart\"], **clauses}}\n"
+  },
+  {
+   "label": "AC45 a verdict newly apart from asn1c's has a clause that nobody wrote",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "record[\"apart\"].get(name, \"\")",
+   "new": "record[\"apart\"].get(name, \"?\")"
+  },
+  {
+   "label": "AC46 other files than the recorded ones are held to its verdicts",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    if sat[\"sha256\"] != record[\"sha256\"]:\n",
+   "new": "    if sat[\"files\"] != record[\"files\"]:\n"
+  },
+  {
+   "label": "AC47 another reason for a refusal is the same verdict",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "        if now != then:\n",
+   "new": "        if (now is None) != (then is None):\n"
+  },
+  {
+   "label": "AC48 a file that was refused and is read is no finding",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    for name in sorted({*sat[\"refused\"], *record[\"refused\"]}):\n",
+   "new": "    for name in sorted(sat[\"refused\"]):\n"
+  },
+  {
+   "label": "AC49 a file that was read and is refused is no finding",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    for name in sorted({*sat[\"refused\"], *record[\"refused\"]}):\n",
+   "new": "    for name in sorted(record[\"refused\"]):\n"
+  },
+  {
+   "label": "AC50 an empty clause is one",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "        elif not record[\"apart\"].get(name):\n",
+   "new": "        elif name not in record[\"apart\"]:\n"
+  },
+  {
+   "label": "AC51 a clause where asn1c says the same is no finding",
+   "expects": "test_an_exam_is_held_to_its_record",
+   "path": "bcir/frontends/asn1/exam.py",
+   "old": "    for name in sorted({*sat[\"apart\"], *record[\"apart\"]}):\n",
+   "new": "    for name in sorted(sat[\"apart\"]):\n"
+  },
+  {
+   "label": "AC52 an exam that does not hold ends as one that does",
+   "expects": "test_the_tool_sits_the_exam_and_makes_its_record_again",
+   "path": "tools/asn1/corpus.py",
+   "old": "    return 1 if problems else 0\n\n\ndef main(",
+   "new": "    return 0\n\n\ndef main("
+  },
+  {
+   "label": "AC53 with --update the record is not written",
+   "expects": "test_the_tool_sits_the_exam_and_makes_its_record_again",
+   "path": "tools/asn1/corpus.py",
+   "old": "        _write_json(os.path.join(root, exam.EXAM), record)\n",
+   "new": ""
+  },
+  {
+   "label": "AC54 a record made again loses the clauses that it had",
+   "expects": "test_the_tool_sits_the_exam_and_makes_its_record_again",
+   "path": "tools/asn1/corpus.py",
+   "old": "exam.recorded(sat, record)",
+   "new": "exam.recorded(sat, {**record, \"apart\": {}})"
+  },
+  {
+   "label": "AC55 a clause names no clause of a standard",
+   "expects": "test_the_exams_record_has_a_clause_for_each_verdict_that_is_not_asn1cs",
+   "path": "bcir/frontends/asn1/testdata/corpus/EXAM.json",
+   "old": "two modules of a set do not have one name (X.680 13.7)",
+   "new": "two modules of a set do not have one name"
+  },
+  {
+   "label": "AC56 no job of CI sits the exam",
+   "expects": "test_ci_sits_the_exam_over_the_checkout_that_asn1c_is_built_from",
+   "path": ".github/workflows/ci.yml",
+   "old": "        run: python3 tools/asn1/corpus.py --exam build/compare/src/asn1c/tests/tests-asn1c-compiler\n",
+   "new": "        run: python3 tools/asn1/corpus.py --check\n"
   }
  ]
 }

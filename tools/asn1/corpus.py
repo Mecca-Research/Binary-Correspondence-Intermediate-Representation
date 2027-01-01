@@ -6,6 +6,7 @@
     python3 tools/asn1/corpus.py --sources DIR --update           # rewrite CENSUS.json
     python3 tools/asn1/corpus.py --sources DIR --pin              # re-pin (maintainers; reviewed)
     python3 tools/asn1/corpus.py --report                         # modules per refused construct
+    python3 tools/asn1/corpus.py --exam DIR                       # asn1c's own compiler tests (EXAM.json)
 
 `DIR` holds each source as it was fetched, an RFC's text as `<id>.txt` and a 3GPP specification's
 archive as `<id>.zip`. `--fetch` downloads the ones missing, bounded by the pinned length and refused
@@ -15,6 +16,10 @@ fetched is executed, and the tool reads it only as text. `--check` re-checks the
 is the one step that trusts its input: it records what DIR holds as the new pins, vendors the
 modules of every source whose text carries the IETF Trust's Code Component license (TLP 4.e),
 and leaves the review of that diff to the change that lands it.
+
+`--exam` is another question, asked alone: what the front end says of each module set in asn1c's
+`tests/tests-asn1c-compiler`, `DIR`, is what `EXAM.json` has, with the clause for each verdict that is not
+asn1c's (`bcir/frontends/asn1/exam.py`). With `--update` that record is made again.
 
 Exit status: 0 when the census holds, 1 when it does not, 2 on a usage or corpus error.
 """
@@ -38,6 +43,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from bcir.frontends.asn1 import corpus as C  # noqa: E402
+from bcir.frontends.asn1 import exam  # noqa: E402
 
 #: How long a server may be silent, how often a source is asked for, and the pause after the first
 #: failure, in seconds: the n-th failure waits n times as long.
@@ -163,6 +169,24 @@ def _write_json(path: str, doc: dict) -> None:
         fh.write("\n")
 
 
+def sit_exam(directory: str, root: str, update: bool) -> int:
+    """asn1c's compiler tests, in `directory`, asked of the front end and held to the record, or with `update` recorded."""
+    sat, record = exam.sit(directory), exam.load_exam(root)
+    if update:
+        record = exam.recorded(sat, record)
+        _write_json(os.path.join(root, exam.EXAM), record)
+        print(f"wrote {exam.EXAM}: {sat['files']} files, {len(sat['refused'])} of them refused")
+    problems = exam.exam_problems(sat, record)
+    for line in problems:
+        print(f"FAIL {line}")
+    if not problems:
+        print(
+            f"asn1c's exam: holds ({sat['files']} files, {len(sat['refused'])} refused; {len(sat['apart'])} verdicts "
+            "are not asn1c's, each with its clause)"
+        )
+    return 1 if problems else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -182,12 +206,19 @@ def main(argv: list[str] | None = None) -> int:
         "--pin", action="store_true", help="re-pin every source from --sources (maintainers)"
     )
     ap.add_argument("--report", action="store_true", help="print modules per refused construct")
+    ap.add_argument(
+        "--exam", metavar="DIR", help="asn1c's compiler tests, held to EXAM.json; alone"
+    )
     args = ap.parse_args(argv)
-    if (args.fetch or args.update or args.pin) and not args.sources:
+    if args.exam and (args.sources or args.fetch or args.pin or args.report):
+        ap.error("--exam is asked alone, or with --update")
+    if (args.fetch or args.update or args.pin) and not (args.sources or args.exam):
         ap.error("--fetch, --update and --pin need --sources DIR")
-    if not (args.check or args.update or args.pin or args.report):
-        ap.error("nothing to do: give --check, --update, --pin or --report")
+    if not (args.check or args.update or args.pin or args.report or args.exam):
+        ap.error("nothing to do: give --check, --update, --pin, --report or --exam")
     try:
+        if args.exam:
+            return sit_exam(args.exam, args.root, args.update)
         if args.pin:
             pin(args.sources, args.root)
         manifest = C.load_manifest(args.root)

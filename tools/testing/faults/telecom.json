@@ -227,22 +227,22 @@
   {
    "label": "TC-32 cgen writing an addition without its extension bit",
    "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if ({x} == UINT64_MAX) return P_E_VALUE;\\n\"\n                \"    st = P_put(w, 1u, 1u);\\n    if (st != P_OK) return st;\\n\"\n",
-   "new": "                f\"    if ({x} == UINT64_MAX) return P_E_VALUE;\\n\"\n                \"    st = P_put(w, 0u, 1u);\\n    if (st != P_OK) return st;\\n\"\n",
+   "old": "                f\"    st = P_put(w, 1u, 1u);\\n    if (st != P_OK) return st;\\n{self._nsmall_put(x)}  }}\\n\"\n",
+   "new": "                f\"    st = P_put(w, 0u, 1u);\\n    if (st != P_OK) return st;\\n{self._nsmall_put(x)}  }}\\n\"\n",
    "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
   },
   {
    "label": "TC-33 cgen's 64th addition in the 6-bit form",
    "path": "bcir/asn1/cgen.py",
-   "old": "                f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
-   "new": "                f\"    if ({x} <= 64u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "old": "            f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "new": "            f\"    if ({x} <= 64u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
    "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
   },
   {
    "label": "TC-34 cgen reading a newer version's addition as malformed",
    "path": "bcir/asn1/cgen.py",
-   "old": "default: return P_E_LIMIT; /* an enumerator a newer version added */",
-   "new": "default: return P_E_MALFORMED;",
+   "old": "\" return P_E_LIMIT; /* an enumerator a newer version added */",
+   "new": "\" return P_E_MALFORMED;",
    "expects": "test_an_enumerated_addition_is_the_oracles_on_every_rule"
   },
   {

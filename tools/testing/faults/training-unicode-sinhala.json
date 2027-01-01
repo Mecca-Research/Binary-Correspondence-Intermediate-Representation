@@ -1,0 +1,45 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "sinhala"
+  ],
+  "faults": [
+    {
+      "expects": "sinhala",
+      "label": "drop the Sinhala Archaic Numbers block",
+      "new": "(31, 225), SINHALA_ADDITIONS",
+      "old": "(31, 224), SINHALA_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "sinhala",
+      "label": "misclassify al-lakuna as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Linker\") if point == 0xDCA else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "sinhala",
+      "label": "lose recursive Sinhala OO composition",
+      "new": "composite = None if (first, point) == (0xDDC, 0xDCA) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "sinhala",
+      "label": "change Sinhala archaic one thousand",
+      "new": "\"numeric_num\": 100 if record.code_point == 0x111F4 else numerator,",
+      "old": "\"numeric_num\": numerator,",
+      "path": "training/tools/unicode/schema_unicode.py"
+    },
+    {
+      "expects": "sinhala",
+      "label": "exclude the Sinhala spacing marks",
+      "new": "if script in (\"Taml\", \"Knda\") else sample(script, \"Mn\")",
+      "old": "if script in (\"Taml\", \"Knda\", \"Sinh\") else sample(script, \"Mn\")",
+      "path": "training/tools/slm/prealign_data.py"
+    }
+  ]
+}

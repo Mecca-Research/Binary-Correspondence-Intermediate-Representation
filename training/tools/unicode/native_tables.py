@@ -71,7 +71,7 @@ def lower(source):
     """Build the cold, range-coded representation once, before layout selection."""
     with tempfile.TemporaryDirectory() as tmp:
         snap = generation._publish(Path(tmp), source)
-        spec = unicode_profiles.pinned(snap.digest)
+        spec = unicode_profiles.catalog_pin(snap.digest)
         if (spec.profile, spec.records) != (source.profile, snap.records_sha256):
             raise ValueError("unrecognized Unicode generation")
         der = (Path(tmp) / snap.generation_id / "data" / wire.FILE).read_bytes()

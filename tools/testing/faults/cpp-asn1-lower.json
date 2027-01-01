@@ -27,7 +27,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_text_of_a_time",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_calls_a_type_what_the_oracle_does",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_encoding_instructions"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_encoding_instructions",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_identifies_a_module_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -83,22 +84,22 @@
    "label": "AL8 a module's own source not preferred for an import",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        S named = cat(m, {key.substr(0, key.find('/')), \"/\", item->s});\n",
-   "new": "        S named(m);\n"
+   "old": "    S named = cat(m_, {self.substr(0, self.find('/')), \"/\", item->s});\n",
+   "new": "    S named(m_);\n"
   },
   {
    "label": "AL9 an import resolved to the earliest source, not the latest",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        for (std::size_t s = sources.size(); s > 0 && !by_key.has(named); --s) named = cat(m, {sources[s - 1], \"/\", item->s});\n",
-   "new": "        for (std::size_t s = 0; s < sources.size() && !by_key.has(named); ++s) named = cat(m, {sources[s], \"/\", item->s});\n"
+   "old": "    for (std::size_t s = sources_.size(); s > 0 && !by_key_.has(named); --s) named = cat(m_, {sources_[s - 1], \"/\", item->s});\n",
+   "new": "    for (std::size_t s = 0; s < sources_.size() && !by_key_.has(named); ++s) named = cat(m_, {sources_[s], \"/\", item->s});\n"
   },
   {
    "label": "AL10 an import by object identifier not resolved",
    "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "        S dep = denoted(item, identifiers, k, named);\n",
-   "new": "        S dep(named, m);\n"
+   "old": "        S dep = taken(key, item);\n",
+   "new": "        S dep = denoted(V<S>(m), item, key);\n"
   },
   {
    "label": "AL11 an import resolved under another name not noted",
@@ -108,11 +109,11 @@
    "new": "false && from) {"
   },
   {
-   "label": "AL12 the first module of an object identifier not kept",
-   "expects": "test_the_cpp_census_resolves_imports_across_sources_as_the_oracle_does",
+   "label": "AL12 of two modules with one object identifier the last taken",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_lower.cpp",
-   "old": "(found == nodes_.size() || precedes(*identifiers[found], *identifiers[k])))",
-   "new": "(found == nodes_.size() || !precedes(*identifiers[k], *identifiers[found])))"
+   "old": "(by == 0 && near(nodes_.key(found)) < near(nodes_.key(k)))",
+   "new": "by == 0"
   },
   {
    "label": "AL13 a refused module's importers not refused",
@@ -2570,6 +2571,195 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "  put_repr(whole, text);\n",
    "new": "  put_repr(whole, text.substr(0, width));\n  width += 2;\n"
+  },
+  {
+   "label": "AL207 two lists of IMPORTS that identify one module",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (const S *whose = held.find(key))\n",
+   "new": "      if (const S *whose = held.find(S(m_)))\n"
+  },
+  {
+   "label": "AL208 a module that IMPORTS identifies as the one it is in",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!own.empty()) held.set(written(own), cat(m_, {node->s, \" itself\"}));\n",
+   "new": "    if (own.empty()) held.set(written(own), cat(m_, {node->s, \" itself\"}));\n"
+  },
+  {
+   "label": "AL209 what a value reference identifies is not kept to be held",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (defined) out.emplace_back(item, std::move(arcs));\n",
+   "new": "      if (!defined) out.emplace_back(item, std::move(arcs));\n"
+  },
+  {
+   "label": "AL210 a value reference from a module that another identifies",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (index->by_reference(other))\n",
+   "new": "        if (other.empty() && index->by_reference(other))\n"
+  },
+  {
+   "label": "AL211 one in a value that the module assigns not looked for",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (body->k == A::ValueAssignment) references(body->c2, within, m_);\n",
+   "new": "        if (body->k == A::TypeAssignment) references(body->c2, within, m_);\n"
+  },
+  {
+   "label": "AL212 a dummy taken for what the module imports by that name",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          if (body == made || std::find(made->ss.begin(), made->ss.end(), each) == made->ss.end())\n",
+   "new": ""
+  },
+  {
+   "label": "AL213 the module of an external reference in IMPORTS not looked at",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "std::span<const std::string_view>(&module, 1))\n        if (index->by_reference(other))\n",
+   "new": "std::span<const std::string_view>(&module, 0))\n        if (index->by_reference(other))\n"
+  },
+  {
+   "label": "AL214 the value references in an actual parameter passed over",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const LNode *actual : x->l1) references(actual, names, m);\n",
+   "new": ""
+  },
+  {
+   "label": "AL215 those in an actual parameter with its governor passed over",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (x && x->k == A::OpenTypeValue) x = x->c2;  // an actual parameter with what governs it\n",
+   "new": ""
+  },
+  {
+   "label": "AL216 a type as an actual parameter taken for a value",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (at < x->s.size() && x->s[at] >= 'a' && x->s[at] <= 'z') names.push_back(S(x->s, m));\n",
+   "new": "    if (at < x->s.size()) names.push_back(S(x->s, m));\n"
+  },
+  {
+   "label": "AL217 a value of a module that is not at hand refused in IMPORTS",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      at_hand(true, [&] {\n        if (item->c1) return oid(item->c1->l1, where, arcs);\n",
+   "new": "      at_hand(false, [&] {\n        if (item->c1) return oid(item->c1->l1, where, arcs);\n"
+  },
+  {
+   "label": "AL218 a module identified with a value reference among the arcs taken for one without",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!names.empty()) by_reference_.insert(item->s);\n",
+   "new": "      if (item->c2 || item->h2) by_reference_.insert(item->s);\n"
+  },
+  {
+   "label": "AL219 a value reference at the start of an identifier not followed",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (first->hn || first->c2 || !arc_number(V<S>(m_), first->s, m_).empty()) return;  // it is a later arc\n",
+   "new": "        if (first) return;\n"
+  },
+  {
+   "label": "AL220 the arcs after a value reference in the wrong order",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        for (std::size_t part = parts.size(); part > 0; --part)\n",
+   "new": "        for (std::size_t part = 1; part <= parts.size(); ++part)\n"
+  },
+  {
+   "label": "AL221 the value reference of a later arc taken for the first, after a number",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (first->hn || first->c2 || !arc_number(V<S>(m_), first->s, m_).empty()) return;  // it is a later arc\n",
+   "new": "        if (!first->hn && !arc_number(V<S>(m_), first->s, m_).empty()) return;\n"
+  },
+  {
+   "label": "AL222 the value reference of a later arc taken for the first, after a name",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (first->hn || first->c2 || !arc_number(V<S>(m_), first->s, m_).empty()) return;  // it is a later arc\n",
+   "new": "        if (first->hn || first->c2) return;\n"
+  },
+  {
+   "label": "AL223 a value followed over a definition too many",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    constexpr int kMost = 64;  // how many definitions, and lists",
+   "new": "    constexpr int kMost = 65;  // how many definitions, and lists"
+  },
+  {
+   "label": "AL224 a value followed over a definition too few",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    constexpr int kMost = 64;  // how many definitions, and lists",
+   "new": "    constexpr int kMost = 63;  // how many definitions, and lists"
+  },
+  {
+   "label": "AL225 a value followed over an arc too many",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    std::size_t room = 128;    // and over how many arcs",
+   "new": "    std::size_t room = 129;    // and over how many arcs"
+  },
+  {
+   "label": "AL226 a value followed over an arc too few",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    std::size_t room = 128;    // and over how many arcs",
+   "new": "    std::size_t room = 127;    // and over how many arcs"
+  },
+  {
+   "label": "AL227 the arcs of each definition counted by themselves",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        room -= more->size();\n",
+   "new": ""
+  },
+  {
+   "label": "AL228 a value that another module assigns not followed",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    key = taken(key, item);\n",
+   "new": "    key.clear();\n"
+  },
+  {
+   "label": "AL229 the name with its module sought in that module",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "std::string_view(name).substr(dot + 1);\n    return there;\n",
+   "new": "std::string_view(name);\n    return there;\n"
+  },
+  {
+   "label": "AL230 a value read at last not held to the module that was taken",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (meant == taken(key, item)) continue;\n",
+   "new": "      if (item) continue;\n"
+  },
+  {
+   "label": "AL231 of two modules with one identifier not the one that is named",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return std::tuple(key == named, source == source_of(self),",
+   "new": "      return std::tuple(source == source_of(self),"
+  },
+  {
+   "label": "AL232 a source of its own no nearer than others",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return std::tuple(key == named, source == source_of(self),",
+   "new": "      return std::tuple(key == named,"
+  },
+  {
+   "label": "AL233 the latest source no nearer than others",
+   "expects": "test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "at == sources_.end() ? -1 : at - sources_.begin(), key);\n",
+   "new": "at == sources_.end() ? -1 : 0, key);\n"
   }
  ]
 }

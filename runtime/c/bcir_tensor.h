@@ -44,6 +44,9 @@ BCIR_DT_API size_t bcir_tensor_pool_size(unsigned threads); /* 0: a count this h
 BCIR_DT_API bcir_tensor_pool *bcir_tensor_pool_init(void *memory, size_t bytes, unsigned threads);
 BCIR_DT_API void bcir_tensor_pool_stop(bcir_tensor_pool *pool); /* joins; NULL or stopped: no-op */
 BCIR_DT_API unsigned bcir_tensor_pool_threads(const bcir_tensor_pool *pool); /* NULL: 1 */
+/* Pin caller (worker 0) and pool workers 1..threads-1 to distinct logical CPUs in the
+ * process's current affinity mask (Linux pthreads; portable no-op returning 0 elsewhere). */
+BCIR_DT_API int bcir_tensor_pool_pin(bcir_tensor_pool *pool);
 /* Run `tasks` tasks of `fn` over the pool's threads and return when every one has finished; a NULL
  * pool, one thread or one task runs them in order on the caller. The tasks are dealt in contiguous
  * blocks, one a worker in order (POOL-AFFINITY), so consecutive jobs over the same rows run them on

@@ -9,7 +9,9 @@
   "bcir.tests.test_net:test_every_header_is_written_and_read_back_with_its_checksum",
   "bcir.tests.test_net:test_the_readers_refuse_what_contradicts_the_packet",
   "bcir.tests.test_net:test_a_layer_that_contradicts_itself_is_not_written",
-  "bcir.tests.test_net:test_a_dns_message_that_its_reader_would_refuse_is_not_written"
+  "bcir.tests.test_net:test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+  "bcir.tests.test_net:test_each_ecn_module_is_the_header_that_its_rfc_draws",
+  "bcir.tests.test_net:test_a_refusal_of_a_header_names_the_field"
  ],
  "faults": [
   {
@@ -433,15 +435,8 @@
    "path": "bcir/net/pcap.py"
   },
   {
-   "label": "NT-31 a number of a layer need be none",
-   "old": "        if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 64:\n",
-   "new": "        if False:\n",
-   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
-   "path": "bcir/net/packets.py"
-  },
-  {
    "label": "NT-32 a number past its field ends in ASN.1's refusal",
-   "old": "    except Asn1Error as exc:  # a number that its field has no room for\n",
+   "old": "    except Asn1Error as exc:  # no number, or one that its field has no room for\n",
    "new": "    except KeyError as exc:\n",
    "expects": "test_a_layer_that_contradicts_itself_is_not_written",
    "path": "bcir/net/packets.py"
@@ -627,6 +622,76 @@
    "new": "    return bytes(w.out)\n",
    "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
    "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "NT-51 an Ethernet frame's addresses the other way round",
+   "old": "  dst #OCTETS (SIZE (6)),\n  src #OCTETS (SIZE (6)),\n",
+   "new": "  src #OCTETS (SIZE (6)),\n  dst #OCTETS (SIZE (6)),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-Ethernet.ecn"
+  },
+  {
+   "label": "NT-52 IPv4's flags with four bits, its fragment offset with twelve",
+   "old": "flags #INT (0..7), fragOffset #INT (0..8191)",
+   "new": "flags #INT (0..15), fragOffset #INT (0..4095)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv4.ecn"
+  },
+  {
+   "label": "NT-53 ECN's two bits before the DSCP",
+   "old": "dscp #INT (0..63), ecn #INT (0..3)",
+   "new": "ecn #INT (0..3), dscp #INT (0..63)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv4.ecn"
+  },
+  {
+   "label": "NT-54 IPv6's flow label before its traffic class",
+   "old": "trafficClass #INT (0..255), flowLabel #INT (0..1048575)",
+   "new": "flowLabel #INT (0..1048575), trafficClass #INT (0..255)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv6.ecn"
+  },
+  {
+   "label": "NT-55 a pseudo-header's length behind its next header, which no checksum shows",
+   "old": "  upperLength #INT (0..4294967295),\n  zero #INT (0..16777215), nextHeader #INT (0..255),\n",
+   "new": "  zero #INT (0..16777215), nextHeader #INT (0..255),\n  upperLength #INT (0..4294967295),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-UDP6.ecn"
+  },
+  {
+   "label": "NT-56 TCP's reserved bits before its data offset",
+   "old": "dataOffset #INT (0..15), reserved #INT (0..15)",
+   "new": "reserved #INT (0..15), dataOffset #INT (0..15)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-TCP4.ecn"
+  },
+  {
+   "label": "NT-57 TCP's acknowledgment before its sequence number",
+   "old": "  seq #INT (0..4294967295),\n  ack #INT (0..4294967295),\n",
+   "new": "  ack #INT (0..4294967295),\n  seq #INT (0..4294967295),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-TCP6.ecn"
+  },
+  {
+   "label": "NT-58 ICMP's code before its type",
+   "old": "type #INT (0..255), code #INT (0..255)",
+   "new": "code #INT (0..255), type #INT (0..255)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-ICMP.ecn"
+  },
+  {
+   "label": "NT-59 ICMPv6's next header before the zeros of its pseudo-header",
+   "old": "zero #INT (0..16777215), nextHeader #INT (0..255)",
+   "new": "nextHeader #INT (0..255), zero #INT (0..16777215)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-ICMPv6.ecn"
+  },
+  {
+   "label": "NT-60 a UDP checksum that covers nothing behind it",
+   "old": "{ ALGORITHM internet-checksum }",
+   "new": "{ ALGORITHM internet-checksum COVERS preceding }",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-UDP4.ecn"
   }
  ]
 }

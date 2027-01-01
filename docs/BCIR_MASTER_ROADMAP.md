@@ -146,17 +146,20 @@ The data foundation extension also uses only merged interfaces.
 | Program | Ladder | Landed | Open |
 |---|---|---|---|
 | Hybrid database: the training catalog and retrieval rail ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)) | S1–S19, P1–P4 and the data foundation extension | All of it: content-addressed sets behind generations, postings with exact joint statistics, sorted numeric indexes with zone maps, a ten-operator predicate language, a legality-first planner priced on the K_BCIR cost vector, the native Q15 top-k under a predicate mask, one transaction per publish, a stored derived column. The hybrid SQL/vector path already runs end to end. #846 adds the block and character declarations and a profile-bound character generation. The offline source registry binds revisions, user permissions and organization policy to catalog rows. SLM-2 through SLM-5 now cover hosted eligibility, exact sharding and synthetic fusion, DER replay and a frozen query head. | Cited offline retrieval and Greek transfer ran on frozen UC-8b. UC-10 supplies real paired Han spaces. |
-| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-8b on #846: block lookup, a replayable 41-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables, identifier checks, nontransitional IDNA, Punycode and packaged tables for corpus and BPE v2 and lexical revision 2. DER records reconstruct all 41 columns. UAX #29 returns scalar and byte boundaries. | [UC-9 Greek](../training/tools/slm/UC9_RESULTS.md) adds 517 rows and paired transfer. [UC-9 Cyrillic](../training/tools/slm/UC9_CYRILLIC.md) adds 506 rows. [UC-9 Armenian and Georgian](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md) add 91 and 174 rows respectively. [UC-9 Hebrew and Arabic](../training/tools/slm/UC9_HEBREW_ARABIC.md) add 88 and 1,404 rows, bidi checks and paged DER. [UC-9 Syriac](../training/tools/slm/UC9_SYRIAC.md) adds 88 rows, contextual Alaph and separate SLM-7 measurements. [UC-9 Thaana](../training/tools/slm/UC9_THAANA.md) adds 50 rows and tests vowel signs and sukun. [UC-9 NKo](../training/tools/slm/UC9_NKO.md) adds 62 rows and checks RTL digits, joining and tone order. [UC-9 Devanagari](../training/tools/slm/UC9_DEVANAGARI.md) adds 170 records and checks nukta order and conjunct boundaries. [UC-9 Bengali](../training/tools/slm/UC9_BENGALI.md) adds 96 rows and checks two-part vowels, conjuncts and literal source bytes. [UC-9 Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md) adds 80 rows and checks nukta, virama and addak. UC-9 Gujarati is next. UC-10 and UC-11 follow the first system integrations. |
+| Unicode 17.0 database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) | UC-1–UC-11 | UC-1a through UC-8b on #846: block lookup, a replayable 41-column catalog of 2,285 Latin-stage characters, normalization, folding, collation, confusables, identifier checks, nontransitional IDNA, Punycode and packaged tables for corpus and BPE v2 and lexical revision 2. DER records reconstruct all 41 columns. UAX #29 returns scalar and byte boundaries. | [UC-9 Greek](../training/tools/slm/UC9_RESULTS.md) adds 517 rows and paired transfer. [UC-9 Cyrillic](../training/tools/slm/UC9_CYRILLIC.md) adds 506 rows. [UC-9 Armenian and Georgian](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md) add 91 and 174 rows respectively. [UC-9 Hebrew and Arabic](../training/tools/slm/UC9_HEBREW_ARABIC.md) add 88 and 1,404 rows, bidi checks and paged DER. [UC-9 Syriac](../training/tools/slm/UC9_SYRIAC.md) adds 88 rows, contextual Alaph and separate SLM-7 measurements. [UC-9 Thaana](../training/tools/slm/UC9_THAANA.md) adds 50 rows and tests vowel signs and sukun. [UC-9 NKo](../training/tools/slm/UC9_NKO.md) adds 62 rows and checks RTL digits, joining and tone order. [UC-9 Devanagari](../training/tools/slm/UC9_DEVANAGARI.md) adds 170 records and checks nukta order and conjunct boundaries. [UC-9 Bengali](../training/tools/slm/UC9_BENGALI.md) adds 96 rows and checks two-part vowels, conjuncts and literal source bytes. [UC-9 Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md) adds 80 rows and checks nukta, virama and addak. [UC-9 Gujarati](../training/tools/slm/UC9_GUJARATI.md) adds 91 rows and checks 1,225 conjuncts. [UC-9 Odia](../training/tools/slm/UC9_ODIA.md) adds 91 rows and checks 1,444 conjuncts. [UC-9 Tamil](../training/tools/slm/UC9_TAMIL.md) adds 72 rows and checks 1,369 pulli sequences. [UC-9 Telugu](../training/tools/slm/UC9_TELUGU.md) adds 101 rows and tests 1,521 conjuncts. [UC-9 Kannada](../training/tools/slm/UC9_KANNADA.md) adds 92 rows and tests 3,364 virama sequences. [UC-9 Malayalam and AIS-1](../training/tools/slm/UC9_MALAYALAM.md) add 118 rows and bind evidence across nineteen profiles. [UC-9 Sinhala and AIS-2](../training/tools/slm/UC9_SINHALA.md) add 111 rows and replay Q15 programs with twenty profiles. [UC-9 Thai and AIS-3](../training/tools/slm/UC9_THAI.md) add 87 rows and verify shared Q15 scans and cached handles across twenty-one profiles. [UC-9 Lao and AIS-4](../training/tools/slm/UC9_LAO.md) add 83 rows and check indexed joins and role masks. Next are Tibetan and AIS-5. |
 | Small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) | SLM-1–SLM-13 | SLM-1 has a frozen control. SLM-2 through SLM-5 have hosted witnesses and [paired measurements](../training/tools/slm/SLM45_RESULTS.md). The native decoder trainer (`runtime/c/bcir_decoder_train.c` over `bcir_tensor.c`) gives complete dense Llama/SwiGLU training in C, bit-identical at every thread count under declared GEMM, exponential, reduction and bf16 contracts. Around it: the NDT ladder of [`research/BCIR_TRAINING_ACCELERATION_ROADMAP.md`](research/BCIR_TRAINING_ACCELERATION_ROADMAP.md); the train rail (TRAIN-RAIL: the `BCIR-Corpus-860K` recipe trained on CI); the hosted stage pipeline; and BCIRQ8 → C inference parity. | [SLM-6 and SLM-7](../training/tools/slm/SLM67_RESULTS.md) have hosted witnesses. The frozen reader replayed on UC-9 Greek. Preserve four-layer GQA for recall. |
 
 The [native Unicode pass](research/BCIR_UNICODE_NATIVE_UC8.md) merged in #850.
 SLM-1 can use the frozen UC-8b generation and the architecture recipes
 independently. Follow the [database delivery tracker](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#database-delivery-tracker)
 for each handoff. The source registry and SLM-2 to SLM-5 precede the
-offline RAG trial, UC-9, AIS-1 to AIS-4 and the remaining repertoire.
+offline RAG trial. Pair UC-9 Malayalam, Sinhala, Thai, Lao and Tibetan
+with AIS-1 through AIS-5 respectively. Each new profile exercises its
+paired mechanism and retests the earlier profiles. Hangul follows separately.
 The offline sequence can run alongside #838. Keep live ingestion and
 BCIR-JSON experiments behind the relevant merged interface gates.
-Hardware optimization remains deferred.
+After Hangul, compare full-system runs and host-specific kernels with
+portable controls before UC-10 Han and UC-11 reconciliation.
 
 The foundation has three outcomes.
 
@@ -260,7 +263,7 @@ The three foundation programs are one system, not three. [`BCIR_AI_SYSTEM_ROADMA
   are mapped read-only; batch buffers move by lease. The workloads are learning-database building
   and query, language processing and agent coding.
 
-AIS-1 to AIS-4 join the offline sequence in §3.1. AIS-5 and AIS-6
+AIS-1 to AIS-5 join the offline sequence in §3.1. AIS-6
 can alternate with drivers. AIS-7 waits for DMA's lease laws.
 
 ### 3.4 The interface phase and its consumers (2026-12-20)
@@ -488,7 +491,7 @@ owns offline progress, including the source registry and independent SLM-1.
 | Pre-driver machine edge | Partial landed | Ordinary x86 edge and MC1/MC2 baselines; paranoid/reset and hardware binding remain explicit |
 | UART direct package | Partial landed | U0 on every rail, U1 on the oracle, U2's polled driver against the simulated 16550 linked from both rails' emit; U1's law-rail half and the event-driven slices remain for D0–D2's cancellation, saturation and replay |
 | Interface phase | Open, first: before the foundation phase; sized in §3.4 (IF-1–IF-7 and IF-11–IF-25 landed: the ASN.1 backend, ABNF, CSN.1, the peer formats, the contract registry, the provider contract, PKIX, CMS/PKCS, S/MIME, a research-grade sans-I/O TLS 1.3, the packet and name codecs, and HTTP/1.1 over the hosted transports and io_uring; IF-13's CSN.1 front end reads TS 44.060 and TS 24.008 from 3GPP's archives and matches osmo-pcu's published results field for field; IF-8's comparator harness runs eleven comparators in CI on both host classes (asn1c's octets equal BCIR's), and asn1scc on x86-64 over bounded twins of the schemas; IF-9's general-serialization record has landed, its claims only those §4.3 allows, its telecom workload, S1AP against asn1c (asn1c 4.33x and 6.13x BCIR's time, both hosts resolved), and its ITS workload with signatures (BCIR's canonical OER 2.76% smaller than the binary control, and decode with signature verification 1.003x, the signature dominating as expected); IF-10's schemaless H1 is a STOP, its canonical identity H4 a GO and its inferred constraints H3 a STOP, and H2's contracts run the JSON corpora through the harness as IF-9's JSON workload; IF-9's certificate workload runs Mozilla's roots through cgen's DER decoder with wide INTEGERs against OpenSSL, identical verdicts; and selected-field access is measured beside decode; the certificate record (OpenSSL 1.022x and 1.028x BCIR's time) and the JSON workload's have landed, and IF-10's H2 is a STOP, every hypothesis decided) | The twenty-five slices IF-1–IF-25 of [`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md), each at its own gate |
-| Foundation phase | UC-1 through UC-8b (character generation, normalization, folding, collation, identifiers, IDNA, pinned training tables, DER and segmentation) beside the interface work; S1–S19 and P1–P4 and the SLM-2 through SLM-7 hosted path and offline RAG implemented, UC-9 through Gurmukhi and document retrieval checked, UC-9 Gujarati next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
+| Foundation phase | UC-1 through UC-8b (character generation, normalization, folding, collation, identifiers, IDNA, pinned training tables, DER and segmentation) beside the interface work; S1–S19 and P1–P4 and the SLM-2 through SLM-7 hosted path and offline RAG implemented, UC-9 through Lao and AIS-4 checked, Tibetan with AIS-5 next | §3.1: UC-1–UC-8, SLM-1–SLM-7, each at its own gates before deep driver work |
 | UART Linux adapter | Open | D3 direct/adapter behavioral parity and unload/restart safety |
 | virtio queue proof | Open | Character/event plus block/DMA lifecycle, reset and saturation evidence |
 | BCIR UAPI v1 | Gated | UART + virtio-blk evidence, generated ABI tests, compatibility and failure matrix |
@@ -641,9 +644,9 @@ merged work. Check #838 for work in progress before starting an IF slice.
    UTS #46 IDNA, RFC 3492 Punycode and versioned corpus, tokenizer and lexical
    processing. UC-8 adds DER character records and segmentation
    ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md) §10).
-   Follow §3.1 for the offline source, lookup, repertoire and AIS-1 to AIS-4
-   sequence. Run SLM-1 separately on frozen inputs. Retain [UC-9 through Gurmukhi](../training/UNICODE_ROADMAP.md)
-   and rebind SLM-6 and SLM-7 for Gujarati next. Track each build
+   Follow §3.1 for the offline source, lookup, repertoire and AIS-1 to AIS-5
+   sequence. Run SLM-1 separately on frozen inputs. Retain [UC-9 through Lao](../training/UNICODE_ROADMAP.md)
+   and rebind SLM-6 and SLM-7 for Tibetan next. Track each build
    by commit and update the joint tracker with its verification and successor.
    All of it stays under the one-way corpus law (`AGENTS.md`). Build each slice so that the
    unified system of §3.3 can use it: generations and digests, not ad-hoc state. Interface consumers
@@ -658,7 +661,7 @@ merged work. Check #838 for work in progress before starting an IF slice.
    with row 3. Alternate the drivers one slice at a time with the deferred work:
    - the interface phase's deferred formats and protocols;
    - §3.1's remaining SLM slices;
-   - the AI system's AIS-5 … AIS-9 ([`BCIR_AI_SYSTEM_ROADMAP.md`](BCIR_AI_SYSTEM_ROADMAP.md) §6–§7).
+   - the AI system's AIS-6 … AIS-9 ([`BCIR_AI_SYSTEM_ROADMAP.md`](BCIR_AI_SYSTEM_ROADMAP.md) §6–§7).
 
    Grow the deep-learning and modeling work with each driver's traces. A measured bottleneck goes
    to the layer that owns it (§3.2).

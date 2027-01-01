@@ -11,7 +11,9 @@
   "bcir.tests.test_transport:test_split_io_deadlines_and_resets_are_each_a_structured_ending",
   "bcir.tests.test_transport:test_udp_and_io_uring_carry_datagrams",
   "bcir.tests.test_http:test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart",
-  "bcir.tests.test_http:test_how_a_body_is_framed_is_not_the_callers_to_say"
+  "bcir.tests.test_http:test_how_a_body_is_framed_is_not_the_callers_to_say",
+  "bcir.tests.test_transport:test_a_tls_connection_ends_as_its_peer_says",
+  "bcir.tests.test_transport:test_a_tls_stream_keeps_no_data_that_it_has_handed_on"
  ],
  "faults": [
   {
@@ -261,15 +263,15 @@
   },
   {
    "label": "TR-1 a stalled client's ending not a timeout",
-   "old": "            except Timeout:\n                return {\"served\": served, \"ended\": \"timeout\"}",
-   "new": "            except Timeout:\n                return {\"served\": served, \"ended\": \"closed\"}",
+   "old": "    ended = \"timeout\"\n",
+   "new": "    ended = \"closed\"\n",
    "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
    "path": "bcir/hosted/net/transport.py"
   },
   {
    "label": "TR-2 a reset client's ending not a reset",
-   "old": "            except PeerReset:\n                return {\"served\": served, \"ended\": \"reset\"}",
-   "new": "            except PeerReset:\n                return {\"served\": served, \"ended\": \"closed\"}",
+   "old": "    ended = \"reset\"\n",
+   "new": "    ended = \"closed\"\n",
    "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
    "path": "bcir/hosted/net/transport.py"
   },
@@ -433,6 +435,104 @@
    "new": "    unsent = False\n",
    "expects": "test_how_a_body_is_framed_is_not_the_callers_to_say",
    "path": "bcir/net/http.py"
+  },
+  {
+   "label": "TR-10 a TLS stream cut off read as the end of the data",
+   "old": "            self.broken = Truncated(\"the transport ended without a close_notify\")\n",
+   "new": "",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-11 an error alert of the peer read as the end of the data",
+   "old": "                self.broken = PeerAlert(f\"the peer's alert: {event.alert}\")\n",
+   "new": "",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-12 what came before the end of a TLS stream lost",
+   "old": "        if not self.plain and self.broken is not None:\n",
+   "new": "        if self.broken is not None:\n",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-13 a write behind the end not told why it cannot go",
+   "old": "        if self.conn.closed and self.broken is not None:\n            raise self.broken\n",
+   "new": "",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-14 a write refused although the peer still reads",
+   "old": "        if self.conn.closed and self.broken is not None:\n",
+   "new": "        if self.broken is not None:\n",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-15 a TLS stream that keeps the data that it has handed on",
+   "old": "                self.plain += event.data\n                continue\n",
+   "new": "                self.plain += event.data\n",
+   "expects": "test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-16 a TLS stream that keeps every event",
+   "old": "deque(maxlen=self.EVENTS)",
+   "new": "deque()",
+   "expects": "test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-17 a refusal hidden by the transport that cannot take its alert",
+   "old": "            except TransportError:\n                pass  # the refusal is what went wrong\n",
+   "new": "            except ZeroDivisionError:\n                pass\n",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-18 a TLS refusal that leaves the server",
+   "old": "    except TlsError as exc:\n        return {",
+   "new": "    except ZeroDivisionError as exc:\n        return {",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-19 a TLS refusal told without its alert",
+   "old": "\"ended\": f\"refused {exc.alert}\"",
+   "new": "\"ended\": \"refused\"",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-20 a TLS stream cut off told as closed",
+   "old": "    ended = \"truncated\"\n",
+   "new": "    ended = \"closed\"\n",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-21 a peer's alert told as closed",
+   "old": "    ended = \"alert\"\n",
+   "new": "    ended = \"closed\"\n",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-22 a handshake that ends early told without its reason",
+   "old": "                raise self.broken or TransportError(",
+   "new": "                raise TransportError(",
+   "expects": "test_a_tls_connection_ends_as_its_peer_says",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-23 the peer's close_notify not the end of the data",
+   "old": "            if isinstance(event, engine.Closed):\n                self.eof = True\n",
+   "new": "            if isinstance(event, engine.Closed):\n                self.eof = self.eof\n",
+   "expects": "test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
+   "path": "bcir/hosted/net/transport.py"
   }
  ]
 }

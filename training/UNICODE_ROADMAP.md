@@ -29,9 +29,21 @@
 > [UC-9 Devanagari](tools/slm/UC9_DEVANAGARI.md) adds 170 scalars and tests 2,809 conjuncts.
 > [UC-9 Bengali](tools/slm/UC9_BENGALI.md) adds 96 scalars and tests 1,369 conjuncts.
 > [UC-9 Gurmukhi](tools/slm/UC9_GURMUKHI.md) adds 80 scalars and tests 5,202 letter and mark combinations.
-> Next is **UC-9 Gujarati**. Keep all thirteen controls frozen. Rebind verifiers,
-> record features and query projections for
-> each new generation. UC-10 and UC-11 still follow AIS-1–4.
+> [UC-9 Gujarati](tools/slm/UC9_GUJARATI.md) adds 91 scalars and tests 1,225 conjuncts.
+> [UC-9 Odia](tools/slm/UC9_ODIA.md) adds 91 scalars and tests 1,444 conjuncts.
+> [UC-9 Tamil](tools/slm/UC9_TAMIL.md) adds 72 scalars and checks 1,369 pulli sequences.
+> [UC-9 Telugu](tools/slm/UC9_TELUGU.md) adds 101 scalars and tests 1,521 conjuncts.
+> [UC-9 Kannada](tools/slm/UC9_KANNADA.md) adds 92 scalars and tests 3,364 virama sequences.
+> [UC-9 Malayalam with AIS-1](tools/slm/UC9_MALAYALAM.md) adds 118 records.
+> Rebind the verifiers, feature tables and projections at each step.
+> [UC-9 Sinhala with AIS-2](tools/slm/UC9_SINHALA.md) adds 111 records
+> and checks planned Q15 lookups across twenty profiles.
+> [UC-9 Thai with AIS-3](tools/slm/UC9_THAI.md) adds 87 records and
+> compares batched and cached results across twenty-one profiles.
+> [UC-9 Lao with AIS-4](tools/slm/UC9_LAO.md) adds 83 records and
+> checks both join paths. [Tibetan with AIS-5](tools/slm/UC9_TIBETAN.md)
+> checks fused text against 23 controls. [Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
+> qualifies five tables. Complete Hangul and system optimization trials before UC-10 and UC-11.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
@@ -988,13 +1000,65 @@ has 5,611 records. The 136,563-byte manifest records 4,253 of 13,515
 joint cells. DER takes 739,592 bytes. [The study](tools/slm/UC9_GURMUKHI.md)
 checks nukta, addak, virama, vowel signs and source spans across thirteen profiles.
 
-**Next is UC-9 Gujarati.** Check nukta and virama order, vowel signs,
-conjuncts, digits and source spans. The two tables have 2,581
-record slots and 308,984 bytes left. Continue with the remaining
-Brahmic scripts, Thai, Lao, Tibetan, then Hangul — each a repertoire
-extension of the admitted block list with the full conformance suites, and a
-recorded measurement of `catalog.json`'s size and the joint-statistics cross
-product at each stage.
+**Gujarati complete.** The [Gujarati profile](UNICODE_LANGREF.md#1412-uc-9-gujarati)
+has 5,702 records. The 138,387-byte manifest records 4,321 of 13,808
+joint cells. DER takes 749,920 bytes. [The study](tools/slm/UC9_GUJARATI.md)
+checks mark order, conjuncts, vowel signs, digits and citations across fourteen profiles.
+
+**Odia complete.** The [Odia profile](UNICODE_LANGREF.md#1413-uc-9-odia)
+has 5,793 records. The 140,128-byte manifest records 4,390 of 14,103
+joint cells. DER takes 760,108 bytes. [The study](tools/slm/UC9_ODIA.md)
+checks split vowels, nukta, conjuncts, fractions and citations across fifteen profiles.
+
+**Tamil complete.** The [Tamil profile](UNICODE_LANGREF.md#1414-uc-9-tamil)
+has 5,865 records. The 141,878-byte manifest records 4,458 of 14,400
+joint cells. DER takes 768,134 bytes. [The study](tools/slm/UC9_TAMIL.md)
+checks pulli, split vowels, numbers and citations across sixteen profiles.
+
+**Telugu complete.** The [Telugu profile](UNICODE_LANGREF.md#1415-uc-9-telugu)
+has 5,966 records. The 144,036-byte manifest records 4,550 of 14,860
+joint cells. DER takes 779,768 bytes. [The study](tools/slm/UC9_TELUGU.md)
+checks split AI, length marks, conjuncts, fraction digits and cited bytes.
+
+**Kannada complete.** The [Kannada profile](UNICODE_LANGREF.md#1416-uc-9-kannada)
+has 6,058 records. The 145,872-byte manifest records 4,621 of 15,163
+joint cells. DER takes 790,210 bytes. [The study](tools/slm/UC9_KANNADA.md)
+checks recursive OO, virama, reordered marks, digits and source ranges.
+
+**Malayalam complete.** The [Malayalam profile](UNICODE_LANGREF.md#1417-uc-9-malayalam)
+has 6,176 records. The 147,810-byte manifest records 4,692 of 15,468
+joint cells. DER takes 804,062 bytes. The [study](tools/slm/UC9_MALAYALAM.md)
+binds two source revisions on each of nineteen profiles to knowledge epochs.
+
+**Sinhala complete.** [Both blocks](UNICODE_LANGREF.md#1418-uc-9-sinhala) bring
+the catalog to 6,287 records. The 151,167-byte manifest records 4,770 of
+15,913 joint cells. The [study](tools/slm/UC9_SINHALA.md) checks 3,481 virama
+sequences and covers 2,560 epoch-bound requests with Python and C.
+
+**Thai complete.** [The Thai block](UNICODE_LANGREF.md#1419-uc-9-thai) brings
+the catalog to 6,374 records. The 152,818-byte manifest records 4,831
+of 16,223 joint cells. The [study](tools/slm/UC9_THAI.md) checks mark
+order, preposed vowels, literal citations and 2,688 batch members.
+
+**Lao complete.** [Lao](UNICODE_LANGREF.md#1420-uc-9-lao) brings
+the catalog to 6,457 rows and 58 blocks. The 154,475-byte manifest
+records 4,893 of 16,535 joint cells. The [join study](tools/slm/UC9_LAO.md)
+checks 30 keys, paired revisions and rejection of unsupported roles.
+
+**Tibetan complete.** [Tibetan](UNICODE_LANGREF.md#1421-uc-9-tibetan)
+brings the catalog to 6,668 rows and 59 blocks. The 157,423-byte
+manifest records 4,996 of 16,849 joint cells. [AIS-5](tools/slm/UC9_TIBETAN.md)
+checks fused text against the pinned scalar oracles for 23 profiles.
+
+**[Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage) complete.**
+The new root holds 18,291 records in five bounded tables. Six single-table
+and seventeen two-page generations retain their exact DER bytes and primary
+keys. Global row ordinals apply only inside their generation.
+
+**Next is UC-9 Hangul.** Check algorithmic decomposition and composition
+for all 11,172 modern syllables, Jamo compatibility and segmentation,
+collation and cited retrieval. Keep normalization and segmentation
+independent of the storage layout. Recheck the 23 earlier profiles.
 
 *Gate:* the same battery over the larger admitted set; the manifest-size
 measurement recorded in the slice's PR (class `wall`, indicative). *RED:* the

@@ -21,7 +21,8 @@
   "bcir.tests.test_cms_recipients:test_a_tag_is_as_long_as_the_parameters_say",
   "bcir.tests.test_cms_recipients:test_the_type_of_the_content_is_authenticated",
   "bcir.tests.test_cms_recipients:test_every_secret_of_a_message_is_drawn_anew",
-  "bcir.tests.test_cms_recipients:test_what_cannot_be_enveloped_is_refused_before_anything_is_sent"
+  "bcir.tests.test_cms_recipients:test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else"
  ],
  "faults": [
   {
@@ -562,6 +563,13 @@
    "new": "    if False:\n",
    "expects": "test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
    "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-78 a content-encryption key transported to a key for RSASSA-PSS alone",
+   "old": "    if cert.key.name == \"rsa-pss\":\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/recipients.py"
   }
  ]
 }

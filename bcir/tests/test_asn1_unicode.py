@@ -124,7 +124,40 @@ def test_unicode_record_refusals():
     _reject(der.encode_records, [values[0] | {"ccc": True}])
 
 
+def shard_fixture():
+    # The smallest third table. These synthetic scalars test storage only.
+    prototype = der.decode_records(FIXTURE.read_bytes())[0]
+    rows = [prototype | {"codePoint": cp} for cp in range(8193)]
+    return rows, der.encode_shards(iter(rows))
+
+
+def test_unicode_shard_contract():
+    rows, raw = shard_fixture()
+    _reject(der.encode_catalog, rows)
+    _reject(der.encode_shards, rows[:-1])
+    _reject(der.encode_shards, rows[:-1] + [rows[-2]])
+    assert der.decode_shards(raw) == rows
+    _reject(der.decode_catalog, raw, paged=True)
+    _reject(der.decode_catalog, raw, paged=False)
+    _reject(der.decode_shards, FIXTURE.read_bytes())
+    _reject(der.decode_shards, indefinite(raw))
+    _reject(der.load_records, FIXTURE, records_sha256=DIGEST, paged=True, sharded=True)
+
+    envelope = der.MODULE.decode(der.SHARDS, raw)
+    directory = der.MODULE.decode(der.MANIFEST, envelope["manifest"])
+    assert [s["count"] for s in directory["shards"]] == [4096, 4096, 1]
+
+    def malformed(manifest):
+        return der.MODULE.encode(der.SHARDS, envelope | {"manifest": manifest})
+
+    _reject(der.decode_shards, malformed(bytes(der.MAX_MANIFEST_BYTES + 1)))
+    for count in (2, 17):
+        bad = directory | {"shards": directory["shards"][:1] * count}
+        _reject(der.decode_shards, malformed(der.MODULE.encode(der.MANIFEST, bad)))
+
+
 if __name__ == "__main__":
     test_unicode_record_contract()
     test_unicode_record_schema()
     test_unicode_record_refusals()
+    test_unicode_shard_contract()

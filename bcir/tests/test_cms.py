@@ -391,6 +391,63 @@ def test_a_certificate_signs_where_its_key_is_for_signatures():
     assert _code(signed.sign, CONTENT, issuer, sk, "ed25519", InTreePython()) == "usage"
 
 
+def test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else():
+    """RFC 4055 §1.2, §3.3: under a certificate for RSASSA-PSS, nothing by RSASSA-PKCS1-v1_5 is written or taken, by whichever
+    of its two names; under one with parameters, no other digest; nor is a key transported to such a key."""
+    if not _PYCA:
+        return
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from bcir.cms import enveloped
+    from bcir.hosted.crypto.openssl import OpenSSL
+    from bcir.tests.test_pkix import _name, algorithm_id, pss_params, spki
+
+    pair, p = rsa.generate_private_key(public_exponent=65537, key_size=2048), OpenSSL()
+    form = (serialization.Encoding.DER, serialization.PrivateFormat.PKCS8)
+    private = keys.read_pkcs8(pair.private_bytes(*form, serialization.NoEncryption())).key
+    n = pair.public_key().public_numbers().n
+    kinds = {
+        "any": spki("rsa", None, n),
+        "pss": spki("rsa-pss", None, n),
+        "pss-sha256": spki("rsa-pss", pss_params("sha256", 32), n),
+        "pss-sha384": spki("rsa-pss", pss_params("sha384", 48), n),
+        "pss-longer-salt": spki("rsa-pss", pss_params("sha256", 33), n),  # than a digest is
+    }
+    certs = {
+        kind: x509.read_certificate(make("signer", "signer", "signer", "signer", spki=key))
+        for kind, key in kinds.items()
+    }
+    bare = lambda data: data.pop("certificates")  # noqa: E731
+    encryption = {"algorithm": signed.oid_of(x509.RSA_ENCRYPTION), "parameters": x509.NULL}
+    fits = {
+        "rsa-pkcs1-sha256": {"any"},
+        "rsa-pss-sha256": {"any", "pss", "pss-sha256"},
+        "rsa-pss-sha384": {"any", "pss", "pss-sha384"},
+    }
+    for name, able in fits.items():
+        der = signed.sign(CONTENT, certs["any"], private, name, p)
+        messages = [_changed(der, bare)]
+        if name == "rsa-pkcs1-sha256":  # the same signature by its other name (RFC 3370 §3.2)
+            renamed = lambda data: data["signerInfos"][0].update(signatureAlgorithm=encryption)  # noqa: E731
+            messages.append(_changed(messages[0], renamed))
+        for kind, cert in certs.items():
+            told = "ok" if kind in able else "usage"
+            assert _code(signed.sign, CONTENT, cert, private, name, p) == told, (name, kind)
+            for message in messages:
+                result = signed.verify(message, [p], certificates=[cert])
+                told = "ok" if kind in able else "syntax"
+                assert result.signers[0].code == told, (name, kind, result.signers[0])
+            algorithm = signed._algorithm_id(name)
+            request = keys.make_request(_name("x"), kinds[kind], private, name, p, algorithm)
+            assert keys.read_request(request, [p]).code == told, (name, kind)
+    for kind, key in kinds.items():  # and where its key usage has keyEncipherment too
+        cert = make("signer", "signer", "signer", "signer", spki=key, ku="101")
+        to = [enveloped.KeyTransport(x509.read_certificate(cert))]
+        told = "ok" if kind == "any" else "recipient"
+        assert _code(enveloped.make, CONTENT, to, p, cipher="aes-128-gcm") == told, kind
+
+
 def test_a_signing_time_is_written_in_its_century():
     """§11.3: a UTCTime, whose year has two digits, from 1950 to 2049, and a GeneralizedTime before and after."""
     cert, sk = _signer()

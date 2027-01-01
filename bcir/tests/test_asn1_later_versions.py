@@ -509,11 +509,13 @@ _SENDS = {"der": ("der",), "ber": ("der",), "coer": ("coer", "boer"), "boer": ("
 
 
 def _own_types() -> dict:
-    """`c` and `e` are of an earlier version, and in the ones named with a `1` is one addition."""
+    """`C` and `E` are of an earlier version, and in the ones named with a `1` is one addition. `T` begins with the tag
+    of what is in its `c`."""
     return _types(
         "C ::= CHOICE { a INTEGER, ... }\nE ::= ENUMERATED { a, ... }\n"
         "C1 ::= CHOICE { a INTEGER, ..., k INTEGER }\nE1 ::= ENUMERATED { a, ..., k }\n"
-        "C0 ::= CHOICE { a INTEGER }\nE0 ::= ENUMERATED { a }\nCS ::= CHOICE { s SEQUENCE { }, ... }"
+        "C0 ::= CHOICE { a INTEGER }\nE0 ::= ENUMERATED { a }\nCS ::= CHOICE { s SEQUENCE { }, ... }\n"
+        "T ::= CHOICE { c C, b [7] NULL }\nT1 ::= CHOICE { c C1, b [7] NULL }"
     )
 
 
@@ -529,7 +531,7 @@ def test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other():
     types, writers = _own_types(), [rule for rule in SYNTAX if rule != "ber"]
     numbers, taken = ("der", "ber", "coer", "boer"), 0
     for read, sends in _SENDS.items():
-        for name, value in (("C", ("k", 7)), ("E", 1)):
+        for name, value in (("C", ("k", 7)), ("T", ("c", ("k", 7))), ("E", 1)):
             octets = _encode(types[name + "1"], value, OWN.get(read, read))
             got = _decode(types[name], octets, read)
             for rule in writers:
@@ -548,7 +550,7 @@ def test_it_is_sent_on_in_the_transfer_syntax_that_it_came_in_and_in_no_other():
                     _refused(_transcode, types[name], octets, read, rule),
                 ):
                     assert words in said, (read, rule, said)
-    assert taken == 18 + 4 * 3 + 13, taken
+    assert taken == 2 * 18 + 4 * 3 + 13, taken
 
 
 def test_a_writer_of_der_holds_to_it_what_ber_let_a_sender_choose():
@@ -857,10 +859,16 @@ def test_it_selects_no_row_of_a_table_and_may_be_in_what_one_selects():
         for opened in (anew["l"][1]["v"], anew["s"]):
             assert isinstance(opened, Contained), (rule, anew)
         assert tool.encode(old, anew, rule) == octets, (rule, anew)
-    # C has no value for one, and so none for what an open type with one in it contains: that stays octets.
+    # C has no value for one, and so none for what an open type with one in it contains: that stays octets. An open type
+    # whose type an INTEGER tells has a value in C else.
+    kinds = {"T": old, "O": _types(_HOLDS % ("", ""))["O"]}
     value = {"l": [five, pick], "s": Contained(("k", 8))}
     sent = [("T", rule, tool.encode(new, value, rule)) for rule in rules]
-    said = held({"T": old}, rules, {"T": []}, extra=sent)
+    new = _types(_HOLDS % (", three", ", k INTEGER"))["O"]
+    for number, one in ((1, ("k", 7)), (1, ("a", 5)), (2, 2), (2, 1)):
+        value = {"id": number, "v": Contained(one)}
+        sent += [("O", rule, tool.encode(new, value, rule)) for rule in rules]
+    said = held(kinds, rules, {"T": [], "O": []}, extra=sent)
     assert set(said) == {(rule, "OK") for rule in (*rules, "der!", "buper", "baper")}, said
 
 

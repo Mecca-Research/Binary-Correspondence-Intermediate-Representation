@@ -631,7 +631,7 @@ def test_ci_fetches_the_pinned_sources_and_requires_them():
         return  # an installed wheel carries no workflow
     with open(workflow, encoding="utf-8") as fh:
         jobs = re.split(r"\n  (?=[a-z][a-z0-9-]*:\n)", fh.read())
-    owners = [j for j in jobs if "tools/asn1/corpus.py" in j]
+    owners = [j for j in jobs if "tools/asn1/corpus.py --sources" in j]
     assert len(owners) == 1 and owners[0].startswith("asn1-corpus:"), "one job owns the corpus"
     job = owners[0]
     key = re.search(r"^ +key: (.*)$", job, re.M)

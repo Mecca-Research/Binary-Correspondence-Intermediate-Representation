@@ -161,8 +161,8 @@
    "label": "OG-1 an untagged CHOICE's tag written once",
    "expects": "test_the_generated_codec_reads_and_writes_the_same_octets",
    "path": "bcir/asn1/cgen.py",
-   "old": "                    if again:\n                        out.append(\n",
-   "new": "                    if again and c.extensible:\n                        out.append(\n"
+   "old": "                    if again:\n                        out.append(_indent(",
+   "new": "                    if again and c.extensible:\n                        out.append(_indent("
   },
   {
    "label": "OG-2 the inner CHOICE's tag not compared",

@@ -1,0 +1,38 @@
+{
+  "command": [
+    "@python",
+    "training/tools/unicode/verify_unicode.py",
+    "--group",
+    "odia"
+  ],
+  "faults": [
+    {
+      "expects": "odia",
+      "label": "shift the Oriya block ordinal",
+      "new": "(27,), ODIA_ADDITIONS",
+      "old": "(26,), ODIA_ADDITIONS",
+      "path": "training/tools/unicode/records.py"
+    },
+    {
+      "expects": "odia",
+      "label": "remove virama as a conjunct linker",
+      "new": "prop = self.properties[bisect_right(self.starts, point) - 1]\n        return prop._replace(incb=\"Extend\") if point == 0xB4D else prop",
+      "old": "return self.properties[bisect_right(self.starts, point) - 1]",
+      "path": "bcir/hosted/training/unicode_segment.py"
+    },
+    {
+      "expects": "odia",
+      "label": "illegally compose DDA with nukta",
+      "new": "composite = 0xB5C if (first, point) == (0xB21, 0xB3C) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    },
+    {
+      "expects": "odia",
+      "label": "prevent Odia AI from composing",
+      "new": "composite = None if (first, point) == (0xB47, 0xB56) else self.composition.get((first, point))",
+      "old": "composite = self.composition.get((first, point))",
+      "path": "bcir/hosted/training/unicode_normalize.py"
+    }
+  ]
+}

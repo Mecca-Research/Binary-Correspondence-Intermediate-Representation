@@ -7,7 +7,8 @@
   `docs/PARITY.md`. The gate for this subject holds all three equal.
 - Twelve axes are **declared**, not twelve produced. One axis has no producer
   anywhere in non-test `bcir/` — and it is the one the `safe` policy weights.
-- One axis has four producers and is weighted **zero** by every shipped policy.
+- All four standard policies give `accuracy` **zero** weight. The AIS-2 query
+  planner uses separate weights for its lookup objectives.
   Declared-and-unpriced sits next to produced-and-unweighted, in the same table.
 - A survey of an interface is not a survey of its callers: the planner's
   innermost constructor builds cost vectors **positionally**, so a keyword scan
@@ -22,39 +23,35 @@ weight each shipped policy gives the axis (`bcir/kbcir/weights.py`).
 <!-- generated: axes -->
 | # | axis | files that produce it | latency | throughput | energy | safe |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | `compute` | 11 | 2 | 2 | 1 | 1 |
-| 1 | `memory` | 12 | 2 | 3 | 1 | 1 |
+| 0 | `compute` | 12 | 2 | 2 | 1 | 1 |
+| 1 | `memory` | 13 | 2 | 3 | 1 | 1 |
 | 2 | `fabric` | 2 | 1 | 1 | 1 | 1 |
 | 3 | `sync` | 4 | 1 | 1 | 1 | 2 |
-| 4 | `compile` | 0 | 0 | 0 | 0 | 1 |
+| 4 | `compile` | 1 | 0 | 0 | 0 | 1 |
 | 5 | `thermal` | 15 | 0 | 0 | 2 | 1 |
 | 6 | `power` | 9 | 0 | 0 | 3 | 1 |
 | 7 | `reliability` | 1 | 1 | 1 | 1 | 3 |
 | 8 | `security` | 0 | 0 | 0 | 0 | 1 |
-| 9 | `accuracy` | 4 | 0 | 0 | 0 | 0 |
+| 9 | `accuracy` | 5 | 0 | 0 | 0 | 0 |
 | 10 | `contention` | 6 | 1 | 2 | 1 | 1 |
-| 11 | `verification` | 2 | 1 | 1 | 1 | 2 |
+| 11 | `verification` | 3 | 1 | 1 | 1 | 2 |
 <!-- /generated -->
 
-Read the two extreme rows together, because they are the lesson:
+Compare the two rows where production and policy diverge.
 
-- **`security`** — produced by nothing. `perf`, `throughput` and `energy` weight
-  it `0`; `safe` weights it `1`. So the one policy that would price it is the one
-  policy for which nothing supplies it. It is a declared axis with a reserved
-  meaning, and this corpus labels it that way rather than implying a live signal.
-- **`accuracy`** — produced by four modules, and weighted `0` by all four
-  policies. The signal exists and no shipped policy currently pays for it.
-
-Neither is a defect. Both are the difference between an IR that *declares* a
-resource model and one that has *implemented* every axis of it, and a corpus that
-cannot tell you which is which is not teaching the IR — it is advertising it.
+- **`security`** has no keyword producer. Only `safe` gives it a nonzero
+  weight, so the reserved axis contributes nothing to current scores.
+- **`accuracy`** has several producers. All four policies in the table give
+  it weight `0`. The separate AIS-2 planner in `bcir/kbcir/query.py` prices
+  the Q8 accuracy penalty when comparing lookup candidates.
 
 ### Why the producer count is keyword-only, and says so
 
 `bcir/kbcir/realize.py` builds the planner's innermost cost vector positionally,
 with a comment saying it does so deliberately (resolving names through a dict on
-every call is the wrong cost in the hot constructor). A keyword scan therefore
-under-counts: `compile` shows a producer count that misses that constructor.
+every call is the wrong cost in the hot constructor). The keyword scan counts
+the AIS-2 planner's explicit `compile=` charge for loading or compiling a
+kernel. It misses the positional constructor in `realize.py`.
 
 The check is left keyword-only *and documented*, rather than quietly extended
 into a half-parser, because the honest boundary of a scan is part of what it

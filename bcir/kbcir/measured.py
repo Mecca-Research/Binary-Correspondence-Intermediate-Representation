@@ -131,7 +131,7 @@ class MeasuredPlan:
 
     program: str  # the module's R13 digest (decimal), or B1's family:shape for an artifact
     target: str  # `schedule_artifact.target_fingerprint` (SHA-256)
-    workload: str  # `Workload.digest()` (SHA-256)
+    workload: str  # Workload SHA-256, optionally scoped to a knowledge epoch
     theta: str  # `provenance.hash_theta` (decimal)
     policy: str  # the admitted candidate: a portfolio policy name, or B1's tile plan name
     plan: str  # `assignment_digest` of what the policy selected when measured (SHA-256)
@@ -292,12 +292,17 @@ def assignment_digest(result) -> str:
     return _sha256_of(_canonical(rows))
 
 
-def scope_key(module, target, workload) -> tuple[str, str, str]:
+def scope_key(module, target, workload, *, knowledge_epoch=None) -> tuple[str, str, str]:
     """(program, target, workload) as the corpus files them."""
     from .provenance import module_identity
     from .schedule_artifact import target_fingerprint
 
-    return str(module_identity(module).digest), target_fingerprint(target), workload.digest()
+    key = workload.digest()
+    if knowledge_epoch is not None:
+        from .knowledge import input_key
+
+        key = input_key(key, knowledge_epoch, role="measured workload")
+    return str(module_identity(module).digest), target_fingerprint(target), key
 
 
 def theta_key(theta) -> str:
@@ -373,10 +378,16 @@ class MeasuredCorpus:
             sorted({entry.policy for entry in self.lookup(program, target, workload, theta=theta)})
         )
 
-    def physical_targets(self) -> int:
+    def physical_targets(self, *, workload: str | None = None) -> int:
         """Distinct targets whose evidence is attested silicon (bare metal with a PMU) -- the
         count the two-target rule reads."""
-        return len({entry.target for entry in self._entries if entry.silicon})
+        return len(
+            {
+                entry.target
+                for entry in self._entries
+                if entry.silicon and (workload is None or entry.workload == workload)
+            }
+        )
 
     def extends(self, older: "MeasuredCorpus") -> bool:
         """True iff this corpus is `older` with entries appended: the only relation two
@@ -458,6 +469,7 @@ def measure_plans(
     workload,
     source_commit: str,
     repeats: int = 3,
+    knowledge_epoch=None,
 ) -> tuple[MeasuredPlan, ...]:
     """B1's discipline for whole plans: for every policy, the plan `optimize` selects is run
     once unmeasured (warm-up, excluded), then `repeats` times under the OS counters, once
@@ -475,7 +487,9 @@ def measure_plans(
     members = tuple(policies)
     if not members or len({policy.name for policy in members}) != len(members):
         raise ValueError("policies must be a nonempty set of distinct names")
-    program, target, workload_digest = scope_key(module, h, workload)
+    program, target, workload_digest = scope_key(
+        module, h, workload, knowledge_epoch=knowledge_epoch
+    )
     episode = theta_key(theta)
     attestation = host_attestation()
     architecture = platform.machine() or "unknown"

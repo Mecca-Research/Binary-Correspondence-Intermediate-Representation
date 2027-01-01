@@ -15,7 +15,22 @@ digits, repeats the training design and compares ten retrieval profiles.
 [Devanagari](UC9_DEVANAGARI.md) adds three blocks, checks canonical
 equivalents and compares eleven profiles. [Bengali](UC9_BENGALI.md) checks
 two-part vowels and compares twelve profiles. [Gurmukhi](UC9_GURMUKHI.md) tests
-addak and virama across thirteen profiles. UC-9 Gujarati is next.
+addak and virama across thirteen profiles. [Gujarati](UC9_GUJARATI.md)
+tests 1,225 conjuncts and compares fourteen profiles. [Odia](UC9_ODIA.md) tests
+three two-part vowels and 1,444 conjuncts across fifteen profiles.
+[Tamil](UC9_TAMIL.md) covers four vowel compositions, pulli and the
+Tamil-only mark sample across nine fits. [Telugu](UC9_TELUGU.md) covers
+two-part AI, fraction digits and 1,521 conjuncts. [Kannada](UC9_KANNADA.md)
+covers recursive OO, 3,364 virama sequences and combined mark sampling.
+[Malayalam and AIS-1](UC9_MALAYALAM.md) bind the original lookup
+bytes, proposals, release decisions, stages and checkpoints to knowledge
+epochs. [Sinhala and AIS-2](UC9_SINHALA.md) reproduce the lookup frontier
+and compare reference, Python StreamPack and C results on twenty
+profiles. [Thai and AIS-3](UC9_THAI.md) compare solo, batched and cached
+execution on twenty-one profiles. [Lao and AIS-4](UC9_LAO.md) join
+indexed rows and gate reader inputs by their ordered roles. [Tibetan and
+AIS-5](UC9_TIBETAN.md) compare streaming text with scalar references,
+the original B1 token IDs and 23 generations of the record profile.
 
 This research template answers one question. Does attaching the character
 records of the **current input token** improve next-token prediction when

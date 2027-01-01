@@ -4,18 +4,18 @@
 -- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
 -- RFC 1071's checksum over the whole encoding with its own bits zero.
 
-BCIRICMP ENCODING-DEFINITIONS ::= BEGIN
-#Type ::= #INT
-#Code ::= #INT
-#Checksum ::= #BCIR-CHECKSUM
-#Payload ::= #OCTETS
-#Pdu ::= #CONCATENATION
-Pdu-structure ::= #Pdu { type #Type, code #Code, checksum #Checksum, rest #Payload }
-w8 #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 MULTIPLE OF bit ENCODING positive-int }
-typeObj #Type ::= { ENCODING w8 }
-codeObj #Code ::= { ENCODING w8 }
-checksumObj #Checksum ::= { ALGORITHM internet-checksum }
-rest #CONDITIONAL-REPETITION ::= { ELSE REPETITION-SPACE DETERMINED BY not-needed }
-payloadObj #Payload ::= { REPETITION-ENCODING rest }
-pduObj #Pdu ::= { CONCATENATION ORDER textual ALIGNMENT none }
+BCIR-ICMP ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  type #INT (0..255), code #INT (0..255), checksum #BCIR-CHECKSUM,
+  rest #Rest }
+
+-- Each number has the bits that its bounds need. `rest` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
 END

@@ -167,6 +167,187 @@ def test_split_io_deadlines_and_resets_are_each_a_structured_ending():
         raise AssertionError("a connection to a closed port was made")
 
 
+def _raised(kind, action):
+    try:
+        action()
+    except kind as exc:
+        return exc
+    raise AssertionError(f"no {kind.__name__}")
+
+
+def _pair(talk):
+    """What a TLS client's stream does with a server that runs `talk(its stream)` after the handshake."""
+    from bcir.tests import test_tls
+
+    double = test_tls._Double()
+    # not in the thread, since the two sides share the certificates that the tests make once
+    config = test_tls._server_config(double)
+    sock, port = _listener()
+
+    def run() -> None:
+        conn, _ = sock.accept()
+        try:
+            talk(transport.TlsStream.server(transport.Stream(conn, 5), config))
+        finally:
+            conn.close()
+            sock.close()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    stream = transport.Stream.connect("127.0.0.1", port, 5)
+    return transport.TlsStream.client(stream, test_tls._client(double).config), thread
+
+
+class _Gone:
+    """A transport that has some octets still to read, and takes none."""
+
+    def __init__(self, octets: bytes) -> None:
+        self.octets = octets
+
+    def read(self) -> bytes:
+        out, self.octets = self.octets, b""
+        return out
+
+    def write(self, data: bytes) -> None:
+        if data:
+            raise transport.PeerReset("gone")
+
+
+def test_a_tls_connection_ends_as_its_peer_says():
+    """RFC 9846 §6.1, RFC 9112 §9.8: only a close_notify is the end of the data. A transport that ends without one is
+    `Truncated` and an error alert `PeerAlert`, each after what came before it."""
+    body = b"HTTP/1.1 200 OK\r\n\r\npart"  # its length is where the connection ends
+
+    def told(stream) -> None:
+        stream.write(body)
+        stream.close()
+
+    def cut(stream) -> None:
+        stream.write(body)
+        stream.stream.close()
+
+    def alert(stream) -> None:
+        stream.write(body)
+        stream.conn._send_alert("internal_error")
+        stream.stream.write(stream.conn.data_to_send())
+        stream.stream.close()
+
+    ask = [("GET", b"/", [("host", b"h")], b"")]
+    for talk, kind in ((told, None), (cut, transport.Truncated), (alert, transport.PeerAlert)):
+
+        def answer(stream, talk=talk) -> None:
+            stream.read()  # a socket that is closed with a request unread resets the connection
+            talk(stream)
+
+        c, thread = _pair(answer)
+        if kind is None:
+            assert [m.body for m in transport.exchange(c, ask)] == [b"part"]
+        else:
+            assert isinstance(
+                _raised(kind, lambda c=c: transport.exchange(c, ask)), transport.Ended
+            )
+        thread.join(10)
+        c.close()
+        c, thread = _pair(talk)
+        thread.join(10)
+        came = b""
+        while len(came) < len(body):
+            came += c.read(7)
+        assert came == body
+        for _ in range(2):  # and the same each time it is asked
+            assert c.read() == b"" if kind is None else _raised(kind, c.read)
+        if kind is transport.PeerAlert:
+            assert "internal_error" in str(_raised(kind, lambda c=c: c.write(b"x")))
+        c.close()
+
+    # a peer that ends its own direction, with a close_notify or without one, still reads
+    for said in (True, False):
+        heard: list = []
+
+        def half(stream, said=said, heard=heard) -> None:
+            if said:
+                stream.conn.close()
+                stream.stream.write(stream.conn.data_to_send())
+            stream.stream.sock.shutdown(socket.SHUT_WR)
+            heard.append(stream.read())
+
+        c, thread = _pair(half)
+        assert c.read() == b"" if said else _raised(transport.Truncated, c.read)
+        c.write(b"still here")
+        thread.join(10)
+        assert heard == [b"still here"]
+        c.close()
+
+    # a refusal is told as itself, though the transport takes its alert no more
+    from bcir.tests import test_tls
+    from bcir.tls import engine
+
+    double = test_tls._Double()
+    gone = _Gone(b"\x16\x03\x01\xff\xff")
+    stream = transport.TlsStream(gone, engine.Server(test_tls._server_config(double)))
+    assert _raised(engine.TlsError, stream.read).alert == "record_overflow"
+
+    # the server's record of a client that has gone
+    get = b"GET / HTTP/1.1\r\nHost: h\r\n\r\n"
+
+    def bad(client) -> None:
+        client.stream.write(b"\x17\x03\x03\x00\x20" + bytes(32))
+
+    def last_word(client) -> None:
+        client.conn._send_alert("internal_error")
+        client.stream.write(client.conn.data_to_send())
+
+    for end, ended in (
+        (lambda client: client.conn.close(), "closed"),
+        (lambda client: None, "truncated"),
+        (last_word, "alert"),
+        (bad, "refused bad_record_mac"),
+    ):
+        port, thread, record = _serve(_echo, tls=test_tls._server_config(double))
+        stream = transport.Stream.connect("127.0.0.1", port, 5)
+        client = transport.TlsStream.client(stream, test_tls._client(double).config)
+        client.write(get)
+        assert client.read().startswith(b"HTTP/1.1 200 OK\r\n")
+        end(client)
+        client.stream.write(client.conn.data_to_send())
+        client.stream.sock.shutdown(socket.SHUT_WR)
+        thread.join(10)
+        client.stream.close()
+        assert record == [{"served": 1, "ended": ended}]
+    # one that goes within the handshake
+    for tls_octets, said in (
+        (b"\x16\x03\x01\x00", "Truncated"),
+        (b"\x16\x03\x01\xff\xff", "record_overflow"),
+    ):
+        port, thread, record = _serve(_echo, tls=test_tls._server_config(double))
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as raw:
+            raw.send(tls_octets)
+            raw.shutdown(socket.SHUT_WR)
+            thread.join(10)
+        assert len(record) == 1 and said in record[0]["error"], record
+
+
+def test_a_tls_stream_keeps_no_data_that_it_has_handed_on():
+    """What is read is gone from the stream, and of what else happens the newest events are kept."""
+    size = 1 << 20
+
+    def talk(stream) -> None:
+        for _ in range(stream.EVENTS + 6):
+            stream.conn.key_update(False)
+        stream.write(bytes(size))
+        stream.close()
+
+    c, thread = _pair(talk)
+    got = 0
+    while data := c.read(1 << 16):
+        got += len(data)
+    thread.join(10)
+    c.close()
+    assert got == size and not c.plain
+    kinds = {type(event).__name__ for event in c.events}
+    assert len(c.events) == c.EVENTS and kinds == {"KeyUpdated", "Closed"}
+
+
 def test_udp_and_io_uring_carry_datagrams():
     a, b = transport.Datagrams(timeout=2), transport.Datagrams(timeout=0.2)
     a.send(b"ping", b.address)

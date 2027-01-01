@@ -155,7 +155,8 @@ def _t975(df: int) -> float:
 def estimate(default_ns, alternative_ns) -> tuple[int, int, int]:
     """The alternative's time over the default's from paired rounds (round i of each measured in
     one rotated round): the geometric mean of the ratios and its 95% Student-t interval, each as
-    Q8 (rounded half up). Refuses unpaired, short or non-positive measurements."""
+    positive Q8 (round half up, minimum one). Refuses unpaired, short or non-positive
+    measurements."""
     default_ns, alternative_ns = list(default_ns), list(alternative_ns)
     if len(default_ns) != len(alternative_ns) or len(default_ns) < 5:
         raise ValueError("estimate needs at least five paired rounds")
@@ -166,7 +167,9 @@ def estimate(default_ns, alternative_ns) -> tuple[int, int, int]:
     half = _t975(len(logs) - 1) * statistics.stdev(logs) / math.sqrt(len(logs))
 
     def q8(x: float) -> int:
-        return int(math.floor(Q8 * math.exp(x) + 0.5))
+        # A slow round can push a positive interval endpoint below half
+        # a unit. ChoiceTable represents positive ratios starting at 1.
+        return max(1, int(math.floor(Q8 * math.exp(x) + 0.5)))
 
     return q8(mean), q8(mean - half), q8(mean + half)
 

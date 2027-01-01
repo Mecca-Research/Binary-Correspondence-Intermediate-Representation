@@ -133,20 +133,24 @@ def rtl_pairs(rows, source, script):
     """Direct SLM-7 control for uncased scripts. Split scalars before pairing."""
     _, _, ids = rp.alphabet(rows)
 
-    def sample(code, category):
+    def sample(code, *categories):
         return sorted(
             (
                 chr(cp)
                 for cp, row in rows.items()
                 if row["script"] == code
-                and row["general_category"] == category
+                and row["general_category"] in categories
                 and rp.nfc_lf(chr(cp)) == chr(cp)
             ),
             key=sha256_text,
         )
 
     letters = sample(script, "Lo")
-    marks = sample(script, "Mn")
+    # Tamil (3 Mn), Kannada (8 Mn) and Sinhala (6 Mn) need Mc to supply ten
+    # distinct signs. Sort the combined pool once before splitting.
+    marks = (
+        sample(script, "Mn", "Mc") if script in ("Taml", "Knda", "Sinh") else sample(script, "Mn")
+    )
     latin = sample("Latn", "Ll")
     if len(letters) < 26 or len(marks) < 10 or len(latin) < 26:
         raise ValueError("insufficient uncased examples")
@@ -222,6 +226,56 @@ RTL_PINS = {
         "a222539381ace797ab886ca07fb73178b115443e28c7631af4ed1565e35c60de",
         "448368585e0858ce6c51d154eb74d8fa2ea84eb95aa0bfa0cfa1908db500fdb4",
         "9474f6f2853d2600c4f8bce0f40022111e0ed48c8c70ecb87817c397647f37a4",
+    ),
+    "Gujr": Pins(
+        "f3ec463b6d29b9b23a6e07c0d0c262b1e0251461b93b9e9e2a1020016a41255e",
+        "15a2236e2214559644321cc3bc54ca2b4ba5eeb56ea35d64ff5ab8a053c6bb6e",
+        "3ef8e5ae7bece8ce76771bc08eb633a16bdd25ce11a9dd87c86903cae760e25d",
+    ),
+    "Orya": Pins(
+        "266d0b32fd01210c834428c376d4938fca37d1c5b91c5fd41eabcfc00b3a120f",
+        "61d59e4934df1d8e478ab2ac6cf82738556060ade4eb4cbd333b46b6057cfc1e",
+        "4b01ed7c979b19d24e5dcb0b759c90f6368ea8583cc44e2016cd8f83a7a8df2c",
+    ),
+    "Taml": Pins(
+        "cffd3dffb0b1e65d01fb6ca8f553a4317ec157ac53c20f313266c58c2e6f01cb",
+        "80e77ba21175d629a6f48f83c329b091e8169dab3749d95fed6085d2926a889c",
+        "21a2c7a0d891966e3537cf8ed3a8cf5e172a69981ab6dad156be886ab461e6f0",
+    ),
+    "Telu": Pins(
+        "d95a2468f6e259c79850eedb5b8fa73a3da4bc7c39e6d16b062cb57b399ffcb3",
+        "20ec5faab2041f28f888d79b9ba2329d0280e3fc11a84d876ee0c47dd6f2b68a",
+        "550738dfd2dfbc7d3adb4dd1851e5fb9399e6275c42570d5ed7714d792415421",
+    ),
+    "Knda": Pins(
+        "21dd6aa7d98f4316242f0c3cce938257a8d911b5fc119c80297cff2ddb9c0bd7",
+        "28bf25886ec4cfaf8f239ddf44c57b7e83d946b97268cb3813436c65fe7c4dfe",
+        "e1fc6b18835b09e55998cbfe16ff87a5c6b21e193d3cdb627af2b54edcccba83",
+    ),
+    "Mlym": Pins(
+        "18aa3bd8864b6e92c737be96bdf7cfff3bd31e02a96b815c7e75d8c802fa5721",
+        "b133e1407b89bdde483a4a288631f645365bd85b30955d813cdbbaf564fa5f1f",
+        "520e7bbfc82f7ea5f55f4fe02f570e092e34e03b6861256247486abd43a93a7a",
+    ),
+    "Sinh": Pins(
+        "dde24689c20ed71f7bd8b7f5b8f0242c85db75115f3f65053dfea06b20d6b186",
+        "e9841c5e1a345ebca8292851a31a6aa971fe4f8fad9ab35b5b7ede88e3136d4f",
+        "821b4f28c612041707d12da7fa905692624de4b318f090b0ab48c03ffe74dd62",
+    ),
+    "Thai": Pins(
+        "45a7b465a4337e3de5c60ec8bf0d8f8ad5f513882de2540c484b958b4c308e42",
+        "599907ef55d04210106513c58ed45e6face8a5c7d4c173da2f50d2295ed065a2",
+        "3f143cba9ddf62264e33158c693a32c4251fcd0a83323084aee46076daf009ee",
+    ),
+    "Laoo": Pins(
+        "1ee249ad9ec0625f37fbf07f25fc1dcfc59d89b2c170fa33e07b5b163ecf2d1d",
+        "23b489a5e15098dc449227c4f8da626edbc0857aac14ced351af6e68ce388283",
+        "46a6858a68830980c258db456a9f19afadfa34e389b1f59e28b0bffd0d861c71",
+    ),
+    "Tibt": Pins(
+        "a385c6e6a87bc0b13847720aa57dbbd9e9a647b4ecec620a0198970ddfa79b5b",
+        "3a17b036f467404283ca3dfbb55363afc32c5829fe2394f5239cb11a8c86a864",
+        "3eadd0538b8c4fb68f176b14bf29ca067f15522d8737c22cc7ce0166e6223b95",
     ),
 }
 

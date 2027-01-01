@@ -402,6 +402,8 @@ def _transport_info(recipient: KeyTransport, cek: bytes, provider, digest: str) 
     cert = recipient.certificate
     if cert.key is None or cert.key.kind != "rsa":
         raise CmsError("unsupported", "key transport to a key other than RSA")
+    if cert.key.name == "rsa-pss":
+        raise CmsError("recipient", "key transport to a key for RSASSA-PSS alone (RFC 4055 §1.2)")
     _asserts(cert, "keyEncipherment", "recipient")
     if recipient.scheme == "pkcs1":
         name, alg = (

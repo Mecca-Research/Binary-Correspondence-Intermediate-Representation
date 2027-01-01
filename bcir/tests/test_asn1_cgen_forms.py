@@ -24,7 +24,15 @@ from bcir.asn1.schema import Contained, as_octets
 from bcir.asn1.tags import Asn1Error
 from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
-from bcir.tests.asn1_c_codecs import Codecs, compilers, has_later, held, no_warning, sanitized
+from bcir.tests.asn1_c_codecs import (
+    Codecs,
+    by_hand,
+    compilers,
+    has_later,
+    held,
+    no_warning,
+    sanitized,
+)
 from bcir.tests.test_asn1_x682_codecs import bits_of
 from bcir.toolchain import host_c_compiler
 
@@ -381,6 +389,44 @@ def test_an_index_past_255_is_a_field_of_octets_in_the_aligned_variant():
         # Of an extensible enumeration X.696 and X.690 write such a number, and X.691 has no index for it.
         assert all(seen[r, "refused"] == none + 3 * (r in _PER) for r in _RULES), seen
         assert count <= 256 or seen["aper", "ERR"] >= 2 * len(values), seen
+
+
+def test_the_c_type_of_an_enumerated_has_room_for_every_addition():
+    """X.680 20.1: an addition may have a number that none of the root has room beside, below 0 or past 32 bits, which
+    X.696 11.4 and X.690 8.4 send, and X.691 14.3 by the addition's index. Up to 32 bits it is `uint32_t`."""
+    types = _types("""
+    Low ::= ENUMERATED { a, ..., b(-1), c(4294967296), d(9223372036854775807) }
+    Least ::= ENUMERATED { a, ..., b(-9223372036854775808), c }
+    Most ::= ENUMERATED { a, ..., b(4294967295) }
+    """)
+    past = (1 << 63) - 1
+    rows = [
+        ("Low", -1, {"uper": "80", "aper": "80", "coer": "81 ff", "der": "0a 01 ff"}),
+        ("Low", 1 << 32, {"uper": "81", "aper": "81", "coer": "85 01 00000000", "der": "0a 05 01 00000000"}),
+        ("Low", past, {"uper": "82", "aper": "82", "coer": "88 7fffffffffffffff", "der": "0a 08 7fffffffffffffff"}),
+        ("Least", -(1 << 63), {"uper": "80", "aper": "80", "coer": "88 8000000000000000", "der": "0a 08 8000000000000000"}),
+        ("Least", 1, {"uper": "81", "aper": "81", "coer": "01", "der": "0a 01 01"}),
+        ("Most", (1 << 32) - 1, {"uper": "80", "aper": "80", "coer": "85 00ffffffff", "der": "0a 05 00ffffffff"}),
+    ]  # fmt: skip
+    by_hand(
+        types, [(root, n, {r: bytes.fromhex(o) for r, o in each.items()}) for root, n, each in rows]
+    )
+    header = cgen.generate(types, list(types), prefix="t_", rules=list(_RULES)).header
+    for root, ctype in (("Low", "int64_t"), ("Least", "int64_t"), ("Most", "uint32_t")):
+        assert f"struct t_{root} {{\n  {ctype} value;\n" in header, header
+    probes = {root: "(uint64_t)v->value" for root in types}
+    if _CC is not None:
+        codecs = Codecs(types, list(types), _RULES, probes=probes)
+        said = codecs.ask(
+            [
+                ("dec", rule, root, bytes.fromhex(each[rule]))
+                for root, _n, each in rows
+                for rule in _RULES
+            ]
+        )
+        assert [int(one.split()[-1]) for one in said] == [
+            n % (1 << 64) for _root, n, _each in rows for _rule in _RULES
+        ]
 
 
 # --- no octets ----------------------------------------------------------------------------------
@@ -818,6 +864,12 @@ def test_what_this_compiler_does_not_build_is_refused_by_name():
         _refused(f"R ::= BIT STRING {{ x(0) }} (SIZE ({size}))", rules, "a SIZE of 16777217 bits and more")  # fmt: skip
     for size, names in (("16777216..MAX", "{ x(0) }"), ("16777217..MAX", "")):
         cgen.generate(_types(f"R ::= BIT STRING {names} (SIZE ({size}))"), ["R"], prefix="t_", rules=[cgen.COER])  # fmt: skip
+    for items, name, n in (
+        ("a, b(9223372036854775808)", "b", 1 << 63),
+        ("a(-9223372036854775809), b", "a", -(1 << 63) - 1),
+        ("a, ..., b(9223372036854775808)", "b", 1 << 63),
+    ):
+        _refused(f"R ::= ENUMERATED {{ {items} }}", _RULES, f"R has an item '{name}' with the number {n}, past 64 bits")  # fmt: skip
     keyed = """
     O ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &n INTEGER, &Type }
     Named O ::= { {&id {1 2 3}, &n 1, &Type INTEGER} | {&id {1 2 4}, &n 2, &Type BOOLEAN} }

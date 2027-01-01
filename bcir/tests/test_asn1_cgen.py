@@ -208,8 +208,9 @@ def test_a_file_compiles_alone_however_few_helpers_it_needs():
 
 def test_a_generated_file_asks_gcc_nothing_of_its_layout():
     """For -Wmisleading-indentation gcc looks up the line of every statement, and it keeps the places of a hundred: that is
-    the square of a long file's length, more than half an hour of 18 MB of C. The file turns the warning off for gcc, and
-    for no other compiler, so that its layout is still asked of one."""
+    the square of a long file's length, more than half an hour of 18 MB of C. It does not look at a file with a line
+    directive. Its silence is no evidence of that, for a pragma takes the message and leaves the search: the time shows it,
+    beside the time without the warning. Another compiler still looks, and each line has its own number."""
     import subprocess
 
     from bcir.tests.asn1_c_codecs import CLANG, GCC
@@ -217,22 +218,39 @@ def test_a_generated_file_asks_gcc_nothing_of_its_layout():
     types = _types("M DEFINITIONS ::= BEGIN S ::= SEQUENCE { a BOOLEAN } END")
     out = generate(types, ["S"], prefix="t_", rules=[COER])
     misled = "int t_misled(int x);\nint t_misled(int x) {\n  if (x)\n    x = 1;\n    x += 2;\n  return x;\n}\n"
-    for cc, says in ((GCC, False), (CLANG, True)):
-        if cc is None:
-            continue
+    many = "".join(
+        f"int t_{i}(int x);\nint t_{i}(int x) {{\n  if (x)\n    x = {i};\n  if (x > 7)\n    return 1;\n  return x;\n}}\n"
+        for i in range(4000)
+    )
+
+    def asked(cc, more, *flags):
+        """What `cc` says of the file with `more` behind it, and the time of a processor that this took it."""
         with tempfile.TemporaryDirectory() as tmp:
-            for name, text in ((out.header_name, out.header), ("t_codec.c", out.source + misled)):
+            for name, text in ((out.header_name, out.header), ("t_codec.c", out.source + more)):
                 with open(os.path.join(tmp, name), "w") as f:
                     f.write(text)
-            flags = ["-std=c11", "-Wall", "-Wextra", "-fsyntax-only", "-I", tmp]
+            before = os.times().children_user  # for which Windows has no number
             proc = subprocess.run(
-                [cc, *flags, os.path.join(tmp, "t_codec.c")],
+                [cc, "-std=c11", "-Wall", "-Wextra", *flags, "-fsyntax-only", "-I", tmp]
+                + [os.path.join(tmp, "t_codec.c")],
                 capture_output=True,
                 text=True,
                 timeout=120,
             )
-        assert proc.returncode == 0, (cc, proc.stderr[-1500:])
-        assert ("misleading" in proc.stderr) == says, (cc, proc.stderr[-1500:])
+            assert proc.returncode == 0, (cc, proc.stderr[-1500:])
+            return proc.stderr, os.times().children_user - before
+
+    if GCC is not None:
+        said, _ = asked(GCC, misled)
+        assert "misleading" not in said, said[-1500:]
+        (_, took), (_, least) = (
+            asked(GCC, many, *flags) for flags in ((), ("-Wno-misleading-indentation",))
+        )
+        assert took < 10 * least + 0.5, (took, least)
+    if CLANG is not None:
+        said, _ = asked(CLANG, misled)
+        line = (out.source + misled).splitlines().index("    x += 2;") + 1
+        assert f"t_codec.c:{line}:" in said and "misleading" in said, (line, said[-1500:])
 
 
 def test_a_structure_with_no_components_compiles_and_round_trips_under_every_rule():

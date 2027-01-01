@@ -1,4 +1,4 @@
-# Unicode database reference — UC-1a through UC-9 Gurmukhi
+# Unicode database reference — UC-1a through UC-9 Lao
 
 Normative for the **blocks** catalog and the **characters**, **aliases**,
 **scripts**, **core**, **proplist** and **case** profiles, including their
@@ -1016,12 +1016,13 @@ at the document edges.
 | Byte limit | 1048576 |
 
 The table above describes the original root and the limit on one page.
-An admitted catalog above 4,096 rows uses `UnicodeRecordPages`, an outer
+An admitted catalog of 4,097–8,192 rows uses `UnicodeRecordPages`, an outer
 DER sequence containing exactly two `UnicodeRecords` tables. The first
 has 4,096 rows, the second has 1–4,096 and the last scalar in the first
 precedes the first scalar in the second. The same 1 MiB limit and one
 SHA-256 cover the **entire** file. Select `paged=True` on `load_records`
-only for pinned profiles above the page limit. The profile fixes the
+only for pinned two-page profiles. Larger publications use the
+[sharded root](#1422-uc-9-hangul-storage). The profile fixes the
 root before decoding. This preserves the original wire bytes on all
 smaller profiles. C and C++ use the image pin and absolute byte offsets
 into the same payload. Replay uses the generation and complete DER digest.
@@ -1468,6 +1469,336 @@ to `xn--k9b1ah5el8z.example`. The [Gurmukhi study](tools/slm/UC9_GURMUKHI.md)
 tests the effect of nukta, addak and digit changes on Punjabi notices
 and checks each citation against the source bytes.
 
+## 14.12 UC-9 Gujarati
+
+| Additional block | Records |
+|---|---:|
+| Gujarati | 91 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1`
+for `g-e9bf337888172a18`. All 91 assigned characters in U+0A80–U+0AFF
+have script Gujr. The catalog reaches 5,702 records. The DER tables
+hold 4,096 and 1,606 rows in 749,920 bytes.
+
+Each scalar stays unchanged in all four normalization forms. In a
+sequence, U+0ABC nukta (class 7) moves before U+0ACD virama (class 9).
+For KA, VIRAMA, NUKTA, SSA the output points back to [0, 3), [6, 9),
+[3, 6) and [9, 12) in the input bytes. A class-zero sign blocks
+reordering. U+0AF9 ZHA stays distinct from JA with nukta. Candra O
+and O stay distinct, as do O and the pair E plus AA.
+
+Unicode 17 assigns Gujarati virama the Indic_Conjunct_Break value
+Linker. Each of the 1,225 ordered pairs of Gujarati consonants forms
+one grapheme and one word with virama between them. The checks take
+all ten UTF-8 splits of each sequence. In `ક્ષિ` the vowel sign I
+comes last in byte order. ZWJ after virama preserves the conjunct
+boundary behavior of `ક્ષ`. ZWNJ creates a break before SSA.
+
+U+0AE6–U+0AEF encode zero through nine. Strict IDNA encodes `ગુજરાતી`
+as `xn--2dcky1czdnc`. The [Gujarati study](tools/slm/UC9_GUJARATI.md)
+checks which queries tolerate reordered marks and how citations
+preserve the original spelling, digits and rupee sign.
+
+## 14.13 UC-9 Odia
+
+| Additional block | Records |
+|---|---:|
+| Oriya | 91 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-v1`
+for `g-14e09a7a713b5634`. Unicode calls the block Oriya. The stored
+block name is `oriya` and the script filter is `Orya`. All 91 assigned
+characters in U+0B00–U+0B7F have this script. The catalog contains
+5,793 records. The two DER tables hold 4,096 and 1,697 records in
+760,108 bytes.
+
+All four normalization forms expand U+0B5C and U+0B5D into DDA or
+DDHA plus U+0B3C nukta. In `ଡ଼` both outputs point back to [0, 3).
+In `ଡ଼` the two ranges are [0, 3) and [3, 6). Nukta (class 7)
+precedes virama (class 9) in canonical order.
+
+AI, O and AU each decompose into vowel sign E followed by U+0B56,
+U+0B3E or U+0B57 respectively. NFC and NFKC combine those pairs.
+The vowel in `କୌ` retains both source ranges [3, 6) and [6, 9).
+Strict IDNA gives `xn--8gcz5b7fpa` for both `ଓଡ଼ିଆ` and `ଓଡ଼ିଆ`.
+
+Odia virama is an Indic_Conjunct_Break Linker. All 1,444 ordered
+consonant pairs with intervening virama form one grapheme and one
+word at all ten UTF-8 splits. After virama, ZWJ keeps `କ୍ଷ` together
+and ZWNJ creates a break before SSA.
+
+U+0B66–U+0B6F encode zero through nine. U+0B72–U+0B77 have exact
+values 1/4, 1/2, 3/4, 1/16, 1/8 and 3/16 in code point order.
+The [Odia study](tools/slm/UC9_ODIA.md) covers literal digits,
+canonical search and original byte spans in cited notices.
+
+## 14.14 UC-9 Tamil
+
+| Additional block | Records |
+|---|---:|
+| Tamil | 72 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-v1`
+for `g-c3538254d9484134`. The `tamil` block contains 72 assigned
+characters at U+0B80–U+0BFF, all with script `Taml`. Tamil Supplement
+has 51 more `Taml` characters outside this profile. The two DER tables
+hold 4,096 and 1,769 records in 768,134 bytes.
+
+NFC and NFKC compose independent AU (`ஔ` → `ஔ`) and the vowel signs O,
+OO and AU (`கொ` → `கொ`, `கோ` → `கோ`, `கௌ` → `கௌ`). NFD and NFKD reverse
+these four compositions. In `கோ` the composed OO retains both source
+ranges [3, 6) and [6, 9). The single sign in `கோ` spans [3, 6).
+Strict IDNA maps both spellings to `xn--clc2i`.
+
+U+0BCD pulli has combining class 9 and Indic_Conjunct_Break Extend.
+For each ordered pair of the 37 letters, the intervening pulli belongs
+to the first grapheme and the second letter starts the next grapheme.
+The whole sequence remains one word. The gate checks all 1,369 pairs
+at all ten UTF-8 splits. ZWJ or ZWNJ after pulli stays in that first
+grapheme. IDNA checks the joiner context separately.
+
+U+0BE6–U+0BEF encode the decimal digits. U+0BF0–U+0BF2 encode ten,
+one hundred and one thousand. U+0BF9 is the Tamil rupee sign.
+The [Tamil study](tools/slm/UC9_TAMIL.md) covers retrieval with
+literal numbers and byte-exact citations.
+
+## 14.15 UC-9 Telugu
+
+| Additional block | Records |
+|---|---:|
+| Telugu | 101 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-v1`
+for `g-2a6dad3b16be859b`. The `telugu` block covers the 101 assigned
+characters at U+0C00–U+0C7F. The `Telu` script filter selects these
+same records. Unicode 17 added U+0C5C TELUGU ARCHAIC SHRII. A host
+with an older Unicode database omits that comparison only. Both DER
+tables together hold 4,096 + 1,870 records in 779,768 bytes.
+
+The AI sign U+0C48 decomposes into U+0C46 E and U+0C56 AI LENGTH
+MARK. NFC and NFKC compose this pair. In `కై` the AI sign retains
+the byte ranges [3, 6) and [6, 9). In `కై` the sign spans [3, 6).
+Strict IDNA maps either spelling to `xn--zoc6h`.
+
+U+0C55 LENGTH MARK has class 84. When it intervenes between E and
+the class-91 AI length mark, composition still proceeds. The output
+AI sign in the sequence KA, E, LENGTH MARK, AI LENGTH MARK retains
+[3, 6) and [9, 12). The intervening sign keeps [6, 9).
+
+U+0C4D virama has Indic_Conjunct_Break Linker. All 1,521 ordered
+consonant pairs with virama form one grapheme and one word at every
+UTF-8 split. After virama, ZWJ preserves the conjunct and ZWNJ
+creates a break before the next consonant.
+
+U+0C66–U+0C6F are decimal digits. The seven historical fraction
+digits encode coefficients. U+0C78–U+0C7B represent 0 through 3 for
+odd powers of four. U+0C7C–U+0C7E represent 1 through 3 for even
+powers. The [Telugu study](tools/slm/UC9_TELUGU.md) checks these
+digits as literal terms alongside canonical search and citations.
+
+## 14.16 UC-9 Kannada
+
+| Additional block | Records |
+|---|---:|
+| Kannada | 92 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-v1`
+for `g-41ba48395f3e7523`. The `kannada` block and the `Knda` script
+filter select the same 92 records in U+0C80–U+0CFF. Unicode 15 added
+U+0CF3 and Unicode 17 added U+0CDC KANNADA ARCHAIC SHRII. The pinned
+catalog retains both on older hosts. The DER tables hold 4,096 and
+1,962 records in a combined 790,210 bytes.
+
+The vowel signs II, EE, AI, O and OO have canonical decompositions.
+U+0CCB OO decomposes to U+0CCA O and U+0CD5 LENGTH MARK. O in turn
+decomposes to U+0CC6 E and U+0CC2 UU. NFC and NFKC compose in reverse
+order. Strict IDNA maps `ಕೋ`, `ಕೋ` and `ಕೋ` to `xn--nsc2i`.
+The normalized sign in the last spelling retains the three original
+byte ranges [3, 6), [6, 9) and [9, 12).
+
+U+0CCD virama has Indic_Conjunct_Break Extend. Each of the 3,364
+ordered letter pairs with intervening virama forms one word and
+two extended grapheme clusters under Unicode 17. The first cluster
+ends after virama. U+0CBC nukta has combining class 7 and precedes
+class 9 virama in canonical order. The [Kannada study](tools/slm/UC9_KANNADA.md)
+also tests digits U+0CE6–U+0CEF, source spans and retrieval.
+
+## 14.17 UC-9 Malayalam
+
+| Additional block | Records |
+|---|---:|
+| Malayalam | 118 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-v1`
+for `g-e3cfb13698cbb680`. The `malayalam` block and `Mlym` script
+select the same 118 assigned characters in U+0D00–U+0D7F. The two
+DER pages hold 4,096 and 2,080 records in 804,062 bytes.
+
+Vowel signs O, OO and AU decompose to E + AA, EE + AA and E + AU
+length mark respectively. NFC matches `കൊ` to `കൊ` while the sign
+retains both original byte ranges [3, 6) and [6, 9). `കൌ` (U+0D4C)
+and `കൗ` (U+0D57) remain distinct. A chillu letter and a sequence
+of consonant, virama and ZWJ also remain distinct under NFC. The
+identifier skeleton can still flag `ൻ` and `ന്‍` as confusable.
+
+The 38 consonants U+0D15–U+0D3A give 1,444 ordered pairs. Each
+pair joined by U+0D4D VIRAMA forms one extended grapheme cluster.
+U+0D3B and U+0D3C also have combining class 9 but their Indic
+conjunct property is Extend, so they cannot replace the linker.
+The [Malayalam study](tools/slm/UC9_MALAYALAM.md) checks exact
+rational values down to 1/160, digits and source spans.
+
+## 14.18 UC-9 Sinhala
+
+| Additional block | Records |
+|---|---:|
+| Sinhala | 91 |
+| Sinhala Archaic Numbers | 20 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-v1`
+for `g-a5bd0b5916e233e1`. The `Sinh` script filter admits both blocks.
+The 6,287 records occupy 817,986 DER bytes across pages of 4,096
+and 2,191. Lith digits U+0DE6–U+0DEF have decimal values 0–9.
+The archaic numerals U+111E1–U+111F4 encode units, tens, 100 and
+1,000. They have category No and occupy four UTF-8 bytes apiece.
+
+The four canonical vowel mappings include recursive U+0DDD.
+NFC equates `කෝ`, `කෝ` and `කෝ`. The last form retains all three
+original ranges [3, 6), [6, 9) and [9, 12) for the composed sign.
+U+0DCA AL-LAKUNA has combining class 9 and InCB Extend.
+Each of 3,481 ordered letter pairs separated by that sign spans
+one word and two extended graphemes. A joiner may change the
+byte offsets even when display removes it. The [Sinhala study](tools/slm/UC9_SINHALA.md)
+also tests CONTEXTJ, identifiers and literal evidence from two revisions.
+
+## 14.19 UC-9 Thai
+
+| Additional block | Records |
+|---|---:|
+| Thai | 87 |
+
+Choose `latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-v1`
+for `g-3c205ee96e659ad4`. U+0E01–U+0E3A and U+0E3F–U+0E5B
+bring the catalog to 6,374 records in pages of 4,096 and 2,278
+(828,085 DER bytes). The `Thai` script filter selects 86 records.
+The baht sign has script `Zyyy`. U+0E50–U+0E59 encode decimal digits.
+
+NFC maps `กุ่` to `กุ่`. The output retains original byte intervals
+[0, 3), [6, 9) and [3, 6) in that order. Equal classes remain stable.
+SARA AM (U+0E33) stays distinct from U+0E4D U+0E32 in NFC. Compatibility
+normalization and UTS #46 map it to that pair. Default word boundaries
+do not implement Thai dictionary segmentation. DUCET contracts a preposed
+vowel with the following letter. See the [Thai study](tools/slm/UC9_THAI.md)
+for notice retrieval and [batching](tools/unicode/LOOKUP.md#batched-lookup).
+
+## 14.20 UC-9 Lao
+
+| Additional block | Records |
+|---|---:|
+| Lao | 83 |
+
+All 83 assigned scalars in U+0E80–U+0EFF have script `Laoo`.
+The catalog holds 6,457 records, including 55 new letters of category
+Lo, one Lm, 17 nonspacing marks and ten decimal digits. Two DER pages
+hold 4,096 and 2,361 records. The 837,326 encoded bytes leave 211,250
+bytes and 1,735 record slots under the current limits.
+
+In `ທຸ່ງໄຫຫີນ`, NFC places the lower sign before the tone. The first
+three output scalars point back to input byte ranges [0,3), [6,9) and
+[3,6). The Pali virama has combining class 9, the lower vowels 118 and
+the tones 122. Equal classes preserve input order. The gate checks all
+540 letter, lower-sign and tone triples in both input orders, including
+UTF-8 splits. The five preposed vowels also exercise 225 DUCET
+contractions. Default word boundaries do not recover lexical words.
+
+NFC preserves `ຳ`, `ໜ` and `ໝ`. Compatibility normalization expands
+them to `ໍາ`, `ຫນ` and `ຫມ` respectively. Domain processing applies
+the UTS #46 mappings. A matching skeleton or primary collation weight
+alone never identifies a source row. [The study](tools/slm/UC9_LAO.md)
+checks canonical matching, original spans and role-sensitive retrieval.
+
+## 14.21 UC-9 Tibetan
+
+| Additional block | Records |
+|---|---:|
+| Tibetan | 211 |
+
+Of the 211 assigned characters in U+0F00–U+0FFF, 207 have script
+`Tibt`. U+0FD5 through U+0FD8 are Common (`Zyyy`). The catalog has
+6,668 records in 59 blocks. Its two DER pages contain 4,096 and 2,572
+records. The 863,055 bytes leave 185,521 bytes and 1,524 slots.
+Keep decimal digits distinct from the ten half digits. U+0F33 has
+numeric value −1/2 and must retain the signed numerator.
+
+NFC expands all 17 canonical exclusions. For example, `དྷ` expands to
+`དྷ`. Both normalized scalars cite the same three source bytes. NFC
+reorders `ཀཱི` to `ཀཱི`, so the original byte ranges appear in the order
+[0,3), [6,9), [3,6). U+0F77 and U+0F79 expand only in compatibility
+forms. The class of the encoded scalar alone cannot identify an NFC
+boundary. U+0F73 has class zero and decomposes into two nonstarters.
+
+Default UAX #29 boundaries keep a base and its subjoined letter together.
+The notice index splits at the tsheg in `ལྷ་ས` and retains the shad
+or double shad in the cited bytes. These are mechanical boundaries.
+[The AIS-5 study](tools/slm/UC9_TIBETAN.md) checks byte splits,
+source and normalized boundaries and the scalar token inventory.
+
+## 14.22 UC-9 Hangul storage
+
+| Additional block | Records |
+|---|---:|
+| Hangul Jamo | 256 |
+| Hangul Compatibility Jamo | 94 |
+| Hangul Jamo Extended-A | 29 |
+| Hangul Syllables | 11172 |
+| Hangul Jamo Extended-B | 72 |
+
+The opt-in `hangul-storage-v1` generation has 18,291 assigned characters
+in 64 blocks. The Hangul Syllables range ends at U+D7A3. The gap through
+U+D7AF contains no records. The storage profile leaves the 23 language
+profiles, normalization tables, training splits and default generation
+unchanged. Algorithmic Hangul decomposition stays in the normalization
+engine. A missing explicit UnicodeData mapping stays absent on the wire.
+
+**Storage contract.** A trusted generation selects `UnicodeRecordShards`.
+Use `load_records(path, records_sha256=pin, sharded=True)` for this root.
+The first OCTET STRING holds a DER `UnicodeShardManifest` of at most 2,048
+bytes. Version 1 commits to the total row count, the SHA-256 of the ordered
+`ids.txt` bytes and a directory of 3–16 tables. The second OCTET STRING
+concatenates canonical `UnicodeRecords` tables. Each table has at most
+4,096 records and 1 MiB. Every table except the last is full. The complete
+file, including DER headers, is bounded at 16,779,280 bytes.
+
+Each entry gives the zero-based global row ordinal of its first record,
+row count, first and last scalar, byte length and SHA-256. Row and byte
+intervals start at zero and cover the publication once. Scalar intervals
+must increase strictly and may omit unassigned or out-of-profile code
+points. Check actual endpoints and every decoded row against the directory.
+The outer digest authenticates the complete selection of tables. Replacing
+a table and computing a fresh leaf digest cannot change the pinned image.
+
+**Identity and access.** The primary key is `U+` followed by the uppercase
+hexadecimal scalar padded to at least four digits. Hash the keys as ASCII,
+each followed by LF. Ordinals belong to one generation and may move when
+a new block is inserted. Resolve keys again after changing generation.
+Catalog ranges are inclusive. Native field descriptors borrow absolute
+byte offsets into the entire immutable file.
+
+**Measured publication.** Generation `g-a1a79305c214b9dd` uses 1,991,206
+DER bytes with a 339-byte shard manifest. Four tables have 4,096 rows
+and the fifth has 1,907. The separate database catalog manifest is
+236,444 bytes and stores 5,122 of 17,733 possible joint cells. The
+[storage gate](tools/unicode/hangul_storage_checks.py) verifies all four
+boundaries and reconstructs each earlier DER digest from the same rows.
+
+```sh
+python3 training/tools/unicode/verify_unicode.py --group hangul-storage
+python3 training/tools/unicode/generation.py --publish --profile hangul-storage-v1 --root build/hangul
+python3 training/tools/unicode/native_build.py --profile hangul-storage-v1 --out build/hangul-native
+python3 training/tools/unicode/verify_native.py --built build/hangul-native
+```
+
+
 ## 15. Experimental SLM-1 consumer
 
 The [record profile](tools/slm/README.md) reads each pinned DER
@@ -1554,5 +1885,30 @@ table pins and category projection replay. Use trusted local inputs.
 | bengali-notices | Literal nukta, vowel and digit distinctions, abbreviations, changed facts, access denials and original bytes |
 | gurmukhi | Gurmukhi assignments, digits, nukta, addak, virama, vowel spans, IDNA, feature pins and DER pages |
 | gurmukhi-notices | Punjabi notices, canonical variants, literal marks and digits, qualifiers, access denials and citations |
+| gujarati | Gujarati assignments, numbers, nukta order, virama conjuncts, vowel signs, IDNA, feature pins and DER pages |
+| gujarati-notices | Gujarati notices, reordered marks, distinct vowel signs and digits, qualifiers, access denials and citations |
+| odia | Oriya block, fractions, nukta exclusions, vowel composition, conjuncts, IDNA, feature pins and DER pages |
+| odia-notices | Odia notices, canonical spellings, literal terms, qualifiers, denials and original citations |
+| tamil | Tamil block, split vowels, pulli, numbers, IDNA, collation, identifiers and training pins |
+| tamil-notices | Original byte citations, pulli, O versus OO, native digits and quoted order |
+| telugu | Telugu block, AI composition, virama, fraction digits, collation, IDNA and training pins |
+| telugu-notices | Original byte citations, AI versus E, virama, digits and quoted order |
+| kannada | Kannada block, five vowel compositions, virama, digits, collation, IDNA and training pins |
+| kannada-notices | Original byte citations, OO versus O, virama, digits and quoted order |
+| knowledge-epoch | Bind source and ordinary lookups, reject mixed reads before pricing and recheck authority before release |
+| malayalam | Malayalam block, split vowels, chillu letters, conjuncts, fractions, IDNA and training pins |
+| malayalam-notices | Original bytes, virama, chillu N, digits, qualifiers and quoted order |
+| query-program | Compare decisions, weighted prices, executed Q15 rows and dispatch proofs against the frozen request inventory |
+| query-batch | Masked union, fractional charges, Q15 parity, request cache and live authority |
+| equijoin | Typed merge and postings joins, exact bag sizes, role masks and live authority |
+| sinhala | Both Sinhala blocks, recursive vowel signs, virama, digits, archaic numerals, IDNA and training pins |
+| sinhala-notices | Original bytes, vowel length, virama, digits, qualifiers and quoted order |
+| thai | Assigned Thai, baht, digits, tones, SARA AM, contextual collation, IDNA and training pins |
+| thai-notices | Original UTF-8, canonical mark order, quoted phrases, digits and directions |
+| lao | Repertoire, compatibility digraphs, preposed vowels, combining marks, UCA, identifiers and IDNA |
+| lao-notices | Lao timetable revisions, native digits, canonical equivalence and literal byte citations |
+| tibetan | Tibetan stacks, composition exclusions, mark order, signed half digits, UCA, identifiers and IDNA |
+| tibetan-notices | Tibetan shad boundaries, native digits, revision changes and exact source citations |
+| hangul-storage | Five canonical tables, global row IDs and ranges, corrupt directories, mixed tables and 23 historical DER pins |
 | documents | Prose retrieval with byte spans, ambiguity beyond top-k, quoted order, access changes and fresh replay |
 | langref | Source inventory, declared columns, types, roles, nullability, Latin blocks, counts and group names agree both ways |

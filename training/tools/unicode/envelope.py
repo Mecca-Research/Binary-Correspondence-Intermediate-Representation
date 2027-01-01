@@ -70,7 +70,10 @@ def _inputs(index, request, objective, host, selection):
 
 def _decision(index, request, objective, host):
     plans = l.candidates_for(index, request, objective, host)
-    chosen = l.plan.choose(plans, objective)
+    return _describe(index, request, objective, host, plans, l.plan.choose(plans, objective))
+
+
+def _describe(index, request, objective, host, plans, chosen):
     inputs = _inputs(index, request, objective, host, chosen.selection)
     return dict(
         inputs=inputs,

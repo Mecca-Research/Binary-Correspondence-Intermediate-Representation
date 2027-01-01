@@ -289,6 +289,125 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-29 — IF-23, IF-20, IF-21, IF-25: TLS 1.3 is held to RFC 9846, which has replaced RFC 8446** (`bcir/tls/`,
+  `bcir/pkix/{path,x509}.py`, `bcir/cms/{recipients,signed}.py`, `bcir/hosted/net/transport.py`, `tools/tls/interop.py`;
+  `test_tls.py`, `test_transport.py`, `test_pkix.py`, `test_cms.py`).
+  - **What it is.** RFC 9846 of July 2026 is the same protocol in a revised text, with other section numbers. The engine had
+    been held to the traces of RFC 8448 and to OpenSSL, which say nothing of what a peer does that keeps to the rules in
+    everything but one. Each sentence of RFC 9846 that has a requirement was read against the code, and with it RFC 8449
+    (the size of a record), RFC 6066 (the server's name) and RFC 4055 (keys for RSASSA-PSS).
+  - **The life of a key and of a connection.** A key protected any number of records; now no more than its cipher allows
+    (5.5), and a KeyUpdate goes out by itself before that. One that is asked for is answered once. `close()` had stopped the
+    reading too; each direction ends by itself (6.1). A failed connection had kept its secrets, and its server the tickets.
+  - **Resumption.** A ticket was offered to a server of any name; now to the one that gave it, while the certificates of that
+    handshake still validate. Resumptions had no end; now it is seven days after the last certificate, on both sides. A
+    server resumed a session without a client's certificate where it requires one, and kept tickets without a bound. A PSK
+    is taken in a mode that the client lists. A client believed that its early data were accepted without their own PSK,
+    suite and protocol, and a server took more of them than the ticket allows.
+  - **Names and certificates.** A client that was given no server name took any certificate below its anchors; now it says
+    so (`any_name=True`), or does not start. A server chooses its certificate by the client's name, schemes, authorities and
+    `signature_algorithms_cert`, a client by the request's filters too (4.5.1.2, 4.3.5). A certificate that does not sign
+    in TLS is refused, and each failure of a path by its own alert.
+  - **What a side says and is held to.** Suites, groups and schemes are offered where the engine and its provider run them. A
+    peer's records are held to `record_size_limit`, and what is not protected is not held to it. A name of a later type in
+    `server_name` is read over.
+  - **A key for RSASSA-PSS alone** lost its parameters when its certificate was read, so path validation, CMS and PKCS #10
+    took RSASSA-PKCS1-v1_5 signatures by it, and CMS transported keys to it. It is held to its own algorithm, digest and
+    salt now (RFC 4055 1.2, 3.3), and the cache of verdicts tells one modulus under two algorithms apart.
+  - **The transport.** A TLS stream that was cut off passed for the end of its data (6.1), kept every octet that it had
+    handed on, and a refusal left the server that it ended. Each is an ending with its name now.
+  - **Faults.** `tls.json` (TL-78 to TL-240), `http.json` (TR-10 to TR-23), `pkix.json` (PP-43 to PP-52), `cms.json` (CM-82 to
+    CM-84) and `cms-recipients.json` (RCP-78), all RED.
+- **2026-12-29 — IF-24, IF-4: the packet headers are written by the codec of X.692, from modules in its own notation**
+  (`bcir/net/packets.py`, `bcir/net/ecn/*.ecn`, `bcir/asn1/ecn_codec.py`; `test_net.py`, `test_asn1_x692_bits.py`).
+  - **The nine modules** were in the dialect of the rail before the codec, which split an address into halves and named the
+    size of each number. Now a header is a `#CONCATENATION` with a line for each 32-bit row of its RFC; a number has the bits
+    that PER gives its bounds, an address is octets, and what is behind the header fills the encoding (`DETERMINED BY
+    container`). BCIR's own in them is `#BCIR-CHECKSUM` alone.
+  - **Held.** To the drawing in each RFC, given again as fields and bits in the test, both ways; and to the writer before:
+    30,000 random layers, a half of them with a value that is none, gave the same octets and the same refusals.
+  - **A refusal names its element.** Those of the built-in rules, of a transform and of a mapping did not know it, and flags
+    of 8 in an IPv4 header were refused as "PER: 8 outside the constrained range 0..7". That now begins with `#Pdu.flags`.
+  - **Faults.** `net.json` (NT-51 to NT-60; NT-31 is gone with the check it was for) and `asn1-x692-codec.json` (XE-1033 to
+    XE-1039), all RED.
+- **2026-12-29 — IF-1, PORT-9: asn1c's own compiler tests are an exam of the front end, and IMPORTS finds a module by
+  what identifies it** (`bcir/frontends/asn1/{exam,lower,corpus}.py`, `testdata/corpus/{EXAM,MANIFEST}.json`,
+  `tools/asn1/corpus.py`, `runtime/cpp/bcir_asn1_lower.cpp`, `ci.yml`; `test_asn1_corpus.py`, `test_asn1_imports.py`,
+  `test_asn1_3gpp.py`, `test_cpp_asn1_lower.py`).
+  - **The exam.** asn1c keeps 247 small files for its compiler, and the end of each one's name says what its authors expect:
+    that it is read, has no meaning, or is no notation. They are read in the checkout that the comparator harness pins and
+    builds, and never vendored. `EXAM.json` has the digest of them, the words of the 71 refusals, and beside each of the 36
+    verdicts that are not asn1c's the clause of the standard that decides it. The `compare-harness` job sits it.
+  - **What it found, on both front ends alike.** Two lists of IMPORTS with one object identifier, and one with the module's
+    own, were taken, and the names of the second sought in the first's module (X.680 13.16 e). A value reference that
+    identifies a module (13.9) was never read: the name decided, so one that is assigned nowhere was taken, and a text
+    whose value is another module's identifier was linked to the wrong module (13.11). Of two modules with one
+    identifier the first at hand was meant, in whatever order they came.
+  - **What holds now.** Such a reference is followed before the modules are linked, through definitions and through lists
+    of IMPORTS that pass it on, within a declared bound; what cannot be found so is read with the module, and held to what
+    the name has led to. Its type and where it may come from (13.9 a, b) are held as well. The two front ends differ in
+    nothing over each form of it, nor over random modules whose identifiers were replaced by references to them.
+  - **What did not move.** Each row of the census over the corpus's modules, and each verdict and word of the exam.
+  - **Faults.** `asn1-corpus.json` (AC25, AC26, AC30 to AC56), `asn1-imports.json` (IM-26 to IM-30, IM-38 to IM-69) and
+    `cpp-asn1-lower.json` (AL8 to AL10, AL12, AL207 to AL233), all RED.
+- **2026-12-29 — IF-4: gcc does not look at the layout of a generated file** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`).
+  A pragma had turned off the message of `-Wmisleading-indentation`, and gcc 13 looked for one all the same: the 55,833
+  lines of C for TS 37.473 took its front end 28 s of a processor with the pragma, 22 s without it, and 0.2 s where the
+  option was off. gcc takes a file with a line directive for generated, and does not look at it: 0.2 s. So the file begins
+  with one, which gives the next line the number that it has. The 26 MB of C for TS 38.331 take 4 s. The test holds the
+  time now, and not the silence alone. `cgen-3gpp.json` (CG20 to CG22), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an alternative that a later version added to a CHOICE**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der,schema}.py`, `test_asn1_cgen_later.py`,
+  `tools/asn1/codecs.py`).
+  - The option that gives an item a value gives one to an alternative: `later_` in the union, with the tag or the index
+    that tells it, its octets, and the number of the syntax that they came in. PER, COER and DER send it on in that
+    syntax alone, `encode_basic` what a canonical decoder read too, and DER what BER sent where that is DER. An index has
+    64 bits there. The number of a tag has the 32 that every rail reads.
+  - The C's encoder refuses what the oracle's does: one that this version has a name for, an empty open type in PER,
+    octets with another tag than the one that tells them, and one that a decoder would take for another component of its
+    place (X.680 52.7, 25.6, 27.3, 29.3). There a tag that no component has is the untagged CHOICE's, in COER and DER.
+    Two alternatives are equal by what tells them, their octets, and the variant of their syntax.
+  - `tools/asn1/codecs.py` generates its C with the option, so 3GPP's protocols are held to what the oracle sends on of
+    their next versions. Of the 2575 CHOICEs of the 24 protocols 573 have a marker and 325 grow, most of them from 8, 24
+    or 32 octets to 40. The structs of all 21436 types are 1.3 % larger together, the largest, one of TS
+    38.331, 41168 octets for 41000, and the C is 8.8 % longer. Without the option nothing changes.
+  - The harness gives an encoder every room up to the one that it needs: it answers `E_SPACE` to each that is too small,
+    and writes nothing past it.
+  - **Faults.** `asn1-cgen-later.json` (VC25 to VC72) and `asn1-codecs.json` (TC46 to TC52); in `asn1-later.json`,
+    `asn1-x696.json`, `per-presence.json` and `telecom.json` the rows of the C that moved are anchored anew. All RED.
+- **2026-12-29 — IF-4: OER's encoder refuses by name what another syntax sent of an untagged CHOICE's later version**
+  (`bcir/asn1/oer.py`; `test_asn1_later_versions.py`).
+  - Before a CHOICE OER has the tag that what is in it begins with (X.696 20.1 NOTE 3). Of an alternative that a later
+    version added that is its key, and the encoder took the key for a tag before anything had asked whether OER sent it:
+    PER's index 0 in `CHOICE { c CHOICE { a [0] NULL, ... }, b [1] NULL }` raised an `AttributeError`.
+  - **Faults.** `asn1-later.json` (LV100), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an item that a later version added to an ENUMERATED**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der}.py`, `test_asn1_cgen_later.py`).
+  - X.680 6 lets no decoder signal an error at one, and lets a relay send it on in the transfer syntax that it came in.
+    COER, BER and DER send the number of an item, which C has. PER sends its index among the additions (X.691 14.3), and
+    C answered `E_LIMIT`. With the option one of the last 65536 numbers of the C type stands for it, 16384 for each of
+    PER's four syntaxes, and an encoder of another syntax answers `E_VALUE`. Without it the C is what it was.
+  - What a basic decoder read is not known to be canonical, so the canonical encoder refuses it, as the oracle does.
+    With `basic` there is `<rule>_encode_basic_<T>` beside it, one writer told which it is, and the same for what a BIT
+    STRING contains. All else both write alike.
+  - An index past 16383 is `E_LIMIT`, and so is an item to which COER, BER or DER gives one of those numbers. A type
+    that has such an item itself is refused where its C is generated.
+  - The harness (`asn1_c_codecs.py`) can have any rule write what another has read. The C is the oracle's twin over
+    random types in two versions, over octets by hand on both sides of each bound, and over what a caller puts in the
+    struct, compiled by gcc and by clang without a warning.
+  - **Faults.** `asn1-cgen-later.json` (VC1 to VC24), and TC-34 of `telecom.json`, LV40 and LV46 of `asn1-later.json`
+    anchored anew, all RED. LV40 had been caught by a table whose key is an ENUMERATED, of which C opens no type. The
+    test has one whose key is an INTEGER now.
+- **2026-12-29 — IF-5: the generated C has room for every number of an ENUMERATED, and a component may be called `r`**
+  (`bcir/asn1/cgen.py`; `test_asn1_cgen_forms.py`, `test_asn1_cgen_names.py`).
+  - The C type of an ENUMERATED is chosen by the numbers of its additions too. By the root's alone it was `uint32_t` for
+    `ENUMERATED { a, ..., b(-1) }`: PER's decoder gave 4294967295 for `b`, COER's encoder sent that, and the decoders of
+    COER and DER answered `E_LIMIT` to -1. Every other type keeps its C type. An item past 64 bits, whose C did not
+    compile, is refused by name where the C is generated.
+  - A codec whose components are all read and written by codecs of their own does not use its cursor, `r` or `w`, and
+    tells the compiler so, where a component has that name too: the C of `SEQUENCE { r SEQUENCE { b BOOLEAN } }` was
+    refused by a compiler to which a warning is an error.
+  - **Faults.** `cgen-forms.json` (CF37, CF38) and `cgen-names.json` (NM13, NM14), all RED.
 - **2026-12-29 — IF-19, IF-21, IF-22: CMS and S/MIME held to what RFC 5652, 8551 and 8550 require of who reads a message**
   (`bcir/crypto/{policy,provider,vectors}.py`, `bcir/hosted/crypto/openssl.py`, `bcir/cms/{signed,enveloped,recipients,
   compressed,keys}.py`, `bcir/smime/{mime,smime}.py`, `bcir/pkix/x509.py`; `test_cms.py`, `test_cms_recipients.py`,
@@ -358,7 +477,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 - **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
   looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830
   lines for one protocol of 3GPP took it 32.8 s, and 13.3 s without; the largest of them took it over half an hour, and clang
-  four minutes. The file turns that one warning off, for gcc alone: clang still looks. `cgen-3gpp.json` has two rows on it.
+  four minutes. The file turns that one warning off, for gcc alone: clang still looks. (That took the message and not the
+  time, which the entry above on gcc repairs.) `cgen-3gpp.json` has two rows on it.
 - **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
   GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
   - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the

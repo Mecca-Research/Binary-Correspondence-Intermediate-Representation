@@ -181,6 +181,160 @@ record. The [wire and policy checks](envelope_checks.py) also exercise
 two independent registry roots, the UC-8 record fixture, R24 and the C
 structural reader. Persistent Han shards remain UC-10 work.
 
+## Knowledge epochs
+
+The opt-in [AIS-1 API](epoch_lookup.py) leaves every SLM-4 envelope
+intact. The host calls `from_index` with the trusted tokenizer, plan
+baseline and optional checkpoint digests. It binds the catalog,
+ordered IDs, embedding descriptors, code buffers, any projection and,
+for protected data, the current registry head and revision set.
+The host passes the resulting epoch and execution scope to `Binding`.
+`Publication` admits only readers of the active epoch. Publishing a
+replacement compares the expected prior epoch and requires zero readers.
+
+`Execution.record` checks the actual index and optional dependency
+epochs before pricing. The receipt pairs the original DER with a
+[detached certificate](../../../bcir/asn1/BCIR-Knowledge.asn1).
+`Execution.replay` verifies both before returning a result. For protected
+requests the certificate includes a digest of the complete admission,
+including principal, organization, purpose, time, terms and ordered mask.
+`Execution.ask` keeps the lease through selection, replay and the final
+authority check. A changed head invalidates the execution even if the
+vector bytes are identical.
+
+`Binding.verify` checks historical integrity against independently trusted
+inputs. It grants no access. `check_reads` compares epoch membership
+only, so verify the input certificates against the expected artifacts,
+scopes and admissions separately. An explicit migration names exactly
+one old epoch and must also read the destination. Ordinary serving has
+no migration override. The binding supplies neither a signature nor
+cross-process synchronization.
+
+## Query programs
+
+AIS-2 compiles a hosted lookup as six dependent `GEM_DISPATCH`
+claims. The [IR planner](../../../bcir/kbcir/query.py) receives column
+data, calibrated units and the live admission. The [bridge](query_program.py)
+compares every refusal rule, twelve-axis cost, eligible row and winner
+with `plan.py`. A protected request obtains its mask from the registry.
+The ordinary public catalog exposes diagnostic prices for refused
+plans. Packed lookups give refusals a zero vector. In both cases only
+legal candidates enter the weighted minimum, with declaration order
+breaking ties.
+
+| Dispatch | Operation |
+|---|---|
+| `resolve` | Bind the row universe and admission. Resolve posting keys, including prefixes and nulls. |
+| `intersect` | Apply the conjunction of positive and negative postings. |
+| `seek` | Restrict sorted integer columns by lower or upper bound. |
+| `topk` | Score only eligible rows by signed Q15 squared distance. Break ties by absolute row number. |
+| `fuse` | Merge shard prefixes, sum every eligible pair before truncating, or restrict the second scan to the first shortlist. |
+| `fetch` | Return checked row handles. The owner rechecks the source grant before reading records and again before return. |
+
+The [GEM+ implementation](../../../bcir/gem/query.py) verifies the
+module, optimizes the dispatch path, schedules the phases, hydrates
+a StreamPack and reopens the canonical DER. Both Python and the
+[C executor](../../../runtime/c/bcir_ai_kernels.c) consume the decoded
+commands. Kernel operands are borrowed for a single invocation.
+The C ABI accepts spans supplied by the trusted host. Only the registry
+can authorize reading source text. A supplied program must equal the
+one prepared against the current facts. The issuer checks the epoch
+and replays delivery after the reader has proposed its answer.
+
+The exact solvers certify selection and placement of the six dispatches
+under the declared hardware and policy. They make no claim about
+elapsed time, Q8 execution, signed service deployment or the quality of
+the reader. The [parity gate](query_checks.py) loads the original baseline,
+rebuilds its 2,215 chunks, encodes a fixed query per public request with
+lexical-hash-v1 and exercises the twelve packed fixtures. The latter
+include provider and grant checks, mismatched shards, ties and different
+sum and cascade limits. All winning backends in this baseline use Q15.
+The frontier includes Q8 prices and refusals. Execution refuses a lossy
+winner. See the [replay instructions](../slm/UC9_SINHALA.md#replay).
+
+## Batched lookup
+
+AIS-3 exposes [lookup_many](batch_lookup.py) for 1–64 exact requests
+against one live index, epoch and pressure setting. Each member retains
+its own predicates, admission, query vector, k, ranking and receipt.
+The service rebuilds the AIS-2 inputs. It validates each plan before
+dispatching any missing member. A [GEM batch](../../../bcir/gem/batch.py)
+groups lanes by immutable packed matrix identity and provider metadata.
+The native Q15 kernel visits each row with at least one eligible lane
+once per compatible group and wave. It broadcasts each code only to
+eligible lanes, sums contributions before top-k and breaks ties by
+ascending row ID. A cascade's second pass uses its own sorted shortlist.
+
+For a row of dimension `d` read by `r` lanes, each pays `2d/r` bytes
+as an exact fraction. Sum charges across groups and waves. This ledger
+counts packed payload touched by ranking. It excludes mask reads, scratch,
+validation, proof generation and independent release replay. The DER
+envelope retains the solo logical scans and cost so old evidence remains
+comparable. A hit pays zero in the physical scan ledger.
+
+The [bounded cache](../../../bcir/kbcir/query_cache.py) holds only row
+IDs, distances and any cascade shortlist. Use one service-owned cache
+per workload. Measure hits by replaying an observed address trace under
+the same LRU capacity. For an observed hit fraction `p`, G22 prices
+`probe + p × hit + (1 − p) × (scan + fill)`. Admit only when strictly
+cheaper than `scan`. Unobserved branches bypass the cache. The study
+counts 64 bytes for two digests, 12 per ranked handle and 4 per shortlist
+ID. The counterfactual is a standalone packed scan, including the
+bounded second pass for a cascade. The estimate does not predict wall
+time or a miss's marginal cost inside an overlapping batch.
+
+The key binds the knowledge epoch and DER lookup input digest. That
+digest covers vectors, selection and the complete request admission.
+The caller supplies no cache keys. The service checks current authority
+before probing, fetches from the live source and rechecks before return.
+Release replays the original lookup, including on a hit. Updated
+admissions, a new tokenizer or a replacement epoch cannot inherit a hit.
+See [the Thai replay](../slm/UC9_THAI.md) for measurements.
+
+## Catalog joins
+
+AIS-4 accepts two trusted immutable snapshots. Each side supplies one
+index and a tuple of ordinary predicate terms. The catalog service binds
+the generation. An untrusted caller cannot confer a shared generation
+on two unrelated publications. The training oracle is [db.joins](../db/joins.py).
+Its [lowering](join_lookup.py) projects immutable groups into
+[K_BCIR](../../../bcir/kbcir/equijoin.py). [GEM](../../../bcir/gem/equijoin.py)
+returns a bag ordered by the original left and right row ordinals.
+
+```python
+from db import joins
+from unicode.join_lookup import lower
+from bcir.gem import equijoin
+
+a = joins.Side(snapshot, "numeric_num", ("script=Laoo",))
+b = joins.Side(snapshot, "numeric_num", ("script=Thai",))
+count = joins.cardinality(a, b)
+assert count == 10
+assert equijoin.execute(lower(a), lower(b), limit=count) == joins.execute(a, b)
+```
+
+Two measurements use the measured prefixes of `order.bin`. Other
+compatible keys probe postings, including primary IDs and path indexes.
+Join equality compares values of one declared type. A null never matches,
+even another null. Duplicates contribute their full Cartesian product.
+The cardinality is the sum of the products of per-value counts after
+both selections. Unfiltered indexed counts come from the manifest.
+A count can exceed the materialization ceiling of 1,048,576 pairs.
+Both engines refuse a smaller caller budget before emitting any pair.
+
+For protected facts, `ground` holds a knowledge lease and obtains
+fresh admissions for each query. Two posting joins intersect subject
+and relation with the actual ranked edges for each request. GEM shares
+one membership set per matching key and probes only that request's
+ranked rows, retaining their order. The pair budget bounds the input
+edges here. A popular subject or relation never requires materializing
+the Cartesian product with other members' rankings. An admitted row
+ranked only for another request cannot enter this mask. A proposal
+outside the mask is refused. The normal DER replay, conflict scan across
+the full grant, citation and final authority checks still run. Returned
+handles and traces remain internal to the service. The [Lao experiment](../slm/UC9_LAO.md)
+records both eligible and released rows.
+
 ## Projection
 
 [query_projection.py](query_projection.py) converts a pooled hidden
@@ -277,6 +431,35 @@ if answer.status == "ambiguous":
   [Gurmukhi notices](gurmukhi_notices.py) match canonical nukta spellings
   and distinguish omitted addak or nukta and ASCII digit substitutions.
   U+0A76 separates terms within a sentence.
+  [Gujarati notices](gujarati_notices.py) match reordered nukta and virama
+  while citing the original bytes. They reject a missing nukta, O for
+  candra O and ASCII digits for Gujarati digits. U+0AF0 separates terms
+  without ending the sentence.
+  [Odia notices](odia_notices.py) accept canonical vowel and nukta
+  spellings and cite the original bytes. A missing nukta, O for AU or
+  ASCII digits for Odia digits changes the query. The ISSHAR symbol and
+  the six fractions remain literal terms.
+  [Tamil notices](tamil_notices.py) match `ஔவை` to `ஔவை` and `கோவை` to
+  `கோவை` while citing the original spelling. Dropping pulli or changing
+  OO to O or Tamil digits to ASCII changes the query. The numeric signs
+  and the rupee sign remain literal terms.
+  [Telugu notices](telugu_notices.py) match `చైత్ర` to `చైత్ర` and
+  `మైత్రి` to `మైత్రి` while citing the captured spelling. Omitting virama,
+  changing AI to E or using ASCII digits changes the query. The seven
+  fraction digits and the Tuumu sign remain distinct terms.
+  [Kannada notices](kannada_notices.py) match `ಕೋಲಾರ` to `ಕೋಲಾರ`
+  and `ಮೈಸೂರು` to `ಮೈಸೂರು` while citing the captured spelling.
+  Changing OO to O, omitting virama or substituting ASCII digits
+  changes the query.
+  [Malayalam notices](malayalam_notices.py) match `കൊച്ചി` to `കൊച്ചി`
+  and `കോട്ടയം` to `കോട്ടയം`. The citations preserve each split vowel
+  and the original CRLF or LF. A missing virama, chillu substitution
+  or ASCII room number changes the query.
+  [Sinhala notices](sinhala_notices.py) match `කෝට්ටේ` to `කෝට්ටේ` and
+  `කොළඹ` to `කොළඹ`. They distinguish short and long vowels, preserve
+  the original captures and keep Lith and ASCII room numbers distinct.
+  [Thai notices](thai_notices.py) recover the bytes of `กลุ่ม` from a
+  query for `กลุ่ม`. They preserve tone, SARA AM and Thai digits.
   Blank lines and Markdown headings also delimit excerpts. A hard wrap can stay inside a
   passage. Offsets are zero-based, end-exclusive UTF-8 positions in the
   original bytes. The citation carries source, object, revision and digest.

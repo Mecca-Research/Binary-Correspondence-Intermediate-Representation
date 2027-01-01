@@ -1726,8 +1726,14 @@ text. In BER, DER and OER it is its number, as every other item is.
 - **What the rest of the model says of it.** The checker says that a later version added it, in words of its own, and
   that it is no value of this one. It is at no DEFAULT and selects no row of a table, two of them are one value where
   their octets are, and `generate` makes none.
-- **The generated C has no value for one.** Its decoder's status is `E_LIMIT`; where an untagged CHOICE is one of
-  other components, DER's C calls a tag of none of them malformed.
+- **The generated C** answers `E_LIMIT` to one; where an untagged CHOICE is one of other components, DER's C calls a
+  tag of none of them malformed. An item that COER, BER or DER sends is its number there too. With
+  `cgen.generate(..., later=True)` the rest has a value as well, by the rules above. An alternative is `later_` in the
+  union of its CHOICE: a `key`, which is the tag, its class in the top two of 64 bits, or PER's index of up to 64 bits;
+  the octets; and the number of the syntax. An item that PER sends is a number: of the last 65536 of its C type, each
+  stands for an index under one of PER's four syntaxes, and for no more than 2^14 of them. A type that has an item among
+  those numbers is refused where the C is generated. An encoder answers `E_VALUE` to what it may not send on. With
+  `basic` an encoder of BASIC-PER, `encode_basic`, sends on what `decode_basic` read.
 
 **A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
 and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the
@@ -2088,9 +2094,17 @@ octets for each element of a set while that set is written, and the set's encodi
 it the answer is `E_SPACE`. A set to be sorted whose encoding has 2^32 - 1 bits or more is refused with
 `E_LIMIT`. DER's encoder sorts within its output and needs no more room than the encoding.
 
-Imports are resolved by the module's object identifier first and then by its name. A module without an
-IMPORTS clause takes from the modules that its external references name, `Lib.Type` (§13.17). Three
-spellings real modules use are read although X.680 asks for more: an identifier left out of the
+Imports are resolved by the module's object identifier first and then by its name. No two lists of one
+module have the same identifier, nor has one the module's own (§13.16 e). Of two modules at hand with one
+identifier, as where two documents print the same module, the one is meant that the list names, then the
+one in the source where a name is sought first. An identifier may be a value reference, or begin with one
+(§13.9): what it stands for is followed before the modules are linked, over 64 definitions and lists of
+IMPORTS and 128 arcs at the most. Any other, as `{ 1 3 n }`, and one that is longer, is read when the module
+is, and refused where it is of another module than the one that the name has led to (§13.11). Such a
+reference is of type OBJECT IDENTIFIER, and is taken from no module that one identifies (§13.9 b).
+
+A module without an IMPORTS clause takes from the modules that its external references name, `Lib.Type`
+(§13.17). Three spellings real modules use are read although X.680 asks for more: an identifier left out of the
 `SymbolsFromModule` (§13.12; 3GPP's S1AP), a listed symbol its module does not have, refused only
 where it is used (RFC 5911), and a symbol no list names that exactly one imported module assigns
 (RFC 6960).
@@ -2143,8 +2157,9 @@ the words before its code.
 **The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
 user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
 transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The packet codecs (`bcir/net/`), the generated C (`cgen_ecn.py`) and R25
-stand on it, and it stays until they stand on the other.
+(`ecn_syntax.py`). It writes and does not read. The generated C (`cgen_ecn.py`) and R25 stand on it, and it stays until
+they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
+for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
 built and is refused where a clause forbids the way it was written — which is the useful

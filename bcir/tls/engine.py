@@ -1,13 +1,15 @@
-"""IF-23: TLS 1.3 (RFC 8446) as a sans-I/O engine: the client and server state machines.
+"""IF-23: TLS 1.3 (RFC 9846) as a sans-I/O engine: the client and server state machines.
+
+RFC 9846 (July 2026) replaces RFC 8446; what goes over the wire is the same protocol, version 0x0304.
 
 A `Connection` owns no socket and no clock of its own. The caller feeds it the octets the peer
 sent (`receive`), takes the octets it must send (`data_to_send`), and reads `Event`s; randomness
 and time come from the configuration, so a run is reproducible to the octet (RFC 8448's traces
 are replayed that way by `tools/tls/interop.py`).
 
-Every refusal is a `TlsError` naming RFC 8446's alert. The connection sends that alert (under
-the current write key, if there is one), closes, and raises the error to the caller; any other
-failure inside the engine is `internal_error`, never a half-open state (L1).
+Every refusal is a `TlsError` naming RFC 9846's alert. The connection sends that alert (under
+the current write key, if there is one), forgets its secrets, and raises the error to the caller;
+any other failure inside the engine is `internal_error`, never a half-open state (L1).
 
 **Research-grade.** This engine is held to RFC 8448's traces, OpenSSL in both roles and its own
 refusals, but it has had no external review; until it has, a production path uses the hosted
@@ -15,10 +17,12 @@ provider's TLS (the roadmap's IF-23 row).
 
 **Implemented:** the full handshake, HelloRetryRequest (with or without a cookie), PSK
 resumption with (EC)DHE (``psk_dhe_ke``), 0-RTT data both ways (accepted, or rejected and
-skipped), client authentication, middlebox compatibility mode, KeyUpdate, ALPN, SNI,
-record_size_limit (RFC 8449), the exporter (§7.5). **Not implemented, refused or never offered:**
-``psk_ke`` without (EC)DHE, external PSKs, post-handshake client authentication, the FFDHE groups,
-X448 and Ed448, RSASSA-PKCS1-v1_5 in CertificateVerify (refused, §4.2.3), the CCM suites.
+skipped), client authentication, the choice of a certificate by what the peer says of names,
+signatures, authorities and extensions (§4.5.1.2), middlebox compatibility mode, KeyUpdate (asked
+for, and by itself before a key has protected all it may, §5.5), closing one direction at a time,
+ALPN, SNI, record_size_limit (RFC 8449), the exporter (§7.5). **Not implemented, refused or never
+offered:** ``psk_ke`` without (EC)DHE, external PSKs, post-handshake client authentication, the
+FFDHE groups, X448 and Ed448, RSASSA-PKCS1-v1_5 in CertificateVerify (refused, §4.3.3), the CCM suites.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import dataclasses
 import hmac as _hmac
 import os
 import time
+from collections import deque
 from collections.abc import Callable
 
 from bcir.crypto.policy import CryptoError
@@ -46,8 +51,8 @@ from bcir.tls.wire import (
 GROUPS = {wire.X25519: "x25519", wire.SECP256R1: "secp256r1", wire.SECP384R1: "secp384r1"}
 _ECDH = {wire.SECP256R1: "ecdh-p256", wire.SECP384R1: "ecdh-p384"}
 
-#: CertificateVerify's schemes (§4.2.3): the provider's algorithm, the key kind, the key's
-#: curve or SPKI, and the PSS salt length (the digest's length, §4.2.3).
+#: CertificateVerify's schemes (§4.3.3): the provider's algorithm, the key kind, the key's
+#: curve or SPKI, and the PSS salt length (the digest's length, §4.3.3).
 SCHEMES = {
     wire.ECDSA_SECP256R1_SHA256: ("ecdsa-p256-sha256", "ec", "P-256", None),
     wire.ECDSA_SECP384R1_SHA384: ("ecdsa-p384-sha384", "ec", "P-384", None),
@@ -58,6 +63,18 @@ SCHEMES = {
     wire.RSA_PSS_PSS_SHA384: ("rsa-pss-sha384", "rsa", "rsa-pss", 48),
     wire.RSA_PSS_PSS_SHA512: ("rsa-pss-sha512", "rsa", "rsa-pss", 64),
     wire.ED25519: ("ed25519", "ed25519", None, None),
+}
+#: what a certificate may be signed by besides (§4.3.3), and a handshake never is
+CERTIFICATE_SCHEMES = {
+    wire.RSA_PKCS1_SHA256: "rsa-pkcs1-sha256",
+    wire.RSA_PKCS1_SHA384: "rsa-pkcs1-sha384",
+    wire.RSA_PKCS1_SHA512: "rsa-pkcs1-sha512",
+}
+_ALGORITHM = {**{s: row[0] for s, row in SCHEMES.items()}, **CERTIFICATE_SCHEMES}
+#: the schemes that name a signature over SHA-1, by the signature algorithm of a certificate
+_SHA1_SCHEMES = {
+    "1.2.840.113549.1.1.5": wire.RSA_PKCS1_SHA1,
+    "1.2.840.10045.4.1": wire.ECDSA_SHA1,
 }
 DEFAULT_SCHEMES = (
     wire.ECDSA_SECP256R1_SHA256,
@@ -82,6 +99,7 @@ DEFAULT_CLIENT_ORDER = (
     wire.EARLY_DATA,
     wire.SUPPORTED_VERSIONS,
     wire.SIGNATURE_ALGORITHMS,
+    wire.SIGNATURE_ALGORITHMS_CERT,
     wire.ALPN,
     wire.COOKIE,
     wire.PSK_KEY_EXCHANGE_MODES,
@@ -98,11 +116,19 @@ DEFAULT_EE_ORDER = (
     wire.ALPN,
     wire.EARLY_DATA,
 )
-#: §4.6.1: a ticket lives at most seven days; §8.3's window for a ticket's age on 0-RTT.
+#: §4.7.1: a ticket lives at most seven days, and so, by BCIR's choice, does what the handshake that a
+#: certificate authenticated gave, over however many tickets; §8.3's window for a ticket's age on 0-RTT.
 MAX_TICKET_LIFETIME = 604800
 AGE_WINDOW_MS = 10000
 MAX_HANDSHAKE = 1 << 17
+#: BCIR's bound on the change_cipher_spec records of middlebox compatibility mode that are dropped
 MAX_DUMMY_CCS = 32
+#: how many of the tickets that a server gave are taken back when its connection fails: the newest
+MAX_TICKETS_KNOWN = 32
+#: what the protection adds to a record's content without padding: the content type and the tag (§5.2)
+_OVERHEAD = 17
+#: §4.7.3: the key updates of one direction
+MAX_KEY_UPDATES = (1 << 48) - 1
 
 
 def _now_ms() -> int:
@@ -120,94 +146,284 @@ class PeerKey:
     key: object
     curve: str | None = None
     rsa_pss: bool = False
+    #: an RSASSA-PSS key's own parameters, if it has any: the digest and the salt length
+    pss: tuple[str, int] | None = None
 
 
-def peer_key(leaf_der: bytes) -> PeerKey:
-    """The leaf certificate's key, read by IF-20 (`bcir.pkix.x509`)."""
+def _read_chain(chain) -> tuple:
+    """The certificates of a chain, read by IF-20 (`bcir.pkix.x509`)."""
     from bcir.pkix import x509
 
     try:
-        cert = x509.read_certificate(leaf_der)
+        return tuple(x509.read_certificate(bytes(c)) for c in chain)
     except x509.PkixError as exc:
-        raise TlsError("bad_certificate", f"the certificate does not read: {exc}") from None
+        raise TlsError("bad_certificate", f"a certificate does not read: {exc}") from None
+
+
+def _key_of(cert) -> PeerKey:
+    """An end-entity certificate's key, if the certificate lets it sign in TLS (§4.5.1.2): X.509v3, with digitalSignature
+    where it says what the key is for, and a key that a scheme of this engine takes."""
+    if cert.version != 2:
+        raise TlsError("unsupported_certificate", "an end-entity certificate other than X.509v3")
+    if cert.key_usage is not None and "digitalSignature" not in cert.key_usage:
+        raise TlsError(
+            "unsupported_certificate", "an end-entity key usage without digitalSignature"
+        )
     key = cert.key
     if key is None or key.kind not in ("rsa", "ec", "ed25519"):
         raise TlsError("unsupported_certificate", "a certificate key TLS 1.3 cannot verify with")
-    return PeerKey(key.kind, key.key, key.curve, key.name == "rsa-pss")
+    return PeerKey(key.kind, key.key, key.curve, key.name == "rsa-pss", key.pss)
+
+
+def peer_key(leaf_der: bytes) -> PeerKey:
+    """The key by which an end-entity certificate signs in TLS."""
+    return _key_of(_read_chain([leaf_der])[0])
+
+
+def _fits(scheme: int, key: PeerKey) -> bool:
+    if scheme not in SCHEMES:
+        return False
+    name, kind, detail, salt = SCHEMES[scheme]
+    if kind != key.kind:
+        return False
+    if kind == "ec":
+        return detail == key.curve
+    if kind == "rsa":
+        # §4.3.3: an RSASSA-PSS key's own parameters, where it has them, are the signature's
+        alike = key.pss is None or key.pss == (name.rpartition("-")[2], salt)
+        return alike and (detail == "rsa-pss") == key.rsa_pss
+    return True
+
+
+def _self_signed(cert) -> bool:
+    return cert.self_issued and cert.authority_key_id in (None, cert.subject_key_id)
+
+
+def _signed_by(cert, certificates) -> frozenset[int]:
+    """The schemes of §4.3.3 that a certificate's signature may be, as far as `certificates` tell its issuer's key; none
+    for a signature that no scheme names."""
+    from bcir.pkix import x509
+
+    alg = cert.signature_algorithm
+    if alg.oid in _SHA1_SCHEMES:
+        return frozenset({_SHA1_SCHEMES[alg.oid]})
+    try:
+        sig = x509.signature_algorithm(alg)
+    except x509.PkixError:
+        return frozenset()
+    if sig.family == "rsa-pkcs1":
+        name = f"rsa-pkcs1-{sig.digest}"
+        return frozenset(s for s, known in CERTIFICATE_SCHEMES.items() if known == name)
+    kind = {"ecdsa": "ec", "rsa-pss": "rsa"}.get(sig.family, sig.family)
+    issuer = next((c.key for c in certificates if c.subject.matches(cert.issuer)), None)
+    key = None
+    if issuer is not None:
+        key = PeerKey(issuer.kind, issuer.key, issuer.curve, issuer.name == "rsa-pss", issuer.pss)
+    return frozenset(
+        scheme
+        for scheme, (name, of, _, salt) in SCHEMES.items()
+        if of == kind
+        and salt == sig.salt_length
+        and (sig.digest is None or name.endswith(f"-{sig.digest}"))
+        and (key is None or _fits(scheme, key))
+    )
 
 
 @dataclasses.dataclass
 class Credential:
     """A certificate chain (leaf first, DER) and its private key as the provider contract takes
-    it. `signer`, when given, makes the signature in the provider's place (RFC 8448's replay)."""
+    it. `signer`, when given, makes the signature in the provider's place (RFC 8448's replay). A
+    chain whose leaf cannot sign in TLS is refused here (§4.5.1.2)."""
 
     chain: tuple[bytes, ...]
     private: object
     signer: Callable[[int, bytes], bytes] | None = None
 
     def __post_init__(self) -> None:
-        self.chain = tuple(self.chain)
-        self.key = peer_key(self.chain[0])
+        from bcir.pkix import x509
+
+        self.chain = tuple(bytes(c) for c in self.chain)
+        if not self.chain:
+            raise TlsError("internal_error", "a credential without a certificate")
+        self.certificates = _read_chain(self.chain)
+        self.key = _key_of(self.certificates[0])
+        #: of each certificate that a peer validates (one signed by itself it does not, §4.5.1.2): the schemes its
+        #: signature may be, and whether it is over MD5 or SHA-1
+        self.signatures = [
+            (
+                _signed_by(c, self.certificates),
+                x509.deprecated_digest(c.signature_algorithm) is not None,
+            )
+            for c in self.certificates
+            if not _self_signed(c)
+        ]
 
     def schemes(self) -> list[int]:
         return [s for s in SCHEMES if _fits(s, self.key)]
 
+    def names(self, host: str | None) -> bool:
+        from bcir.pkix import path
 
-def _fits(scheme: int, key: PeerKey) -> bool:
-    if scheme not in SCHEMES:
-        return False
-    _, kind, detail, _ = SCHEMES[scheme]
-    if kind != key.kind:
-        return False
-    if kind == "ec":
-        return detail == key.curve
-    if kind == "rsa":
-        return (detail == "rsa-pss") == key.rsa_pss
-    return True
+        return host is None or path.names(self.certificates[0], path.peer_name("DNS", host))
+
+    def issued_by(self, authorities) -> bool:
+        return not authorities or any(
+            c.issuer.matches(name) for c in self.certificates for name in authorities
+        )
+
+    def matches(self, filters: dict) -> bool:
+        """Whether the leaf has what oid_filters asks for (§4.3.5), see `_filters`."""
+        leaf = self.certificates[0]
+        return all(
+            getattr(leaf, name) is not None and asked <= getattr(leaf, name)
+            for name, asked in filters.items()
+        )
+
+
+def _select(credentials, order, offered, accepted, host=None, authorities=(), filters=None):
+    """The credential to authenticate with, and the scheme to sign by, as `(credential, scheme)`, or None (§4.5.1.2).
+
+    The scheme is one of `order`, this side's, that the peer offered and the key fits; oid_filters has to be satisfied. Of
+    those, the first by: a leaf for the name asked for; a chain signed only by schemes that the peer takes in certificates
+    (`accepted`); one issued by an authority it lists; this side's order of the schemes; its order of the credentials. A
+    chain with a signature over MD5 or SHA-1 is no choice at all, unless the peer says that it takes such."""
+    best = None
+    for place, cred in enumerate(credentials):
+        scheme = next((s for s in order if s in offered and _fits(s, cred.key)), None)
+        if scheme is None or not cred.matches(filters or {}):
+            continue
+        strange = [weak for schemes, weak in cred.signatures if schemes.isdisjoint(accepted)]
+        if any(strange):
+            continue
+        rank = (
+            not cred.names(host),
+            bool(strange),
+            not cred.issued_by(authorities),
+            order.index(scheme),
+            place,
+        )
+        if best is None or rank < best[0]:
+            best = rank, cred, scheme
+    return best and best[1:]
+
+
+def _authorities(data: bytes | None) -> tuple:
+    """The names of certificate_authorities (§4.3.4). They only guide a choice: one that does not read is passed over."""
+    from bcir.pkix import x509
+
+    out = []
+    for der in wire.certificate_authorities(data) if data is not None else ():
+        try:
+            out.append(x509.distinguished_name(der))
+        except x509.PkixError:
+            continue
+    return tuple(out)
+
+
+def _filters(data: bytes | None) -> dict[str, frozenset[str]]:
+    """What oid_filters asks of a client's certificate (§4.3.5): the key usages and the purposes that it has to have. The
+    RFC defines how these two match; any other extension is passed over, as it asks."""
+    from bcir.pkix import path, x509
+
+    known = {
+        b"\x06\x03\x55\x1d\x0f": ("key_usage", x509.key_usages),
+        b"\x06\x03\x55\x1d\x25": ("ext_key_usage", x509.key_purposes),
+    }
+    out = {}
+    for kind, values in wire.oid_filters(data) if data is not None else ():
+        if kind in known:
+            name, read = known[kind]
+            try:
+                out[name] = read(values) if values else frozenset()
+            except x509.PkixError as exc:
+                raise TlsError("illegal_parameter", f"oid_filters: {exc.detail}") from None
+    if path.ANY_EKU in out.get("ext_key_usage", ()):
+        raise TlsError("illegal_parameter", "oid_filters asks for anyExtendedKeyUsage")
+    return out
 
 
 # --- verifying the peer's chain -------------------------------------------------------------
 
+#: §6.2, by what the path validation says; anything else is bad_certificate
+_PATH_ALERTS = {
+    "no-path": "unknown_ca",
+    "time": "certificate_expired",
+    "revoked": "certificate_revoked",
+    "revocation-unknown": "certificate_unknown",
+    "extended-key-usage": "unsupported_certificate",
+    "unsupported": "unsupported_certificate",
+}
+
 
 class PkixVerifier:
     """The peer's chain through IF-20's path validation (`bcir.pkix.path.verify`), to `anchors`,
-    for the server or client role, with the server's name checked as RFC 6125 asks."""
+    for the server or client role, with the server's name or address checked as RFC 6125 asks. A
+    server whose name is not told is refused, unless `any_name` says that any will do. `crls`, in
+    DER, are asked about each certificate that they cover; with `revocation` "required", each
+    certificate has to be covered."""
 
-    def __init__(self, anchors, providers, *, when=None, purpose: str = "server") -> None:
-        from bcir.pkix import x509
+    def __init__(
+        self,
+        anchors,
+        providers,
+        *,
+        when=None,
+        purpose: str = "server",
+        any_name: bool = False,
+        crls=(),
+        revocation: str = "available",
+    ) -> None:
+        from bcir.pkix import path
 
-        self.anchors = [x509.read_certificate(a) for a in anchors]
+        self.anchors = list(_read_chain(anchors))
         self.providers = list(providers)
         self.when = when
         self.purpose = purpose
+        self.revocation = {"crls": tuple(map(path.read_crl, crls)), "revocation": revocation}
+        #: whether a connection without a name is refused
+        self.needs_name = purpose == "server" and not any_name
+        #: what a certificate may be signed by, for signature_algorithms_cert (§4.3.3)
+        self.certificate_schemes = tuple(
+            s
+            for s in (*DEFAULT_SCHEMES, *CERTIFICATE_SCHEMES)
+            if any(p.supports(_ALGORITHM[s]) for p in self.providers)
+        )
 
     def __call__(self, chain: list[bytes], server_name: str | None) -> PeerKey:
         import datetime
 
         from bcir.pkix import path, x509
 
-        try:
-            certs = [x509.read_certificate(c) for c in chain]
-        except x509.PkixError as exc:
-            raise TlsError("bad_certificate", f"a certificate does not read: {exc}") from None
+        if not server_name and self.needs_name:
+            raise TlsError("bad_certificate", "no name to hold the server's certificate to")
+        certs = _read_chain(chain)
         when = self.when or datetime.datetime.now(datetime.UTC)
+        name = None
+        if server_name:
+            kind = "IP" if wire.is_address(server_name) else "DNS"
+            name = path.peer_name(kind, server_name)
         role = path.Role(
             purpose=path.SERVER_AUTH if self.purpose == "server" else path.CLIENT_AUTH,
-            peer_name=path.peer_name("DNS", server_name) if server_name else None,
+            peer_name=name,
         )
         result = path.verify(
-            certs[0], certs[1:], self.anchors, path.Inputs(time=when), self.providers, role
+            certs[0],
+            certs[1:],
+            self.anchors,
+            path.Inputs(when, **self.revocation),
+            self.providers,
+            role,
         )
         if not result.valid:
-            alert = {
-                "no-path": "unknown_ca",
-                "time": "certificate_expired",
-                "revoked": "certificate_revoked",
-            }.get(result.code, "bad_certificate")
+            alert = _PATH_ALERTS.get(result.code, "bad_certificate")
+            if result.code == "unsupported" and any(
+                x509.deprecated_digest(c.signature_algorithm) for c in certs if not _self_signed(c)
+            ):
+                alert = "bad_certificate"  # §4.5.1.3: a signature over MD5 or SHA-1
             raise TlsError(
                 alert, f"the peer's path does not validate: {result.code} {result.detail}"
             )
-        return peer_key(chain[0])
+        return _key_of(certs[0])
 
 
 class PinnedVerifier:
@@ -228,7 +444,10 @@ class PinnedVerifier:
 
 @dataclasses.dataclass
 class Ticket:
-    """What a client keeps from a NewSessionTicket (§4.6.1) to resume with."""
+    """What a client keeps from a NewSessionTicket (§4.7.1) to resume with. It is offered to the server of the same name
+    alone, while it lives, and while the verifier still accepts the certificates that server showed (`peer_chain`). To offer
+    one ticket on two connections lets who watches connect them, and its early data come twice (§C.4, §8): the engine
+    keeps no store of a client's tickets, so to use each once is for the caller."""
 
     ticket: bytes
     psk: bytes
@@ -239,6 +458,9 @@ class Ticket:
     max_early_data: int
     alpn: bytes | None
     server_name: str | None
+    peer_chain: tuple = ()
+    #: when a certificate last authenticated the server; None for when the ticket came
+    established_ms: int | None = None
 
 
 @dataclasses.dataclass
@@ -253,6 +475,9 @@ class _Issued:
     max_early_data: int
     alpn: bytes | None
     server_name: str | None
+    #: the client's certificates, if it showed any, and when the handshake was that they stood in
+    peer_chain: tuple = ()
+    established_ms: int = 0
     early_used: bool = False
 
 
@@ -260,11 +485,16 @@ class _Issued:
 class ClientConfig:
     provider: object
     verifier: Callable[[list[bytes], str | None], PeerKey]
+    #: the server's name, or its address, which server_name does not carry (RFC 6066 §3)
     server_name: str | None = None
-    cipher_suites: tuple = (0x1301, 0x1302, 0x1303)
-    groups: tuple = (wire.X25519, wire.SECP256R1, wire.SECP384R1)
-    key_share_groups: tuple = (wire.X25519,)
-    signature_algorithms: tuple = DEFAULT_SCHEMES
+    #: None, here and in the next two: all that the engine and the provider run (§9.3)
+    cipher_suites: tuple | None = None
+    groups: tuple | None = None
+    #: the groups to send a share for; None for the first of `groups`
+    key_share_groups: tuple | None = None
+    signature_algorithms: tuple | None = None
+    #: signature_algorithms_cert (§4.3.3); None for what the verifier says that it checks
+    certificate_algorithms: tuple | None = None
     alpn: tuple = ()
     record_size_limit: int | None = None
     compatibility_mode: bool = False
@@ -277,6 +507,11 @@ class ClientConfig:
     #: the padding extension's length (RFC 7685) for a ClientHello of `length` octets without
     #: it (binders included); None for no padding
     padding: Callable[[int], int | None] | None = None
+    #: offer what the lists above name although the engine or the provider does not run it: for the
+    #: replay of a trace, never for a connection (§9.3)
+    advertise_unsupported: bool = False
+    #: keep every secret in `Connection.secrets`, by RFC 8448's names, to compare with a trace
+    trace: bool = False
     random: Callable[[int], bytes] = os.urandom
     clock: Callable[[], int] = _now_ms
     max_handshake: int = MAX_HANDSHAKE
@@ -286,18 +521,23 @@ class ClientConfig:
 class ServerConfig:
     provider: object
     credentials: tuple = ()
-    cipher_suites: tuple = (0x1301, 0x1302, 0x1303)
-    groups: tuple = (wire.X25519, wire.SECP256R1, wire.SECP384R1)
+    #: None, here and in the next two: all that the engine and the provider run (§9.3)
+    cipher_suites: tuple | None = None
+    groups: tuple | None = None
     #: send a HelloRetryRequest for the first of `groups` the client supports, even when the
     #: client sent a share for a later one (RFC 8448 §5's server prefers P-256 this way)
     retry_for_preferred_group: bool = False
-    signature_algorithms: tuple = DEFAULT_SCHEMES
+    signature_algorithms: tuple | None = None
+    #: signature_algorithms_cert (§4.3.3); None for what `client_verifier` says that it checks
+    certificate_algorithms: tuple | None = None
     alpn: tuple = ()
     record_size_limit: int | None = None
-    #: the server's supported_groups in EncryptedExtensions (§4.2.7 allows it), if any
+    #: the server's supported_groups in EncryptedExtensions (§4.3.7); None for all of its groups
+    #: when it prefers another than the client's share is of, and () for none ever
     advertise_groups: tuple | None = None
     acknowledge_server_name: bool = True
     request_client_certificate: bool = False
+    #: ask for a client certificate, and go on with none that has not one
     require_client_certificate: bool = False
     client_verifier: Callable[[list[bytes], str | None], PeerKey] | None = None
     cookie: Callable[[bytes], bytes] | None = None
@@ -305,11 +545,16 @@ class ServerConfig:
     ticket_lifetime: int = 7200
     ticket_size: int = 32
     max_early_data: int = 0
-    #: the tickets this server issued, shared between its connections (single use for 0-RTT)
+    #: the tickets this server issued, shared between its connections (single use for 0-RTT), of
+    #: which one at a time may run, and how many it holds before the oldest go
     ticket_store: dict = dataclasses.field(default_factory=dict)
+    max_tickets: int = 1 << 16
     server_hello_order: tuple = DEFAULT_SERVER_HELLO_ORDER
     retry_order: tuple = DEFAULT_RETRY_ORDER
     encrypted_extensions_order: tuple = DEFAULT_EE_ORDER
+    #: as a client's
+    advertise_unsupported: bool = False
+    trace: bool = False
     random: Callable[[int], bytes] = os.urandom
     clock: Callable[[], int] = _now_ms
     max_handshake: int = MAX_HANDSHAKE
@@ -327,6 +572,7 @@ class HandshakeComplete:
     retried: bool
     alpn: bytes | None
     server_name: str | None
+    #: the certificates that authenticate the peer: on a resumption, those of the first handshake
     peer_chain: tuple
 
 
@@ -353,7 +599,7 @@ class AlertReceived:
 
 @dataclasses.dataclass(frozen=True)
 class Closed:
-    """The peer's close_notify."""
+    """The peer's close_notify: no more data comes. This side may still send, and then `close`."""
 
 
 # --- the connection -------------------------------------------------------------------------
@@ -377,12 +623,17 @@ class Connection:
         self.read_epoch = "plaintext"
         self.write_epoch = "plaintext"
         self.schedule: KeySchedule | None = None
+        self.suites: tuple = ()
+        self.groups: tuple = ()
+        self.schemes: tuple = ()
         self.suite: Suite | None = None
         self.group: int | None = None
+        #: with `trace`, every secret by its name
         self.secrets: dict[str, bytes] = {}
         self.error: TlsError | None = None
-        self.peer_closed = False
-        self.closed = False
+        self.peer_closed = False  # the peer's close_notify came
+        self.sent_close = False  # this side's went
+        self.closed = False  # nothing goes either way any more
         self.ccs_seen = 0
         self.ccs_sent = False
         self.first_hello_seen = False
@@ -393,10 +644,19 @@ class Connection:
         self.alpn: bytes | None = None
         self.server_name: str | None = None
         self.peer_chain: tuple = ()
+        self.established_ms = 0
+        #: the groups that the server says it supports (§4.3.7), for the shares of a next connection
+        self.peer_groups: tuple = ()
         self.peer_record_limit = MAX_PLAINTEXT
         self.read_limit = MAX_PLAINTEXT + 1
-        self.skip_early = 0  # octets of rejected 0-RTT data still allowed to be skipped
-        self.c_ap = self.s_ap = b""
+        #: octets of rejected 0-RTT data that may still be skipped; None where none can come
+        self.skip_early: int | None = None
+        self.early_left = 0  # octets of accepted 0-RTT data still allowed to come
+        self.updates = 0  # this side's key updates
+        self.update_asked = False  # it asked for one, and none has come since
+        self.update_owed = False  # the peer asked for one
+        self.read_secret = self.write_secret = b""
+        self.c_hs = self.s_hs = self.c_ap = b""  # the traffic secrets to come
 
     # the caller's side ------------------------------------------------------------------------
 
@@ -410,13 +670,45 @@ class Connection:
         closes the connection and is raised."""
         if self.closed or self.peer_closed:
             return []  # §6.1: data after a closure alert is ignored
+        self._run(self._receive, data)
+        events, self.events = self.events, []
+        return events
+
+    def send(self, data: bytes) -> None:
+        """Application data, once the handshake is complete (0-RTT data goes with `start`)."""
+        self._may_write("application data")
+        self._run(self._send_data, bytes(data))
+
+    def close(self) -> None:
+        """close_notify (§6.1): this side sends no more. What the peer still sends is read until its own close_notify; a
+        caller that does not want it stops reading."""
+        if self.closed or self.sent_close:
+            return
+        if self.state != "start":
+            self._send_alert("close_notify")
+        self.sent_close = True
+        if self.peer_closed or not self.handshake_done:
+            self._end(failed=not self.handshake_done)
+
+    def key_update(self, request_peer: bool = True) -> None:
+        """Send a KeyUpdate (§4.7.3) and move this side's write key forward; with `request_peer`, ask the peer for the same,
+        unless it has been asked and has not answered yet."""
+        self._may_write("a KeyUpdate")
+        if self.updates + 1 + (self.update_owed and request_peer) > MAX_KEY_UPDATES:
+            raise TlsError("internal_error", "no more key updates on this connection (§4.7.3)")
+        self._run(self._ask_update, request_peer)
+
+    def exporter(self, label: bytes, context: bytes, length: int) -> bytes:
+        if not self.handshake_done or self.schedule is None:
+            raise TlsError("internal_error", "the exporter without a completed handshake")
+        return self.schedule.exporter(label, context, length)
+
+    # its end ----------------------------------------------------------------------------------
+
+    def _run(self, action, *args) -> None:
+        """What the caller or the peer asked for; a refusal of it closes the connection."""
         try:
-            self.reader.feed(data)
-            while not (self.closed or self.peer_closed):
-                record = self.reader.next()
-                if record is None:
-                    break
-                self._record(record)
+            action(*args)
         except TlsError as exc:
             self._fail(exc)
             raise
@@ -424,44 +716,88 @@ class Connection:
             err = TlsError("internal_error", f"{type(exc).__name__}: {exc}")
             self._fail(err)
             raise err from exc
-        events, self.events = self.events, []
-        return events
 
-    def send(self, data: bytes) -> None:
-        """Application data, once the handshake is complete (or 0-RTT, see `start`)."""
-        if self.closed or not self.handshake_done:
-            raise TlsError("internal_error", "application data before the handshake completes")
-        self._send_data(bytes(data))
-
-    def close(self) -> None:
-        """close_notify (§6.1)."""
-        if not self.closed:
-            self._send_alert("close_notify")
-            self.closed = True
-
-    def key_update(self, request_peer: bool = True) -> None:
-        """Send a KeyUpdate (§4.6.3) and move this side's write key forward."""
-        if not self.handshake_done or self.closed:
-            raise TlsError("internal_error", "KeyUpdate before the handshake completes")
-        self._flight([wire.key_update(request_peer)])
-        self._update_write()
-
-    def exporter(self, label: bytes, context: bytes, length: int) -> bytes:
+    def _may_write(self, what: str) -> None:
         if not self.handshake_done:
-            raise TlsError("internal_error", "the exporter before the handshake completes")
-        return self.schedule.exporter(label, context, length)
-
-    # records ----------------------------------------------------------------------------------
+            raise TlsError("internal_error", f"{what} before the handshake completes")
+        if self.closed or self.sent_close:
+            raise TlsError("internal_error", f"{what} after the connection is closed")
 
     def _fail(self, exc: TlsError) -> None:
         if self.closed:
             return
         self.error = exc
-        try:
-            self._send_alert(exc.alert)
-        except Exception:  # noqa: BLE001 -- the alert is best effort; the refusal stands
-            pass
+        if self.state == "start":
+            self.out.clear()  # nothing has gone out yet, and nothing does
+        elif not self.sent_close:  # §6.1: nothing goes after a close_notify
+            try:
+                self._send_alert(exc.alert)
+            except Exception:  # noqa: BLE001 -- the alert is best effort; the refusal stands
+                pass
+        self._end(failed=True)
+
+    def _end(self, failed: bool) -> None:
+        """Nothing goes either way any more: the keys are dropped, and with a failed connection every secret (§6)."""
         self.closed = True
+        self.read = self.write = None
+        self.read_secret = self.write_secret = b""
+        if failed:
+            self.schedule = None
+            self.c_hs = self.s_hs = self.c_ap = b""
+            self.secrets.clear()
+            self._forget()
+
+    def _forget(self) -> None:
+        """What a role keeps besides, of a connection that failed."""
+
+    # what this side runs ----------------------------------------------------------------------
+
+    def _resolve(self) -> None:
+        cfg = self.config
+        suites = {c: (s.aead, f"hkdf-{s.hash}") for c, s in SUITES.items()}
+        groups = {g: (_ECDH.get(g, name),) for g, name in GROUPS.items()}
+        schemes = {s: (name,) for s, name in _ALGORITHM.items()}
+        self.suites = self._listed("cipher_suites", suites, tuple(SUITES))
+        self.groups = self._listed("groups", groups, tuple(GROUPS))
+        self.schemes = self._listed("signature_algorithms", schemes, DEFAULT_SCHEMES)
+        limit = cfg.record_size_limit
+        if limit is not None and not 64 <= limit <= MAX_PLAINTEXT + 1:
+            raise TlsError(
+                "internal_error", "a record_size_limit outside 64 to 2^14 + 1 (RFC 8449)"
+            )
+
+    def _listed(self, what: str, needs: dict, default: tuple) -> tuple:
+        """The list `what` of the configuration, or all of `default` that runs. What is offered has to be run (§9.3), and
+        each once (§4.3.7)."""
+
+        def runs(code: int) -> bool:
+            return code in needs and all(map(self.p.supports, needs[code]))
+
+        named = getattr(self.config, what)
+        if named is None:
+            named = tuple(filter(runs, default))
+        elif not self.config.advertise_unsupported and not all(map(runs, named)):
+            raise TlsError("internal_error", f"{what} has what is not run here (§9.3)")
+        if not named or len(set(named)) != len(named):
+            raise TlsError("internal_error", f"{what} has nothing, or one thing twice")
+        return tuple(named)
+
+    def _certificate_schemes(self, verifier) -> tuple | None:
+        """signature_algorithms_cert (§4.3.3), or None where signature_algorithms says it all."""
+        listed = self.config.certificate_algorithms
+        if listed is None:
+            listed = getattr(verifier, "certificate_schemes", None)
+        return tuple(listed) if listed and set(listed) != set(self.schemes) else None
+
+    # records ----------------------------------------------------------------------------------
+
+    def _receive(self, data: bytes) -> None:
+        self.reader.feed(data)
+        while not (self.closed or self.peer_closed):
+            record = self.reader.next()
+            if record is None:
+                break
+            self._record(record)
 
     def _send_alert(self, name: str) -> None:
         body = bytes([1 if name in ("close_notify", "user_canceled") else 2, ALERTS[name]])
@@ -473,37 +809,52 @@ class Connection:
         else:
             self.out += self.write.seal(content_type, data)
 
+    def _room(self, records: int) -> None:
+        """Before `records` more go out: the write key has to have one left after them (§5.5), for the KeyUpdate that ends
+        it or for an alert. If it has not, that KeyUpdate goes out now."""
+        if self.write is None or self.write.left > records:
+            return
+        if self.write_epoch != "application" or self.updates >= MAX_KEY_UPDATES:
+            raise TlsError(
+                "internal_error", "a key that has protected all the records it may (§5.5)"
+            )
+        self._step(False)
+
     def _send_data(self, data: bytes) -> None:
+        if self.update_owed and self.updates < MAX_KEY_UPDATES:
+            # §4.7.3: before the next application data, one answer however many asked
+            self._step(False)
         limit = self.peer_record_limit
-        if not data:
-            self._emit(APPLICATION_DATA, b"")
-        for i in range(0, len(data), limit):
+        for i in range(0, len(data) or 1, limit):
+            self._room(1)
             self._emit(APPLICATION_DATA, data[i : i + limit])
 
     def _flight(self, messages: list[bytes], version: int = 0x0303) -> None:
-        """Handshake messages in as few records as the fragment limit allows (§5.1)."""
+        """Handshake messages in as few records as the fragment limit allows (§5.1); the peer's limit is one of protected
+        records (RFC 8449 §4)."""
         data = b"".join(messages)
-        limit = self.peer_record_limit
+        limit = MAX_PLAINTEXT if self.write is None else self.peer_record_limit
+        self._room(-(-len(data) // limit))
         for i in range(0, len(data), limit):
             self._emit(HANDSHAKE, data[i : i + limit], version)
 
     def _send_ccs(self) -> None:
-        """Middlebox compatibility mode's one dummy change_cipher_spec (§D.4)."""
+        """Middlebox compatibility mode's one dummy change_cipher_spec (§E.4)."""
         if not self.ccs_sent:
             self.out += Record(CHANGE_CIPHER_SPEC, 0x0303, b"\x01").encode()
             self.ccs_sent = True
 
     def _protection(self, secret: bytes) -> Protection:
         key, iv = self.schedule.traffic_keys(secret)
-        prot = Protection(self.p, self.suite, key, iv)
-        return prot
+        return Protection(self.p, self.suite, key, iv)
 
     def _set_read(self, secret: bytes, epoch: str) -> None:
         if self.hs_buffer:
             # §5.1: handshake messages never span a key change
             raise TlsError("unexpected_message", "a handshake message spans a key change")
         self.read = self._protection(secret)
-        self.read.limit = self.read_limit
+        # 0-RTT data were sent before the client could know this side's record_size_limit
+        self.read.limit = MAX_PLAINTEXT + 1 if epoch == "early" else self.read_limit
         self.read_epoch = epoch
         self.read_secret = secret
 
@@ -512,14 +863,12 @@ class Connection:
         self.write_epoch = epoch
         self.write_secret = secret
 
-    def _update_write(self) -> None:
-        self._set_write(self.schedule.next_traffic(self.write_secret), "application")
-
     def _record(self, record: Record) -> None:
         kind = record.content_type
         if kind == CHANGE_CIPHER_SPEC:
-            # §5: one octet 0x01, unprotected, between the first ClientHello and the peer's
-            # Finished; dropped. Anything else is unexpected_message.
+            # §5: one octet 0x01, unprotected, at any time between the first ClientHello and the
+            # peer's Finished, so also between the fragments of a message: dropped, up to a bound.
+            # Anything else is unexpected_message.
             if (
                 record.fragment != b"\x01"
                 or not self.first_hello_seen
@@ -531,7 +880,7 @@ class Connection:
             return
         if self.read is None or (kind == ALERT and not self.handshake_done):
             if kind == APPLICATION_DATA:
-                if self.skip_early > 0 or self.state == "wait_ch2":
+                if self.skip_early is not None:
                     self._skip(record)
                     return
                 raise TlsError("unexpected_message", "application data before any key")
@@ -539,12 +888,12 @@ class Connection:
                 raise TlsError("record_overflow", "a plaintext record past 2^14 octets")
             content = record.fragment
         else:
-            if self.skip_early > 0:
+            if self.skip_early is not None:
                 opened = self.read.trial_open(record)
                 if opened is None:
                     self._skip(record)
                     return
-                self.skip_early = 0
+                self.skip_early = None
                 kind, content = opened
             else:
                 kind, content = self.read.open(record)
@@ -560,27 +909,34 @@ class Connection:
             self._application(content)
 
     def _skip(self, record: Record) -> None:
-        """Rejected 0-RTT data (§4.2.10): skipped up to the limit, then refused."""
-        size = len(record.fragment)
+        """Rejected 0-RTT data (§4.3.10): skipped up to the limit, then refused. Only the data count (§4.7.1), so each
+        record less its tag and content type; its padding cannot be told from them."""
+        size = max(1, len(record.fragment) - _OVERHEAD)
         if size > self.skip_early:
             raise TlsError("unexpected_message", "more rejected early data than is allowed")
         self.skip_early -= size
 
     def _alert(self, content: bytes) -> None:
+        if not content:
+            raise TlsError("unexpected_message", "a record of the type alert without one (§5.4)")
         if len(content) != 2:
             raise TlsError("decode_error", "an alert is two octets")
         name = ALERT_NAMES.get(content[1], f"alert {content[1]}")
         if name == "close_notify":
             self.peer_closed = True
             self.events.append(Closed())
-        elif name == "user_canceled":
-            self.events.append(AlertReceived(name))
-        else:  # §6.2: every other alert is fatal
-            self.events.append(AlertReceived(name))
-            self.closed = True
+            if self.sent_close:
+                self._end(failed=False)
+            return
+        self.events.append(AlertReceived(name))
+        if name != "user_canceled":  # §6: every other one is an error, an unknown one too
+            self._end(failed=True)
 
     def _application(self, data: bytes) -> None:
         if self.role == "server" and self.read_epoch == "early":
+            self.early_left -= len(data)
+            if self.early_left < 0:
+                raise TlsError("unexpected_message", "more early data than the ticket allows")
             self.events.append(ApplicationData(data, early=True))
             return
         if self.read_epoch != "application":
@@ -609,6 +965,8 @@ class Connection:
                 raise TlsError("unexpected_message", f"a {name} in state {self.state}")
         handler(body, raw)
 
+    # key updates (§4.7.3) -----------------------------------------------------------------------
+
     def _post_handshake(self, kind: int):
         if kind == wire.KEY_UPDATE:
             return self._key_update
@@ -619,15 +977,29 @@ class Connection:
     def _key_update(self, body: bytes, raw: bytes) -> None:
         requested = wire.read_key_update(body)
         self._set_read(self.schedule.next_traffic(self.read_secret), "application")
-        if requested and not self.closed:
-            self._flight([wire.key_update(False)])
-            self._update_write()
+        self.update_asked = False
+        self.update_owed = self.update_owed or requested
         self.events.append(KeyUpdated(requested))
+
+    def _ask_update(self, request_peer: bool) -> None:
+        if self.update_owed and request_peer:
+            self._step(False)  # what the peer asked for is answered by one that asks nothing
+        self._step(request_peer and not self.update_asked)
+
+    def _step(self, request: bool) -> None:
+        """A KeyUpdate, under the key that it ends, and the next key."""
+        self._emit(HANDSHAKE, wire.key_update(request))
+        self.updates += 1
+        self._set_write(self.schedule.next_traffic(self.write_secret), "application")
+        if request:
+            self.update_asked = True
+        else:
+            self.update_owed = False
 
     # shared pieces -----------------------------------------------------------------------------
 
     def _keypair(self, group: int) -> tuple[bytes, bytes]:
-        name = "x25519" if group == wire.X25519 else _ECDH.get(group)
+        name = _ECDH.get(group, GROUPS.get(group))
         if name is None:
             raise TlsError("internal_error", f"group {group:#06x} is not implemented")
         try:
@@ -636,7 +1008,7 @@ class Connection:
             raise TlsError("internal_error", f"a key share for {name}: {exc.detail}") from None
 
     def _shared(self, group: int, private: bytes, peer: bytes) -> bytes:
-        """§4.2.8.1-2: the peer's share is checked; a bad one is illegal_parameter."""
+        """§4.3.8.1-2: the peer's share is checked; a bad one is illegal_parameter."""
         try:
             if group == wire.X25519:
                 if len(peer) != 32:
@@ -657,8 +1029,8 @@ class Connection:
         name, _, _, salt = SCHEMES[scheme]
         return self.p.sign(name, credential.private, content, salt_length=salt)
 
-    def _verify(self, key: PeerKey, scheme: int, signature: bytes, side: str, offered) -> None:
-        if scheme not in offered or scheme not in SCHEMES:
+    def _verify(self, key: PeerKey, scheme: int, signature: bytes, side: str) -> None:
+        if scheme not in self.schemes or scheme not in SCHEMES:
             raise TlsError("illegal_parameter", f"signature scheme {scheme:#06x} was not offered")
         if not _fits(scheme, key):
             raise TlsError("illegal_parameter", f"scheme {scheme:#06x} does not fit the key")
@@ -682,6 +1054,7 @@ class Connection:
     def _complete(self) -> None:
         self.handshake_done = True
         self.state = "connected"
+        self.c_hs = self.s_hs = b""  # §7.1: nothing is derived from them any more
         self.events.append(
             HandshakeComplete(
                 self.suite.name,
@@ -696,7 +1069,8 @@ class Connection:
         )
 
     def _log(self, name: str, value: bytes) -> None:
-        self.secrets[name] = value
+        if self.config.trace:
+            self.secrets[name] = value
 
 
 def _ordered(exts: dict, order) -> list[tuple[int, bytes]]:
@@ -711,7 +1085,30 @@ def _u16s(data: bytes, lo: int, hi: int, what: str) -> list[int]:
     return out
 
 
+def _schemes(data: bytes, what: str = "signature_algorithms") -> list[int]:
+    return _u16s(data, 2, (1 << 16) - 2, what)
+
+
+def _write_schemes(schemes) -> bytes:
+    return wire.uints(schemes, 2, 2, (1 << 16) - 2)
+
+
+def _expired(now: int, begun: int, seconds: int) -> bool:
+    """Whether a life of so many seconds is over."""
+    return now - begun >= seconds * 1000
+
+
 # --- the client -----------------------------------------------------------------------------
+
+
+@dataclasses.dataclass(frozen=True)
+class _Asked:
+    """What a CertificateRequest (§4.4.2) says of the certificate that it asks for."""
+
+    schemes: list
+    accepted: list
+    authorities: tuple
+    filters: dict
 
 
 class Client(Connection):
@@ -724,10 +1121,11 @@ class Client(Connection):
         self.ticket: Ticket | None = None
         self.psk_offered = False
         self.server_name = config.server_name
-        self.certificate_request: tuple | None = None
+        self.certificate_request: _Asked | None = None
         self.peer: PeerKey | None = None
         self.retry_suite: int | None = None
-        self.res_master = b""
+        self.resumption = b""
+        self.given: deque[Ticket] = deque(maxlen=MAX_TICKETS_KNOWN)
 
     def _handlers(self):
         return {
@@ -740,54 +1138,84 @@ class Client(Connection):
             ("wait_finished", wire.FINISHED): self._server_finished,
         }
 
+    def _forget(self) -> None:
+        self.shares, self.early_data, self.ticket, self.resumption = {}, None, None, b""
+        for ticket in self.given:  # §6: those of a failed connection are not to be used
+            ticket.lifetime = 0
+
     def start(self, early_data: bytes | None = None) -> None:
         """Send the ClientHello; with `early_data` and a ticket that allows it, 0-RTT data too."""
-        if self.state != "start":
+        if self.state != "start" or self.closed:
             raise TlsError("internal_error", "the handshake has started")
+        self._run(self._start, early_data)
+
+    def _start(self, early_data: bytes | None) -> None:
         cfg = self.config
-        try:
-            for group in cfg.key_share_groups:
-                if group not in cfg.groups:
-                    raise TlsError("internal_error", "a key share for a group not offered")
+        self._resolve()
+        shares = self.groups[:1] if cfg.key_share_groups is None else tuple(cfg.key_share_groups)
+        if not set(shares) <= set(self.groups) or len(set(shares)) != len(shares):
+            raise TlsError("internal_error", "a key share for a group not offered, or a second one")
+        if getattr(cfg.verifier, "needs_name", False) and not cfg.server_name:
+            raise TlsError("internal_error", "no name to hold the server's certificate to")
+        for group in self.groups:  # §4.3.8: the shares are in the order of supported_groups
+            if group in shares:
                 self.shares[group] = self._keypair(group)
-            self.random = cfg.random(32)
-            self.session_id = cfg.random(32) if cfg.compatibility_mode else b""
-            ticket = cfg.ticket
-            if ticket is not None and (
-                ticket.suite not in cfg.cipher_suites
-                or cfg.clock() - ticket.received_ms > ticket.lifetime * 1000
+        self.random = cfg.random(32)
+        self.session_id = cfg.random(32) if cfg.compatibility_mode else b""
+        if cfg.ticket is not None and self._usable(cfg.ticket):
+            self.ticket = cfg.ticket
+        ticket = self.ticket
+        if early_data is not None:
+            # §4.3.10: under the suite and the application protocol of the ticket's connection
+            if (
+                ticket is None
+                or ticket.max_early_data < max(1, len(early_data))
+                or (ticket.alpn is not None and ticket.alpn not in cfg.alpn)
             ):
-                ticket = None
-            self.ticket = ticket
-            if early_data is not None:
-                if ticket is None or len(early_data) > ticket.max_early_data:
-                    raise TlsError("internal_error", "no ticket allows this much early data")
-                self.early_data = bytes(early_data)
-            hello = self._client_hello(retry=False)
-            self.first_hello_seen = True
-            self.transcript.add(hello)
-            self._flight([hello], version=0x0301)
-            if self.early_data is not None:
-                if cfg.compatibility_mode:
-                    self._send_ccs()
-                self.suite = SUITES[ticket.suite]
-                self.schedule = KeySchedule(self.p, self.suite, ticket.psk, self._log)
-                hello_hash = self.transcript.hash(self.p, self.suite.hash)
-                c_e = self.schedule.client_early_traffic(hello_hash)
-                self.schedule.early_exporter(hello_hash)
-                self._set_write(c_e, "early")
-                self._send_data(self.early_data)
-            self.state = "wait_sh"
-        except TlsError as exc:
-            self._fail(exc)
-            raise
+                raise TlsError("internal_error", "no ticket allows this early data")
+            self.early_data = bytes(early_data)
+        hello = self._client_hello(retry=False)
+        self.first_hello_seen = True
+        self.transcript.add(hello)
+        self._flight([hello], version=0x0301)
+        if self.early_data is not None:
+            if cfg.compatibility_mode:
+                self._send_ccs()
+            self.suite = SUITES[ticket.suite]
+            self.schedule = KeySchedule(self.p, self.suite, ticket.psk, self._log)
+            hello_hash = self.transcript.hash(self.p, self.suite.hash)
+            c_e = self.schedule.client_early_traffic(hello_hash)
+            self.schedule.early_exporter(hello_hash)
+            self._set_write(c_e, "early")
+            self._send_data(self.early_data)
+        self.state = "wait_sh"
+
+    def _usable(self, ticket: Ticket) -> bool:
+        """Whether a ticket may be offered (§4.7.1): its suite is, it lives, and the certificates that authenticated the
+        server then do so now, for the name asked for now."""
+        cfg, now = self.config, self.config.clock()
+        begun = ticket.received_ms if ticket.established_ms is None else ticket.established_ms
+        if (
+            ticket.suite not in self.suites
+            or ticket.suite not in SUITES
+            or ticket.server_name != cfg.server_name
+            or _expired(now, ticket.received_ms, ticket.lifetime)
+            or _expired(now, begun, MAX_TICKET_LIFETIME)
+            or not ticket.peer_chain
+        ):
+            return False
+        try:
+            cfg.verifier(list(ticket.peer_chain), cfg.server_name)
+        except TlsError:
+            return False
+        return True
 
     def _client_hello(self, retry: bool) -> bytes:
         cfg = self.config
         exts: dict[int, bytes] = {}
-        if cfg.server_name:
-            exts[wire.SERVER_NAME] = wire.write_server_name(cfg.server_name)
-        exts[wire.SUPPORTED_GROUPS] = wire.uints(cfg.groups, 2, 2, (1 << 16) - 1)
+        if cfg.server_name and not wire.is_address(cfg.server_name):
+            exts[wire.SERVER_NAME] = wire.write_server_name(cfg.server_name.removesuffix("."))
+        exts[wire.SUPPORTED_GROUPS] = wire.uints(self.groups, 2, 2, (1 << 16) - 1)
         exts[wire.KEY_SHARE] = wire.opaque(
             b"".join(wire.write_key_share_entry(g, pub) for g, (_, pub) in self.shares.items()),
             0,
@@ -796,7 +1224,10 @@ class Client(Connection):
         if self.early_data is not None and not retry:
             exts[wire.EARLY_DATA] = b""
         exts[wire.SUPPORTED_VERSIONS] = wire.uints([wire.TLS13], 2, 2, 254)
-        exts[wire.SIGNATURE_ALGORITHMS] = wire.uints(cfg.signature_algorithms, 2, 2, (1 << 16) - 2)
+        exts[wire.SIGNATURE_ALGORITHMS] = _write_schemes(self.schemes)
+        accepted = self._certificate_schemes(cfg.verifier)
+        if accepted is not None:
+            exts[wire.SIGNATURE_ALGORITHMS_CERT] = _write_schemes(accepted)
         if cfg.alpn:
             exts[wire.ALPN] = wire.write_alpn(cfg.alpn)
         if self.cookie is not None:
@@ -847,33 +1278,34 @@ class Client(Connection):
             wire.TLS12,
             self.random,
             self.session_id,
-            list(self.config.cipher_suites),
+            list(self.suites),
             b"\x00",
             exts,
         ).encode()
 
     def _binder(self, transcript: bytes) -> bytes:
-        """§4.2.11.2: the binder over the transcript up to the binders."""
+        """§4.3.11.2: the binder over the transcript up to the binders."""
         suite = SUITES[self.ticket.suite]
         schedule = KeySchedule(self.p, suite, self.ticket.psk, self._log)
         key = schedule.binder_key(external=False)
         return schedule.finished(key, self.p.digest(suite.hash, transcript))
 
     def _server_hello(self, body: bytes, raw: bytes) -> None:
-        cfg = self.config
         sh = wire.read_server_hello(body)
-        if sh.legacy_version != wire.TLS12:
-            raise TlsError(
-                "illegal_parameter", f"a ServerHello legacy_version {sh.legacy_version:#06x}"
-            )
+        if sh.retry and self.retried:  # §4.2.4: whatever it says
+            raise TlsError("unexpected_message", "a second HelloRetryRequest")
         version = wire.single_u16(sh.ext(wire.SUPPORTED_VERSIONS), "supported_versions")
         if version != wire.TLS13:
             raise TlsError("illegal_parameter", f"version {version:#06x} was not offered")
+        if sh.legacy_version != wire.TLS12:
+            raise TlsError(
+                "protocol_version", f"a ServerHello legacy_version {sh.legacy_version:#06x}"
+            )
         if sh.session_id != self.session_id:
             raise TlsError("illegal_parameter", "the legacy_session_id is not echoed")
         if sh.compression != 0:
             raise TlsError("illegal_parameter", "a compression method")
-        if sh.cipher_suite not in cfg.cipher_suites or sh.cipher_suite not in SUITES:
+        if sh.cipher_suite not in self.suites or sh.cipher_suite not in SUITES:
             raise TlsError(
                 "illegal_parameter", f"cipher suite {sh.cipher_suite:#06x} was not offered"
             )
@@ -895,13 +1327,18 @@ class Client(Connection):
                 raise TlsError("illegal_parameter", "a suite whose hash is not the PSK's")
             psk = self.ticket.psk
             self.resumed = True
+            self.peer_chain = tuple(self.ticket.peer_chain)
         share = sh.ext(wire.KEY_SHARE)
-        if share is None:
-            raise TlsError("missing_extension", "no key_share (only psk_dhe_ke was offered)")
+        if share is None:  # §4.3.11: with a PSK, a value that was not offered (psk_ke); else §9.2
+            raise TlsError(
+                "illegal_parameter" if self.resumed else "missing_extension",
+                "no key_share (only psk_dhe_ke was offered)",
+            )
         group, peer = wire.key_share_entry(share)
         if group not in self.shares:
             raise TlsError("illegal_parameter", f"a share for group {group:#06x} not offered")
         shared = self._shared(group, self.shares[group][0], peer)
+        self.shares = {}  # §7.1, §C.1: used once
         self.group, self.suite = group, suite
         self.transcript.add(raw)
         self.schedule = KeySchedule(self.p, suite, psk, self._log)
@@ -913,15 +1350,13 @@ class Client(Connection):
 
     def _retry(self, sh, raw: bytes) -> None:
         cfg = self.config
-        if self.retried:
-            raise TlsError("unexpected_message", "a second HelloRetryRequest")
         share, cookie = sh.ext(wire.KEY_SHARE), sh.ext(wire.COOKIE)
         if share is None and cookie is None:
             raise TlsError("illegal_parameter", "a HelloRetryRequest that changes nothing")
         group = None
         if share is not None:
             group = wire.single_u16(share, "key_share")
-            if group not in cfg.groups or group in self.shares:
+            if group not in self.groups or group in self.shares:
                 raise TlsError("illegal_parameter", f"a retry for group {group:#06x}")
         if cookie is not None:
             r = wire.Reader(cookie, "cookie")
@@ -934,7 +1369,7 @@ class Client(Connection):
         self.transcript.add(raw)
         if group is not None:
             self.shares = {group: self._keypair(group)}
-        if self.early_data is not None:  # §4.2.10: no early data after a retry
+        if self.early_data is not None:  # §4.3.10: no early data after a retry
             self.early_data = None
             self.write, self.write_epoch = None, "plaintext"
         if self.ticket is not None and SUITES[self.ticket.suite].hash != self.suite.hash:
@@ -962,8 +1397,18 @@ class Client(Connection):
                 self.alpn = names[0]
             elif kind == wire.RECORD_SIZE_LIMIT:
                 self.peer_record_limit = min(MAX_PLAINTEXT, wire.record_size_limit(data) - 1)
+                # RFC 8449 §4: the server knows this side's limit, so its records keep to it, this one too
+                self.read_limit = self.read.limit = cfg.record_size_limit
+                if self.read.largest > self.read_limit:
+                    raise TlsError("record_overflow", f"a record past {self.read_limit} octets")
             elif kind == wire.SUPPORTED_GROUPS:
-                _u16s(data, 2, (1 << 16) - 1, "supported_groups")
+                self.peer_groups = tuple(wire.named_groups(data))
+        if self.early_accepted and not (
+            self.resumed and (self.suite.code, self.alpn) == (self.ticket.suite, self.ticket.alpn)
+        ):
+            raise TlsError(
+                "illegal_parameter", "early_data without its PSK, suite and protocol (§4.3.10)"
+            )
         self.transcript.add(raw)
         self.state = "wait_finished" if self.resumed else "wait_cert_cr"
 
@@ -974,7 +1419,13 @@ class Client(Connection):
         algs = request.ext(wire.SIGNATURE_ALGORITHMS)
         if algs is None:
             raise TlsError("missing_extension", "a CertificateRequest without signature_algorithms")
-        self.certificate_request = (request.context, _u16s(algs, 2, (1 << 16) - 2, "schemes"))
+        accepted = request.ext(wire.SIGNATURE_ALGORITHMS_CERT)
+        self.certificate_request = _Asked(
+            _schemes(algs),
+            _schemes(algs if accepted is None else accepted, "signature_algorithms_cert"),
+            _authorities(request.ext(wire.CERTIFICATE_AUTHORITIES)),
+            _filters(request.ext(wire.OID_FILTERS)),
+        )
         self.transcript.add(raw)
         self.state = "wait_cert"
 
@@ -983,10 +1434,10 @@ class Client(Connection):
         if cert.context:
             raise TlsError("illegal_parameter", "a server Certificate with a context")
         if not cert.entries:
-            raise TlsError("decode_error", "an empty server certificate_list (§4.4.2.4)")
-        for _, exts in cert.entries:
-            if exts:
-                raise TlsError("unsupported_extension", "a certificate extension not requested")
+            raise TlsError("decode_error", "an empty server certificate_list (§4.5.1.3)")
+        for kind in {kind for _, exts in cert.entries for kind, _ in exts}:
+            if kind not in self.offered:
+                raise TlsError("unsupported_extension", f"certificate extension {kind} not offered")
         self.peer = self.config.verifier(cert.chain, self.config.server_name)
         self.peer_chain = tuple(cert.chain)
         self.transcript.add(raw)
@@ -994,7 +1445,7 @@ class Client(Connection):
 
     def _certificate_verify(self, body: bytes, raw: bytes) -> None:
         scheme, signature = wire.read_certificate_verify(body)
-        self._verify(self.peer, scheme, signature, "server", self.config.signature_algorithms)
+        self._verify(self.peer, scheme, signature, "server")
         self.transcript.add(raw)
         self.state = "wait_finished"
 
@@ -1002,10 +1453,8 @@ class Client(Connection):
         cfg = self.config
         self._check_finished(self.s_hs, body)
         self.transcript.add(raw)
-        self.c_ap, self.s_ap = self.schedule.application(
-            self.transcript.hash(self.p, self.suite.hash)
-        )
-        self._set_read(self.s_ap, "application")
+        c_ap, s_ap = self.schedule.application(self.transcript.hash(self.p, self.suite.hash))
+        self._set_read(s_ap, "application")
         if self.early_accepted:
             eoed = wire.handshake(wire.END_OF_EARLY_DATA, b"")
             self._flight([eoed])
@@ -1014,19 +1463,22 @@ class Client(Connection):
             self._send_ccs()
         self._set_write(self.c_hs, "handshake")
         messages = []
-        if self.certificate_request is not None:
-            context, algs = self.certificate_request
-            cred = cfg.credential
-            scheme = None
-            if cred is not None:
-                scheme = next(
-                    (s for s in cfg.signature_algorithms if s in algs and _fits(s, cred.key)), None
-                )
-            chain = list(cred.chain) if scheme is not None else []
-            message = wire.Certificate(context, [(c, []) for c in chain]).encode()
+        asked = self.certificate_request
+        if asked is not None:
+            chosen = _select(
+                () if cfg.credential is None else (cfg.credential,),
+                self.schemes,
+                asked.schemes,
+                asked.accepted,
+                authorities=asked.authorities,
+                filters=asked.filters,
+            )
+            chain = chosen[0].chain if chosen else ()
+            message = wire.Certificate(b"", [(c, []) for c in chain]).encode()
             self.transcript.add(message)
             messages.append(message)
-            if scheme is not None:
+            if chosen:
+                cred, scheme = chosen
                 message = wire.certificate_verify(scheme, self._sign(cred, scheme, "client"))
                 self.transcript.add(message)
                 messages.append(message)
@@ -1034,10 +1486,15 @@ class Client(Connection):
         self.transcript.add(finished)
         messages.append(finished)
         self._flight(messages)
-        self._set_write(self.c_ap, "application")
-        self.res_master = self.schedule.resumption_master(
+        self._set_write(c_ap, "application")
+        self.resumption = self.schedule.resumption_secret(
             self.transcript.hash(self.p, self.suite.hash)
         )
+        self.established_ms = cfg.clock()
+        if self.resumed:
+            t = self.ticket
+            self.established_ms = t.received_ms if t.established_ms is None else t.established_ms
+        self.ticket = self.early_data = None
         self._complete()
 
     def _new_session_ticket(self, body: bytes, raw: bytes) -> None:
@@ -1049,11 +1506,10 @@ class Client(Connection):
                 max_early = r.u32()
                 r.done()
         if nst.lifetime == 0:
-            return  # §4.6.1: discard at once
-        psk = self.schedule.ticket_psk(self.res_master, nst.nonce)
+            return  # §4.7.1: discard at once
         ticket = Ticket(
             nst.ticket,
-            psk,
+            self.schedule.ticket_psk(self.resumption, nst.nonce),
             self.suite.code,
             nst.lifetime,
             nst.age_add,
@@ -1061,16 +1517,31 @@ class Client(Connection):
             max_early,
             self.alpn,
             self.config.server_name,
+            self.peer_chain,
+            self.established_ms,
         )
+        self.given.append(ticket)
         self.events.append(TicketReceived(ticket))
 
 
 # --- the server -----------------------------------------------------------------------------
 
 
+@dataclasses.dataclass(frozen=True)
+class _Chosen:
+    """The PSK that a server takes: its place among those offered, what was kept of it, the suite, and whether its age is
+    what the server's own clock says (§8.3)."""
+
+    index: int
+    issued: _Issued
+    suite: int
+    age_ok: bool
+
+
 class Server(Connection):
     def __init__(self, config: ServerConfig) -> None:
         super().__init__(config, "server")
+        self._resolve()
         self.state = "wait_ch"
         self.ticket_nonce = 0
         self.first: wire.ClientHello | None = None
@@ -1079,6 +1550,7 @@ class Server(Connection):
         self.client_key: PeerKey | None = None
         self.modes: bytes = b""
         self.requested = False
+        self.issued: list[bytes] = []
 
     def _handlers(self):
         return {
@@ -1090,10 +1562,15 @@ class Server(Connection):
             ("wait_finished", wire.FINISHED): self._client_finished,
         }
 
+    def _forget(self) -> None:
+        for ticket in self.issued:  # §6: those of a failed connection are not to be used
+            self.config.ticket_store.pop(ticket, None)
+
     def _client_hello(self, body: bytes, raw: bytes) -> None:
         cfg = self.config
         ch = wire.read_client_hello(body)
         second = self.state == "wait_ch2"
+        self.skip_early = None  # what the first one announced came before the second
         self.first_hello_seen = True
         versions = ch.ext(wire.SUPPORTED_VERSIONS)
         if versions is None:
@@ -1103,47 +1580,35 @@ class Server(Connection):
         r.done()
         if wire.TLS13 not in offered_versions:
             raise TlsError("protocol_version", "a ClientHello without TLS 1.3")
+        if ch.legacy_version != wire.TLS12:
+            raise TlsError(
+                "protocol_version", f"a ClientHello legacy_version {ch.legacy_version:#06x}"
+            )
         if ch.compression != b"\x00":
             raise TlsError("illegal_parameter", "legacy_compression_methods other than null")
         kinds = [k for k, _ in ch.extensions]
         if wire.PRE_SHARED_KEY in kinds and kinds[-1] != wire.PRE_SHARED_KEY:
             raise TlsError("illegal_parameter", "pre_shared_key is not the last extension")
-        cookie = ch.ext(wire.COOKIE)
-        if second:
-            first = self.first
-            if (ch.random, ch.session_id, ch.cipher_suites) != (
-                first.random,
-                first.session_id,
-                first.cipher_suites,
-            ):
-                raise TlsError("illegal_parameter", "the second ClientHello is not the first's")
-            if ch.ext(wire.EARLY_DATA) is not None:
-                raise TlsError("illegal_parameter", "early_data after a HelloRetryRequest")
-            echoed = None
-            if cookie is not None:
-                rc = wire.Reader(cookie, "cookie")
-                echoed = rc.opaque(1, (1 << 16) - 1, "cookie")
-                rc.done()
-            if echoed != self.hrr_cookie:
-                raise TlsError("illegal_parameter", "the cookie is not the one sent")
-        elif cookie is not None:
-            raise TlsError("illegal_parameter", "a cookie no HelloRetryRequest asked for")
+        # §9.2: what has to be there, before anything is answered
+        algs_raw = ch.ext(wire.SIGNATURE_ALGORITHMS)
         groups_raw, shares_raw = ch.ext(wire.SUPPORTED_GROUPS), ch.ext(wire.KEY_SHARE)
+        if wire.PRE_SHARED_KEY not in kinds and (algs_raw is None or groups_raw is None):
+            raise TlsError(
+                "missing_extension",
+                "without a pre_shared_key, signature_algorithms and supported_groups are needed",
+            )
         if (groups_raw is None) != (shares_raw is None):
             raise TlsError("missing_extension", "supported_groups and key_share come together")
-        client_groups = (
-            _u16s(groups_raw, 2, (1 << 16) - 1, "supported_groups") if groups_raw else []
-        )
+        self._hold_retry(ch, second)
+        client_groups = wire.named_groups(groups_raw) if groups_raw is not None else []
         shares = wire.key_shares(shares_raw) if shares_raw is not None else []
-        for group, _ in shares:
-            if group not in client_groups:
-                raise TlsError(
-                    "illegal_parameter", "a key share for a group not in supported_groups"
-                )
-        host = None
+        if any(group not in client_groups for group, _ in shares):
+            raise TlsError("illegal_parameter", "a key share for a group not in supported_groups")
+        places = [client_groups.index(group) for group, _ in shares]
+        if places != sorted(places):
+            raise TlsError("illegal_parameter", "key shares in another order than supported_groups")
         sni = ch.ext(wire.SERVER_NAME)
-        if sni is not None:
-            host = wire.server_name_list(sni)
+        host = wire.server_name_list(sni) if sni is not None else None
         modes_raw = ch.ext(wire.PSK_KEY_EXCHANGE_MODES)
         if modes_raw is not None:
             rm = wire.Reader(modes_raw, "psk_key_exchange_modes")
@@ -1152,27 +1617,29 @@ class Server(Connection):
         limit_raw = ch.ext(wire.RECORD_SIZE_LIMIT)
         if limit_raw is not None:
             self.peer_record_limit = min(MAX_PLAINTEXT, wire.record_size_limit(limit_raw) - 1)
-        suites = [c for c in cfg.cipher_suites if c in ch.cipher_suites and c in SUITES]
+        suites = [c for c in self.suites if c in ch.cipher_suites and c in SUITES]
         if second:
             suites = [c for c in suites if c == self.suite.code]
         if not suites:
             raise TlsError("handshake_failure", "no cipher suite in common")
-        # a PSK this server issued, its binder verified (§4.2.11)
+        # a PSK this server issued, its binder verified (§4.3.11), and only by a mode the client lists (§4.3.9)
         chosen = None
         psk_raw = ch.ext(wire.PRE_SHARED_KEY)
         if psk_raw is not None:
             if modes_raw is None:
                 raise TlsError("missing_extension", "pre_shared_key without psk_key_exchange_modes")
-            chosen = self._choose_psk(wire.offered_psks(psk_raw), raw, suites)
-        suite_code = chosen[2] if chosen else suites[0]
+            offered = wire.offered_psks(psk_raw)
+            if wire.PSK_DHE_KE in self.modes:
+                chosen = self._choose_psk(offered, raw, suites)
+        suite_code = chosen.suite if chosen else suites[0]
         # the group: a share the client sent, or a retry for one it supports
-        common = [g for g in cfg.groups if g in client_groups and g in GROUPS]
+        common = [g for g in self.groups if g in client_groups and g in GROUPS]
         if not common:
             raise TlsError("handshake_failure", "no group in common")
         by_group = dict(shares)
         if second:
             target = self.hrr_group
-            if [g for g, _ in shares] != [target]:
+            if list(by_group) != [target]:
                 raise TlsError(
                     "illegal_parameter", "the second ClientHello's share is not the one asked for"
                 )
@@ -1180,24 +1647,23 @@ class Server(Connection):
             target = common[0]
         else:
             target = next((g for g in common if g in by_group), common[0])
-        if target not in by_group:
-            self._retry(ch, raw, suite_code, target)
-            return
-        scheme, cred = None, None
+        # who this server is, and for which protocol: a client that it cannot answer is not asked to try again
+        credential = None
         if chosen is None:
-            algs_raw = ch.ext(wire.SIGNATURE_ALGORITHMS)
             if algs_raw is None:
                 raise TlsError(
                     "missing_extension", "no signature_algorithms for certificate authentication"
                 )
-            client_schemes = _u16s(algs_raw, 2, (1 << 16) - 2, "signature_algorithms")
-            for s in cfg.signature_algorithms:
-                if s in client_schemes:
-                    cred = next((c for c in cfg.credentials if _fits(s, c.key)), None)
-                    if cred is not None:
-                        scheme = s
-                        break
-            if scheme is None:
+            accepted = ch.ext(wire.SIGNATURE_ALGORITHMS_CERT)
+            credential = _select(
+                cfg.credentials,
+                self.schemes,
+                _schemes(algs_raw),
+                _schemes(algs_raw if accepted is None else accepted, "signature_algorithms_cert"),
+                host,
+                _authorities(ch.ext(wire.CERTIFICATE_AUTHORITIES)),
+            )
+            if credential is None:
                 raise TlsError("handshake_failure", "no certificate for the client's schemes")
         alpn = None
         alpn_raw = ch.ext(wire.ALPN)
@@ -1209,12 +1675,15 @@ class Server(Connection):
         early_offered = ch.ext(wire.EARLY_DATA) is not None
         if early_offered:
             wire.empty(ch.ext(wire.EARLY_DATA), "early_data")
+        if target not in by_group:
+            self._retry(ch, raw, suite_code, target)
+            return
         accept = False
         if early_offered and chosen is not None and not second:
-            index, issued, _, age_ok = chosen
+            issued = chosen.issued
             accept = (
-                index == 0
-                and age_ok
+                chosen.index == 0
+                and chosen.age_ok
                 and cfg.max_early_data > 0
                 and issued.max_early_data > 0
                 and not issued.early_used
@@ -1223,6 +1692,7 @@ class Server(Connection):
             )
             if accept:
                 issued.early_used = True  # single use: §8.1's anti-replay
+                self.early_left = issued.max_early_data
         self._respond(
             ch,
             raw,
@@ -1230,23 +1700,49 @@ class Server(Connection):
             target,
             by_group[target],
             chosen,
-            scheme,
-            cred,
+            credential,
             alpn,
             host,
             accept,
             early_offered,
         )
 
-    def _choose_psk(self, offered, raw: bytes, suites):
+    def _hold_retry(self, ch, second: bool) -> None:
+        """A second ClientHello held to the first and to the HelloRetryRequest (§4.2.2, §4.2.4)."""
+        cookie = ch.ext(wire.COOKIE)
+        if not second:
+            if cookie is not None:
+                raise TlsError("illegal_parameter", "a cookie no HelloRetryRequest asked for")
+            return
+        first = self.first
+        if (ch.random, ch.session_id, ch.cipher_suites) != (
+            first.random,
+            first.session_id,
+            first.cipher_suites,
+        ):
+            raise TlsError("illegal_parameter", "the second ClientHello is not the first's")
+        if ch.ext(wire.EARLY_DATA) is not None:
+            raise TlsError("illegal_parameter", "early_data after a HelloRetryRequest")
+        echoed = None
+        if cookie is not None:
+            rc = wire.Reader(cookie, "cookie")
+            echoed = rc.opaque(1, (1 << 16) - 1, "cookie")
+            rc.done()
+        if echoed != self.hrr_cookie:
+            raise TlsError("illegal_parameter", "the cookie is not the one sent")
+
+    def _choose_psk(self, offered, raw: bytes, suites) -> _Chosen | None:
         cfg = self.config
+        now = cfg.clock()
         truncated = raw[: len(raw) - offered.binders_size]
         for index, (identity, obfuscated) in enumerate(offered.identities):
             issued = cfg.ticket_store.get(identity)
-            if issued is None:
-                continue
-            age = cfg.clock() - issued.issued_ms
-            if age > issued.lifetime * 1000:
+            if (
+                issued is None
+                or _expired(now, issued.issued_ms, issued.lifetime)
+                or _expired(now, issued.established_ms, MAX_TICKET_LIFETIME)
+                or not self._still_known(issued)
+            ):
                 continue
             want = SUITES[issued.suite].hash
             code = next((c for c in suites if SUITES[c].hash == want), None)
@@ -1262,8 +1758,23 @@ class Server(Connection):
             if len(binder) != len(expected) or not _hmac.compare_digest(binder, expected):
                 raise TlsError("decrypt_error", "the PSK binder does not verify")
             claimed = (obfuscated - issued.age_add) % (1 << 32)
-            return index, issued, code, abs(claimed - age) <= AGE_WINDOW_MS
+            age_ok = abs(claimed - (now - issued.issued_ms)) <= AGE_WINDOW_MS
+            return _Chosen(index, issued, code, age_ok)
         return None
+
+    def _still_known(self, issued: _Issued) -> bool:
+        """Whether a session authenticates its client as this server asks for it now: one that a client's certificate stood
+        in only while the verifier accepts it, and one that none stood in only where none is required."""
+        cfg = self.config
+        if not issued.peer_chain:
+            return not cfg.require_client_certificate
+        if cfg.client_verifier is None:
+            return False
+        try:
+            cfg.client_verifier(list(issued.peer_chain), None)
+        except TlsError:
+            return False
+        return True
 
     def _retry(self, ch, raw: bytes, suite_code: int, group: int) -> None:
         cfg = self.config
@@ -1293,7 +1804,8 @@ class Server(Connection):
         self.state = "wait_ch2"
 
     def _early_budget(self) -> int:
-        return max(self.config.max_early_data, 1 << 14) + 256
+        """How much rejected 0-RTT data is skipped (§4.3.10): what a ticket of this server allows, and one record at least."""
+        return max(self.config.max_early_data, 1 << 14)
 
     def _respond(
         self,
@@ -1303,8 +1815,7 @@ class Server(Connection):
         group,
         peer_share,
         chosen,
-        scheme,
-        cred,
+        credential,
         alpn,
         host,
         accept,
@@ -1313,7 +1824,7 @@ class Server(Connection):
         cfg = self.config
         self.suite, self.group = SUITES[suite_code], group
         self.transcript.add(raw)
-        psk = chosen[1].psk if chosen else None
+        psk = chosen.issued.psk if chosen else None
         self.schedule = KeySchedule(self.p, self.suite, psk, self._log)
         c_e = None
         if accept:
@@ -1325,7 +1836,7 @@ class Server(Connection):
         shared = self._shared(group, private, peer_share)
         exts = {}
         if chosen is not None:
-            exts[wire.PRE_SHARED_KEY] = wire.u16(chosen[0])
+            exts[wire.PRE_SHARED_KEY] = wire.u16(chosen.index)
         exts[wire.KEY_SHARE] = wire.write_key_share_entry(group, public)
         exts[wire.SUPPORTED_VERSIONS] = wire.u16(wire.TLS13)
         hello = wire.ServerHello(
@@ -1340,11 +1851,17 @@ class Server(Connection):
         self._flight([hello])
         if ch.session_id and not self.retried:
             self._send_ccs()
-        c_hs, s_hs = self.schedule.handshake(shared, self.transcript.hash(self.p, self.suite.hash))
+        self.c_hs, s_hs = self.schedule.handshake(
+            shared, self.transcript.hash(self.p, self.suite.hash)
+        )
         self._set_write(s_hs, "handshake")
         ee = {}
-        if cfg.advertise_groups:
-            ee[wire.SUPPORTED_GROUPS] = wire.uints(cfg.advertise_groups, 2, 2, (1 << 16) - 1)
+        advertised = cfg.advertise_groups
+        # §4.3.7: a client without a share for the first of them is told of all
+        if advertised is None:
+            advertised = self.groups if self.groups[0] != group else ()
+        if advertised:
+            ee[wire.SUPPORTED_GROUPS] = wire.uints(advertised, 2, 2, (1 << 16) - 1)
         if ch.ext(wire.RECORD_SIZE_LIMIT) is not None and cfg.record_size_limit is not None:
             ee[wire.RECORD_SIZE_LIMIT] = wire.u16(cfg.record_size_limit)
             self.read_limit = cfg.record_size_limit
@@ -1356,20 +1873,13 @@ class Server(Connection):
             ee[wire.EARLY_DATA] = b""
         messages = [wire.encrypted_extensions(_ordered(ee, cfg.encrypted_extensions_order))]
         self.transcript.add(messages[-1])
-        self.requested = chosen is None and cfg.request_client_certificate
         if chosen is None:
+            self.requested = cfg.request_client_certificate or cfg.require_client_certificate
             if self.requested:
-                request = wire.CertificateRequest(
-                    b"",
-                    [
-                        (
-                            wire.SIGNATURE_ALGORITHMS,
-                            wire.uints(cfg.signature_algorithms, 2, 2, (1 << 16) - 2),
-                        )
-                    ],
-                ).encode()
+                request = self._certificate_request()
                 self.transcript.add(request)
                 messages.append(request)
+            cred, scheme = credential
             certificate = wire.Certificate(b"", [(c, []) for c in cred.chain]).encode()
             self.transcript.add(certificate)
             messages.append(certificate)
@@ -1380,21 +1890,29 @@ class Server(Connection):
         self.transcript.add(finished)
         messages.append(finished)
         self._flight(messages)
-        self.c_ap, self.s_ap = self.schedule.application(
-            self.transcript.hash(self.p, self.suite.hash)
-        )
-        self._set_write(self.s_ap, "application")
-        self.c_hs = c_hs
+        self.c_ap, s_ap = self.schedule.application(self.transcript.hash(self.p, self.suite.hash))
+        self._set_write(s_ap, "application")
         self.resumed, self.early_accepted = chosen is not None, accept
         self.alpn, self.server_name = alpn, host
+        self.established_ms = cfg.clock()
+        if chosen is not None:
+            self.peer_chain = tuple(chosen.issued.peer_chain)
+            self.established_ms = chosen.issued.established_ms
         if accept:
             self._set_read(c_e, "early")
             self.state = "wait_eoed"
         else:
-            self._set_read(c_hs, "handshake")
+            self._set_read(self.c_hs, "handshake")
             if early_offered:
                 self.skip_early = self._early_budget()
             self.state = "wait_client_cert" if self.requested else "wait_finished"
+
+    def _certificate_request(self) -> bytes:
+        exts = [(wire.SIGNATURE_ALGORITHMS, _write_schemes(self.schemes))]
+        accepted = self._certificate_schemes(self.config.client_verifier)
+        if accepted is not None:
+            exts.append((wire.SIGNATURE_ALGORITHMS_CERT, _write_schemes(accepted)))
+        return wire.CertificateRequest(b"", exts).encode()
 
     def _end_of_early_data(self, body: bytes, raw: bytes) -> None:
         wire.empty(body, "EndOfEarlyData")
@@ -1408,7 +1926,7 @@ class Server(Connection):
         if cert.context:
             raise TlsError("illegal_parameter", "a context the CertificateRequest did not carry")
         for _, exts in cert.entries:
-            if exts:
+            if exts:  # the CertificateRequest asks for none (§4.5.1)
                 raise TlsError("unsupported_extension", "a certificate extension not requested")
         self.transcript.add(raw)
         if not cert.entries:
@@ -1424,7 +1942,7 @@ class Server(Connection):
 
     def _client_certificate_verify(self, body: bytes, raw: bytes) -> None:
         scheme, signature = wire.read_certificate_verify(body)
-        self._verify(self.client_key, scheme, signature, "client", self.config.signature_algorithms)
+        self._verify(self.client_key, scheme, signature, "client")
         self.transcript.add(raw)
         self.state = "wait_finished"
 
@@ -1433,27 +1951,43 @@ class Server(Connection):
         self._check_finished(self.c_hs, body)
         self.transcript.add(raw)
         self._set_read(self.c_ap, "application")
-        res = self.schedule.resumption_master(self.transcript.hash(self.p, self.suite.hash))
-        if wire.PSK_DHE_KE in self.modes:
-            lifetime = min(cfg.ticket_lifetime, MAX_TICKET_LIFETIME)
+        self.c_ap = b""
+        resumption = self.schedule.resumption_secret(self.transcript.hash(self.p, self.suite.hash))
+        # §4.7.1: a ticket lives no longer than what is left to the handshake that a certificate stood in
+        left = MAX_TICKET_LIFETIME - -(-(cfg.clock() - self.established_ms) // 1000)
+        lifetime = min(cfg.ticket_lifetime, left)
+        if wire.PSK_DHE_KE in self.modes and lifetime > 0:
             for _ in range(cfg.tickets):
-                age_add = int.from_bytes(cfg.random(4), "big")
-                nonce = wire.u16(self.ticket_nonce)
-                self.ticket_nonce += 1
-                ticket = cfg.random(cfg.ticket_size)
-                exts = (
-                    [(wire.EARLY_DATA, wire.u32(cfg.max_early_data))] if cfg.max_early_data else []
-                )
-                message = wire.NewSessionTicket(lifetime, age_add, nonce, ticket, exts).encode()
-                cfg.ticket_store[ticket] = _Issued(
-                    self.schedule.ticket_psk(res, nonce),
-                    self.suite.code,
-                    cfg.clock(),
-                    lifetime,
-                    age_add,
-                    cfg.max_early_data,
-                    self.alpn,
-                    self.server_name,
-                )
-                self._flight([message])
+                self._issue(resumption, lifetime)
         self._complete()
+
+    def _issue(self, resumption: bytes, lifetime: int) -> None:
+        cfg = self.config
+        age_add = int.from_bytes(cfg.random(4), "big")
+        nonce = wire.u16(self.ticket_nonce)
+        self.ticket_nonce += 1
+        ticket = cfg.random(cfg.ticket_size)
+        exts = [(wire.EARLY_DATA, wire.u32(cfg.max_early_data))] if cfg.max_early_data else []
+        message = wire.NewSessionTicket(lifetime, age_add, nonce, ticket, exts).encode()
+        now, store = cfg.clock(), cfg.ticket_store
+        # in the order of their issue: what is past its time goes, and at the bound the oldest
+        while store:
+            oldest = next(iter(store))
+            kept = store[oldest]
+            if len(store) < cfg.max_tickets and not _expired(now, kept.issued_ms, kept.lifetime):
+                break
+            del store[oldest]
+        store[ticket] = _Issued(
+            self.schedule.ticket_psk(resumption, nonce),
+            self.suite.code,
+            now,
+            lifetime,
+            age_add,
+            cfg.max_early_data,
+            self.alpn,
+            self.server_name,
+            self.peer_chain,
+            self.established_ms,
+        )
+        self.issued.append(ticket)
+        self._flight([message])

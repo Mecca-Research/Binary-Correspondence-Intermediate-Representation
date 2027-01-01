@@ -86,6 +86,35 @@ BENGALI_PROFILE = (
 BENGALI_ADDITIONS = {"Bengali": 96}
 GURMUKHI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-v1"
 GURMUKHI_ADDITIONS = {"Gurmukhi": 80}
+GUJARATI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-v1"
+GUJARATI_ADDITIONS = {"Gujarati": 91}
+ODIA_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-v1"
+ODIA_ADDITIONS = {"Oriya": 91}
+TAMIL_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-v1"
+TAMIL_ADDITIONS = {"Tamil": 72}
+TELUGU_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-v1"
+TELUGU_ADDITIONS = {"Telugu": 101}
+KANNADA_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-v1"
+KANNADA_ADDITIONS = {"Kannada": 92}
+MALAYALAM_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-v1"
+MALAYALAM_ADDITIONS = {"Malayalam": 118}
+SINHALA_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-v1"
+SINHALA_ADDITIONS = {"Sinhala": 91, "Sinhala Archaic Numbers": 20}
+THAI_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-v1"
+THAI_ADDITIONS = {"Thai": 87}
+LAO_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-v1"
+LAO_ADDITIONS = {"Lao": 83}
+TIBETAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1"
+TIBETAN_ADDITIONS = {"Tibetan": 211}
+# Storage qualification only. No language or model profile is selected by default.
+HANGUL_STORAGE_PROFILE = "hangul-storage-v1"
+HANGUL_STORAGE_ADDITIONS = {
+    "Hangul Jamo": 256,
+    "Hangul Compatibility Jamo": 94,
+    "Hangul Jamo Extended-A": 29,
+    "Hangul Syllables": 11172,
+    "Hangul Jamo Extended-B": 72,
+}
 # Zero-based Unicode 17 block ordinals are stable across subsets and on the wire.
 BLOCKS = dict(
     zip((0, 1, 2, 3, 6, 70, 72, 74, 76, 77, 78, 79, 84, 86, 87, 88), LATIN_BLOCKS, strict=True)
@@ -102,6 +131,17 @@ BLOCKS.update(zip((16,), NKO_ADDITIONS, strict=True))
 BLOCKS.update(zip((22, 133, 246), DEVANAGARI_ADDITIONS, strict=True))
 BLOCKS.update(zip((23,), BENGALI_ADDITIONS, strict=True))
 BLOCKS.update(zip((24,), GURMUKHI_ADDITIONS, strict=True))
+BLOCKS.update(zip((25,), GUJARATI_ADDITIONS, strict=True))
+BLOCKS.update(zip((26,), ODIA_ADDITIONS, strict=True))
+BLOCKS.update(zip((27,), TAMIL_ADDITIONS, strict=True))
+BLOCKS.update(zip((28,), TELUGU_ADDITIONS, strict=True))
+BLOCKS.update(zip((29,), KANNADA_ADDITIONS, strict=True))
+BLOCKS.update(zip((30,), MALAYALAM_ADDITIONS, strict=True))
+BLOCKS.update(zip((31, 224), SINHALA_ADDITIONS, strict=True))
+BLOCKS.update(zip((32,), THAI_ADDITIONS, strict=True))
+BLOCKS.update(zip((33,), LAO_ADDITIONS, strict=True))
+BLOCKS.update(zip((34,), TIBETAN_ADDITIONS, strict=True))
+BLOCKS.update(zip((37, 111, 136, 147, 148), HANGUL_STORAGE_ADDITIONS, strict=True))
 
 
 def _ordered(counts):
@@ -121,6 +161,17 @@ NKO_BLOCKS = _ordered(THAANA_BLOCKS | NKO_ADDITIONS)
 DEVANAGARI_BLOCKS = _ordered(NKO_BLOCKS | DEVANAGARI_ADDITIONS)
 BENGALI_BLOCKS = _ordered(DEVANAGARI_BLOCKS | BENGALI_ADDITIONS)
 GURMUKHI_BLOCKS = _ordered(BENGALI_BLOCKS | GURMUKHI_ADDITIONS)
+GUJARATI_BLOCKS = _ordered(GURMUKHI_BLOCKS | GUJARATI_ADDITIONS)
+ODIA_BLOCKS = _ordered(GUJARATI_BLOCKS | ODIA_ADDITIONS)
+TAMIL_BLOCKS = _ordered(ODIA_BLOCKS | TAMIL_ADDITIONS)
+TELUGU_BLOCKS = _ordered(TAMIL_BLOCKS | TELUGU_ADDITIONS)
+KANNADA_BLOCKS = _ordered(TELUGU_BLOCKS | KANNADA_ADDITIONS)
+MALAYALAM_BLOCKS = _ordered(KANNADA_BLOCKS | MALAYALAM_ADDITIONS)
+SINHALA_BLOCKS = _ordered(MALAYALAM_BLOCKS | SINHALA_ADDITIONS)
+THAI_BLOCKS = _ordered(SINHALA_BLOCKS | THAI_ADDITIONS)
+LAO_BLOCKS = _ordered(THAI_BLOCKS | LAO_ADDITIONS)
+TIBETAN_BLOCKS = _ordered(LAO_BLOCKS | TIBETAN_ADDITIONS)
+HANGUL_STORAGE_BLOCKS = _ordered(TIBETAN_BLOCKS | HANGUL_STORAGE_ADDITIONS)
 REPERTOIRES = {
     LATIN_PROFILE: LATIN_BLOCKS,
     GREEK_PROFILE: GREEK_BLOCKS,
@@ -135,6 +186,17 @@ REPERTOIRES = {
     DEVANAGARI_PROFILE: DEVANAGARI_BLOCKS,
     BENGALI_PROFILE: BENGALI_BLOCKS,
     GURMUKHI_PROFILE: GURMUKHI_BLOCKS,
+    GUJARATI_PROFILE: GUJARATI_BLOCKS,
+    ODIA_PROFILE: ODIA_BLOCKS,
+    TAMIL_PROFILE: TAMIL_BLOCKS,
+    TELUGU_PROFILE: TELUGU_BLOCKS,
+    KANNADA_PROFILE: KANNADA_BLOCKS,
+    MALAYALAM_PROFILE: MALAYALAM_BLOCKS,
+    SINHALA_PROFILE: SINHALA_BLOCKS,
+    THAI_PROFILE: THAI_BLOCKS,
+    LAO_PROFILE: LAO_BLOCKS,
+    TIBETAN_PROFILE: TIBETAN_BLOCKS,
+    HANGUL_STORAGE_PROFILE: HANGUL_STORAGE_BLOCKS,
 }
 
 

@@ -324,6 +324,55 @@
    "path": "bcir/tests/asn1_random_schemas.py",
    "old": "            held[\"extension_named\"] += (ast.NamedNumber(\"laterItem\", number),)\n",
    "new": ""
+  },
+  {
+   "label": "TC46 an index asked of the C that no number of an enumerator stands for",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "            low, end, part = 0, 1 << 14, part.key\n",
+   "new": "            low, end, part = 0, 1 << 16, part.key\n"
+  },
+  {
+   "label": "TC47 an index of more bits than the C has asked of it",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "low, end, part = 0, 1 << 64, part.key if",
+   "new": "low, end, part = 0, 1 << 72, part.key if"
+  },
+  {
+   "label": "TC48 an enumerator's number that stands for an index asked of the C",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "low, end = cgen._ctype_range(m.kind.ctype)[0], cgen._later_items(m.kind)[1]\n",
+   "new": "low, end = cgen._ctype_range(m.kind.ctype)\n"
+  },
+  {
+   "label": "TC49 an open type asked of the C as a value of which it has no part",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "                if not _fits(of, inner):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "TC50 an alternative of a later version left out of what the C has the bits for",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "        yield None, value[0]\n",
+   "new": "        yield from ()\n"
+  },
+  {
+   "label": "TC51 what a peer sent of a later version refused by the encoder of BASIC-PER",
+   "expects": "test_what_c_reads_otherwise_than_the_oracle_is_known",
+   "path": "tools/asn1/codecs.py",
+   "old": "        typed = as_canonical(typed)\n",
+   "new": "        typed = [typed][0]\n"
+  },
+  {
+   "label": "TC52 what a peer sent asked of the canonical encoder",
+   "expects": "test_the_c_of_a_protocol_of_each_kind_is_held_to_the_oracle",
+   "path": "tools/asn1/codecs.py",
+   "old": "    sends = \"encode\" if rule == \"ber\" else \"encode_basic\"",
+   "new": "    sends = \"encode\""
   }
  ]
 }

@@ -1,21 +1,22 @@
-"""IF-23: TLS 1.3's wire formats (RFC 8446 §3, §4, §5, §6), read and written.
+"""IF-23: TLS 1.3's wire formats (RFC 9846 §3, §4, §5, §6), read and written.
 
-One reader holds every vector to the bounds RFC 8446's presentation language gives it
+One reader holds every vector to the bounds RFC 9846's presentation language gives it
 (`opaque x<lo..hi>`: the length prefix is as wide as `hi` needs, a length outside the bounds
 or past the enclosing structure is `decode_error`), so every message is read through the same
 predicate (L14). A structure with octets after its last field is `decode_error` too.
 
-Every refusal is a `TlsError` naming the alert RFC 8446 §6 assigns it; the engine sends that
+Every refusal is a `TlsError` naming the alert RFC 9846 §6 assigns it; the engine sends that
 alert and closes. The alert names and codes are §6.2's.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import ipaddress
 
 from bcir.refusals import Refusal, held
 
-#: RFC 8446 §6 (and RFC 8449's record_size_limit, which uses illegal_parameter).
+#: RFC 9846 §6 (and RFC 8449's record_size_limit, which uses illegal_parameter).
 ALERTS = {
     "close_notify": 0,
     "unexpected_message": 10,
@@ -43,13 +44,14 @@ ALERTS = {
     "bad_certificate_status_response": 113,
     "unknown_psk_identity": 115,
     "certificate_required": 116,
+    "general_error": 117,
     "no_application_protocol": 120,
 }
 ALERT_NAMES = {code: name for name, code in ALERTS.items()}
 
 
 class TlsError(Refusal):
-    """A refusal: `alert` is the RFC 8446 §6 alert it is answered with."""
+    """A refusal: `alert` is the RFC 9846 §6 alert it is answered with."""
 
     def __init__(self, alert: str, detail: str = "") -> None:
         if alert not in ALERTS:
@@ -175,7 +177,7 @@ HANDSHAKE_NAMES = {
     KEY_UPDATE: "KeyUpdate",
 }
 
-# extensions (§4.2, RFC 6066, 7301, 7685, 8449)
+# extensions (§4.3 and the RFCs its table names)
 SERVER_NAME, MAX_FRAGMENT_LENGTH, STATUS_REQUEST, SUPPORTED_GROUPS = 0, 1, 5, 10
 SIGNATURE_ALGORITHMS, USE_SRTP, HEARTBEAT, ALPN = 13, 14, 15, 16
 SIGNED_CERTIFICATE_TIMESTAMP, CLIENT_CERTIFICATE_TYPE, SERVER_CERTIFICATE_TYPE = 18, 19, 20
@@ -185,10 +187,11 @@ CERTIFICATE_AUTHORITIES, OID_FILTERS, POST_HANDSHAKE_AUTH = 47, 48, 49
 SIGNATURE_ALGORITHMS_CERT, KEY_SHARE = 50, 51
 
 CH, SH, HRR, EE, CR, CT, NST = "CH", "SH", "HRR", "EE", "CR", "CT", "NST"
-#: §4.2's table: the messages each recognized extension may appear in. An extension recognized
-#: here in any other message is illegal_parameter.
+#: §4.3's table: the messages each recognized extension may appear in. An extension recognized
+#: here in any other message is illegal_parameter. (max_fragment_length and
+#: signed_certificate_timestamp are no longer in the table, but still in IANA's registry.)
 WHERE = {
-    SERVER_NAME: {CH, EE},
+    SERVER_NAME: {CH, EE, CR},
     MAX_FRAGMENT_LENGTH: {CH, EE},
     STATUS_REQUEST: {CH, CR, CT},
     SUPPORTED_GROUPS: {CH, EE},
@@ -213,11 +216,11 @@ WHERE = {
     KEY_SHARE: {CH, SH, HRR},
 }
 
-# named groups (§4.2.7)
+# named groups (§4.3.7)
 SECP256R1, SECP384R1, SECP521R1, X25519, X448 = 0x0017, 0x0018, 0x0019, 0x001D, 0x001E
 FFDHE2048, FFDHE3072, FFDHE4096, FFDHE6144, FFDHE8192 = 0x0100, 0x0101, 0x0102, 0x0103, 0x0104
 
-# signature schemes (§4.2.3)
+# signature schemes (§4.3.3)
 RSA_PKCS1_SHA256, RSA_PKCS1_SHA384, RSA_PKCS1_SHA512 = 0x0401, 0x0501, 0x0601
 ECDSA_SECP256R1_SHA256, ECDSA_SECP384R1_SHA384, ECDSA_SECP521R1_SHA512 = 0x0403, 0x0503, 0x0603
 RSA_PSS_RSAE_SHA256, RSA_PSS_RSAE_SHA384, RSA_PSS_RSAE_SHA512 = 0x0804, 0x0805, 0x0806
@@ -225,10 +228,10 @@ ED25519, ED448 = 0x0807, 0x0808
 RSA_PSS_PSS_SHA256, RSA_PSS_PSS_SHA384, RSA_PSS_PSS_SHA512 = 0x0809, 0x080A, 0x080B
 RSA_PKCS1_SHA1, ECDSA_SHA1 = 0x0201, 0x0203
 
-# PSK key exchange modes (§4.2.9)
+# PSK key exchange modes (§4.3.9)
 PSK_KE, PSK_DHE_KE = 0, 1
 
-#: §4.1.3: the ServerHello.random of a HelloRetryRequest, and the downgrade sentinels.
+#: §4.2.3: the ServerHello.random of a HelloRetryRequest, and the downgrade sentinels.
 HRR_RANDOM = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 DOWNGRADE_TLS12 = bytes.fromhex("444f574e47524401")
 DOWNGRADE_TLS11 = bytes.fromhex("444f574e47524400")
@@ -238,8 +241,8 @@ DOWNGRADE_TLS11 = bytes.fromhex("444f574e47524400")
 
 
 def read_extensions(r: Reader, lo: int, hi: int, message: str) -> list[tuple[int, bytes]]:
-    """``Extension extensions<lo..hi>``: each type once (§4.2), each recognized type only in the
-    messages §4.2's table allows."""
+    """``Extension extensions<lo..hi>``: each type once (§4.3), each recognized type only in the
+    messages §4.3's table allows."""
     block = r.vector(lo, hi, f"the {message} extensions")
     out: list[tuple[int, bytes]] = []
     seen: set[int] = set()
@@ -259,32 +262,61 @@ def write_extensions(exts, lo: int, hi: int) -> bytes:
     return opaque(b"".join(u16(k) + opaque(v, 0, (1 << 16) - 1) for k, v in exts), lo, hi)
 
 
-def server_name_list(data: bytes) -> str:
-    """RFC 6066 §3: one host_name, ASCII, no trailing dot (§2's ASCII-first rule)."""
+def is_address(name: str) -> bool:
+    """Whether a name is an IPv4 or IPv6 literal."""
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    return True
+
+
+def host_name_ok(host: str) -> bool:
+    """RFC 6066 §3's HostName: a DNS host name in ASCII, without a dot at its end, and no address. The rule is the one
+    that a certificate's dNSName is read by."""
+    from bcir.pkix.x509 import dns_name_ok
+
+    return dns_name_ok(host, wildcard=False)
+
+
+def server_name_list(data: bytes) -> str | None:
+    """RFC 6066 §3: the host_name of a list with one name of a type at most. A name of a later type is read over, which is what
+    its length is there for."""
     r = Reader(data, "server_name")
     names = r.vector(1, (1 << 16) - 1, "ServerNameList")
     r.done()
-    host = None
+    host, seen = None, set()
     while names.left():
         kind = names.u8()
-        value = names.opaque(1, (1 << 16) - 1, "HostName")
+        value = names.opaque(0 if kind else 1, (1 << 16) - 1, "ServerName")
+        if kind in seen:
+            raise TlsError("illegal_parameter", f"two names of type {kind} in server_name")
+        seen.add(kind)
         if kind != 0:
-            raise TlsError("illegal_parameter", f"server name type {kind}")
-        if host is not None:
-            raise TlsError("illegal_parameter", "two host names in server_name")
+            continue
         try:
             host = value.decode("ascii")
         except UnicodeDecodeError:
             raise TlsError("illegal_parameter", "a host name outside ASCII") from None
-        if host.endswith(".") or not all(c.isalnum() or c in "-." for c in host):
+        if not host_name_ok(host):
             raise TlsError("illegal_parameter", "a host name that is not a DNS host name")
-    if host is None:
-        raise TlsError("decode_error", "an empty ServerNameList")
     return host
 
 
 def write_server_name(host: str) -> bytes:
+    if not host_name_ok(host):
+        raise TlsError("internal_error", "a host name that is not a DNS host name in ASCII")
     return opaque(u8(0) + opaque(host.encode("ascii"), 1, (1 << 16) - 1), 1, (1 << 16) - 1)
+
+
+def named_groups(data: bytes) -> list[int]:
+    """§4.3.7: ``NamedGroup named_group_list<2..2^16-1>``, each group once."""
+    r = Reader(data, "supported_groups")
+    groups = r.uints(2, 2, (1 << 16) - 1, "named_group_list")
+    r.done()
+    if len(set(groups)) != len(groups):
+        raise TlsError("illegal_parameter", "a group twice in supported_groups")
+    return groups
 
 
 def key_shares(data: bytes) -> list[tuple[int, bytes]]:
@@ -328,7 +360,7 @@ def empty(data: bytes, what: str) -> None:
 class OfferedPsks:
     identities: list[tuple[bytes, int]]
     binders: list[bytes]
-    #: the octets of the binders vector, length prefix included (§4.2.11.2's truncation)
+    #: the octets of the binders vector, length prefix included (§4.3.11.2's truncation)
     binders_size: int
 
 
@@ -372,6 +404,31 @@ def write_alpn(names) -> bytes:
     return opaque(b"".join(opaque(n, 1, 255) for n in names), 2, (1 << 16) - 1)
 
 
+def certificate_authorities(data: bytes) -> list[bytes]:
+    """§4.3.4: ``DistinguishedName authorities<3..2^16-1>``, each name in DER."""
+    r = Reader(data, "certificate_authorities")
+    names = r.vector(3, (1 << 16) - 1, "authorities")
+    r.done()
+    out = []
+    while names.left():
+        out.append(names.opaque(1, (1 << 16) - 1, "DistinguishedName"))
+    return out
+
+
+def oid_filters(data: bytes) -> list[tuple[bytes, bytes]]:
+    """§4.3.5: ``OIDFilter filters<0..2^16-1>``, an extension's OID in DER, each once, and its values."""
+    r = Reader(data, "oid_filters")
+    filters = r.vector(0, (1 << 16) - 1, "filters")
+    r.done()
+    out = []
+    while filters.left():
+        kind = filters.opaque(1, 255, "certificate_extension_oid")
+        out.append((kind, filters.opaque(0, (1 << 16) - 1, "certificate_extension_values")))
+    if len({kind for kind, _ in out}) != len(out):
+        raise TlsError("illegal_parameter", "an extension's OID twice in oid_filters")
+    return out
+
+
 def record_size_limit(data: bytes) -> int:
     value = single_u16(data, "record_size_limit")
     if value < 64:
@@ -407,7 +464,7 @@ class ClientHello:
             + opaque(self.session_id, 0, 32)
             + uints(self.cipher_suites, 2, 2, (1 << 16) - 2)
             + opaque(self.compression, 1, 255)
-            + write_extensions(self.extensions, 8, (1 << 16) - 1)
+            + write_extensions(self.extensions, 7, (1 << 16) - 1)
         )
         return handshake(CLIENT_HELLO, body)
 
@@ -420,9 +477,9 @@ def read_client_hello(body: bytes) -> ClientHello:
     suites = r.uints(2, 2, (1 << 16) - 2, "cipher_suites")
     compression = r.opaque(1, 255, "legacy_compression_methods")
     if not r.left():
-        # §4.1.2: a ClientHello without extensions is from an earlier TLS
+        # §4.2.2: a ClientHello without extensions is from an earlier TLS
         raise TlsError("protocol_version", "a ClientHello without extensions")
-    exts = read_extensions(r, 8, (1 << 16) - 1, CH)
+    exts = read_extensions(r, 7, (1 << 16) - 1, CH)
     r.done()
     return ClientHello(version, random, session_id, suites, compression, exts)
 
@@ -455,6 +512,14 @@ class ServerHello:
         return handshake(SERVER_HELLO, body)
 
 
+def _earlier(random: bytes, detail: str) -> TlsError:
+    """The refusal of a ServerHello of TLS 1.2 or below: by its version, but by the downgrade sentinel (§4.2.3) where a
+    server that runs TLS 1.3 put one into its random."""
+    if random[-8:] in (DOWNGRADE_TLS12, DOWNGRADE_TLS11):
+        return TlsError("illegal_parameter", "a downgrade sentinel in the ServerHello random")
+    return TlsError("protocol_version", detail)
+
+
 def read_server_hello(body: bytes) -> ServerHello:
     r = Reader(body, "the ServerHello")
     version = r.u16()
@@ -463,7 +528,7 @@ def read_server_hello(body: bytes) -> ServerHello:
     suite = r.u16()
     compression = r.u8()
     if not r.left():
-        raise TlsError("protocol_version", "a ServerHello without extensions (TLS 1.2 or below)")
+        raise _earlier(random, "a ServerHello without extensions (TLS 1.2 or below)")
     which = HRR if random == HRR_RANDOM else SH
     # a ServerHello from an earlier version may carry extensions this table does not allow in a
     # TLS 1.3 ServerHello; the version is decided before the table is applied
@@ -475,9 +540,7 @@ def read_server_hello(body: bytes) -> ServerHello:
         raw.append((kind, block.opaque(0, (1 << 16) - 1, f"extension {kind}")))
     versions = [v for k, v in raw if k == SUPPORTED_VERSIONS]
     if not versions:
-        if random[-8:] in (DOWNGRADE_TLS12, DOWNGRADE_TLS11):
-            raise TlsError("illegal_parameter", "a downgrade sentinel in the ServerHello random")
-        raise TlsError("protocol_version", "a ServerHello without supported_versions")
+        raise _earlier(random, "a ServerHello without supported_versions")
     exts = read_extensions(
         Reader(write_extensions(raw, 0, (1 << 16) - 1), "x"), 6, (1 << 16) - 1, which
     )
@@ -504,14 +567,14 @@ class CertificateRequest:
         return next((v for k, v in self.extensions if k == kind), None)
 
     def encode(self) -> bytes:
-        body = opaque(self.context, 0, 255) + write_extensions(self.extensions, 2, (1 << 16) - 1)
+        body = opaque(self.context, 0, 255) + write_extensions(self.extensions, 0, (1 << 16) - 1)
         return handshake(CERTIFICATE_REQUEST, body)
 
 
 def read_certificate_request(body: bytes) -> CertificateRequest:
     r = Reader(body, "the CertificateRequest")
     context = r.opaque(0, 255, "certificate_request_context")
-    exts = read_extensions(r, 2, (1 << 16) - 1, CR)
+    exts = read_extensions(r, 0, (1 << 16) - 1, CR)
     r.done()
     return CertificateRequest(context, exts)
 
@@ -576,7 +639,7 @@ class NewSessionTicket:
             + u32(self.age_add)
             + opaque(self.nonce, 0, 255)
             + opaque(self.ticket, 1, (1 << 16) - 1)
-            + write_extensions(self.extensions, 0, (1 << 16) - 2)
+            + write_extensions(self.extensions, 0, (1 << 16) - 1)
         )
         return handshake(NEW_SESSION_TICKET, body)
 
@@ -587,10 +650,10 @@ def read_new_session_ticket(body: bytes) -> NewSessionTicket:
     age_add = r.u32()
     nonce = r.opaque(0, 255, "ticket_nonce")
     ticket = r.opaque(1, (1 << 16) - 1, "ticket")
-    exts = read_extensions(r, 0, (1 << 16) - 2, NST)
+    exts = read_extensions(r, 0, (1 << 16) - 1, NST)
     r.done()
     if lifetime > 604800:
-        raise TlsError("illegal_parameter", "a ticket lifetime past seven days (§4.6.1)")
+        raise TlsError("illegal_parameter", "a ticket lifetime past seven days (§4.7.1)")
     return NewSessionTicket(lifetime, age_add, nonce, ticket, exts)
 
 

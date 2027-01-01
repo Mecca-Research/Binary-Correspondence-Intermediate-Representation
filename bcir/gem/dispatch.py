@@ -391,7 +391,16 @@ def solve_joint(request: DispatchRequest, inst):
 
 
 def solve_measured(
-    request: DispatchRequest, corpus, module: Module, h, theta, census, *, workload, incumbent=None
+    request: DispatchRequest,
+    corpus,
+    module: Module,
+    h,
+    theta,
+    census,
+    *,
+    workload,
+    incumbent=None,
+    knowledge_epoch=None,
 ):
     """Dispatch a measured request over whole plans (G13): the measured rail ranks the census
     (policies) by the corpus's pooled median wall time for (program, target, workload, Theta)
@@ -417,7 +426,11 @@ def solve_measured(
 
     if decision.rail != "measured":
         return once()
-    program, target, workload_digest = scope_key(module, h, workload)
+    program, target, workload_digest = scope_key(
+        module, h, workload, knowledge_epoch=knowledge_epoch
+    )
+    if knowledge_epoch is not None and request.workload != workload_digest:
+        raise ValueError("dispatch workload and knowledge epoch differ")
     episode = theta_key(theta)
     best = None
     spent = 0
@@ -437,7 +450,10 @@ def solve_measured(
     if best is None:
         return once()
     _, policy, result, live = best
-    silicon = all(row.silicon for row in live) and corpus.physical_targets() >= 2
+    physical = corpus.physical_targets(
+        workload=workload_digest if knowledge_epoch is not None else None
+    )
+    silicon = all(row.silicon for row in live) and physical >= 2
     record = DispatchRecord(
         decision, "measured", spent, "corpus median", "TMSAO-3" if silicon else "TMSAO-4"
     )

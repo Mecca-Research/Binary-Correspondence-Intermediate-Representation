@@ -203,12 +203,12 @@ def test_each_kind_of_wrong_c_is_found():
 
 
 def test_what_c_reads_otherwise_than_the_oracle_is_known():
-    """In BER a value outside the constraints of its type, which the oracle leaves to `admit`, is refused, an
-    enumerator of a later version is read, and a time that DER has no octets for is read and not written; in DER
-    alone an addition of a later version is past the limit; and so is on every rule a number that its C type
-    does not hold, and an alternative of a later version, or its enumerator where that has no number. An open type
-    that was read as a value is written from the value, without what a later version added to it, and one with such an
-    alternative in it stays octets."""
+    """In BER a value outside the constraints of its type, which the oracle leaves to `admit`, is refused, and a time
+    that DER has no octets for is read and not written; in DER alone a component of a later version is past the limit;
+    and so is on every rule a number that its C type does not hold, and the index of an enumerator of a later version
+    that has none there. An open type that was read as a value is written from the value, without the components that a
+    later version added to it, and one with such an enumerator in it stays octets. An alternative or an enumerator of a
+    later version is read and written as it came, and in BER as far as it is DER."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -224,8 +224,13 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
         (_SERVICE, "ber", "Pin", "12 04 30 20 38 32", "ERR", "ERR"),
         (_SERVICE, "ber", "Reason", "0A 01 07", "OK 0 0a0107", "OK 0 0a0107"),
         (_SERVICE, "ber", "Reason", "0A 01 87", "ERR 5", "ERR 5"),
+        # The last number that is an enumerator's own there, and the first that stands for an index.
+        (_SERVICE, "ber", "Reason", "0A 05 00 FFFEFFFF", "OK 0 0a0500fffeffff", "OK 0 0a0500fffeffff"),
+        (_SERVICE, "ber", "Reason", "0A 05 00 FFFF0000", "ERR 5", "ERR 5"),
         (_SERVICE, "ber", "Arg", later, "OK 0 30038001aa", "ERR 5"),
-        (_SERVICE, "ber", "Reply", "81 01 01", "ERR", "ERR"),
+        (_SERVICE, "ber", "Reply", "81 01 01", "OK 0 810101", "OK 0 810101"),
+        (_SERVICE, "ber", "Reply", "A1 03 01 01 01", "UNWRITABLE ERR 4", "ERR"),
+        (_SERVICE, "ber", "Result", "83 00", "ERR", "ERR"),
         (_SERVICE, "ber", "When", hour, "OK 0 180f" + b"20261228193000Z".hex(), "ERR"),
         (_SERVICE, "ber", "When", local, "UNWRITABLE ERR 4", "ERR"),
         (one, "baper", "N", far, "ERR 5", ""),
@@ -233,10 +238,17 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
         (_RELAY, "baper", "Done", "01 07 C000000A80 0112", "OK 1 0107c0000002800112", ""),
         (_RELAY, "baper", "Done", "01 09 C000000A88 0112 01FF", "OK 1 0107c0000002800112", ""),
         # The first alternative and the second enumerator behind those of this version, by themselves and in a field.
-        (_RELAY, "baper", "Cause", "80 01 00", "ERR 5", ""),
-        (_RELAY, "baper", "Cause", "20 40", "ERR 5", ""),
-        (_RELAY, "baper", "Setup", "01 0002 40 03 800100", "OK 0 0100024003800100", ""),
-        (_RELAY, "baper", "Setup", "02 0002 40 02 2040 0001 00 02 0007", "OK 1 02000240022040000100020007", ""),
+        (_RELAY, "baper", "Cause", "80 01 00", "OK 0 800100", ""),
+        (_RELAY, "baper", "Cause", "20 40", "OK 0 2040", ""),
+        (_RELAY, "baper", "Setup", "01 0002 40 03 800100", "OK 1 0100024003800100", ""),
+        (_RELAY, "baper", "Setup", "02 0002 40 02 2040 0001 00 02 0007", "OK 2 02000240022040000100020007", ""),
+        # The last such index that C has, and the next, which it leaves as octets where they are.
+        (_RELAY, "baper", "Cause", "30 02 3FFF", "OK 0 30023fff", ""),
+        (_RELAY, "baper", "Cause", "30 02 4000", "ERR 5", ""),
+        (_RELAY, "baper", "Setup", "01 0002 40 04 30023FFF", "OK 1 010002400430023fff", ""),
+        (_RELAY, "baper", "Setup", "01 0002 40 04 30024000", "OK 0 0100024004" "30024000", ""),
+        (_RELAY, "baper", "Cause", "C0 08" + "FF" * 8 + "01 00", "OK 0 c008" + "ff" * 8 + "0100", ""),
+        (_RELAY, "baper", "Cause", "C0 09 01" + "00" * 8 + "01 00", "ERR 5", ""),
     ):  # fmt: skip
         types, data = _types(text, root), bytes.fromhex(octets)
         model = cgen.CModel(types, [root], "t_", wide=True)
@@ -256,7 +268,7 @@ def test_what_c_reads_otherwise_than_the_oracle_is_known():
 def test_a_next_version_whose_values_this_one_loses_is_found():
     """Of the next version of a type a value is sent on by the oracle, less what this version has no name for, and the C
     is asked for its octets. A next version that this one does not read is found, one of which it gives on another
-    value, and C that takes an alternative of it for the first of its own."""
+    value, and C that takes an alternative of it for one of its own."""
     tool = _tool()
     if tool is None or _CC is None:
         return
@@ -270,14 +282,14 @@ def test_a_next_version_whose_values_this_one_loses_is_found():
     ):  # fmt: skip
         row = tool.check("own", _types(text), "buper", cc=_CC, seeds=12, later=_types(wrong))
         assert any(finding in line for line in row.findings), (root, row.findings[:3])
-    unknown = r"default: return T_E_LIMIT; /\* an alternative a newer version added \*/"
+    unknown = r"default: v->tag = 2u; v->u\.later_\.key = t\d+; break;"
     how = {"cc": _CC, "seeds": 12, "damage": lambda data, _rng: ("octets", data)}
     types, how["later"] = _types(one % cause), _types(same)
     assert not tool.check("own", types, "buper", **how).findings
     tamper = _tampered((unknown, "default: v->tag = 1u; break;"))
     found = tool.check("own", types, "buper", tamper=tamper, **how).findings
     assert found and all("of the next version d " in line for line in found), found[:3]
-    assert any("the oracle ERR 5" in line for line in found), found[:3]
+    assert any("the oracle OK 0 8" in line for line in found), found[:3]
 
 
 def test_lengths_that_ber_allows_are_other_octets_of_the_same_value():

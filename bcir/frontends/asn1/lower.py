@@ -570,6 +570,9 @@ class LoweredModule:
     index: "_Index | None" = field(default=None, repr=False, compare=False)
     #: How each type that it assigns is written (`Component.notation`).
     notations: dict[str, tuple] = field(default_factory=dict, repr=False, compare=False)
+    #: What its IMPORTS identifies a module by where a value reference is in that: the `ast.SymbolsFromModule`, and
+    #: the arcs.
+    identified: tuple[tuple, ...] = field(default=(), repr=False, compare=False)
 
     def __getattr__(self, item):  # convenience delegation
         if item in ("module", "imports", "node"):  # never delegate the fields themselves
@@ -833,6 +836,7 @@ class Lowerer:
             self._finish(passing=True)
             label = f"module {self.node.name}"
             oid = self._oid(self.node.oid, label, definitive=True) if self.node.oid else ()
+            identified = self._identified(oid, label)
             notations = {name: self._notation(self.assignments[name], name) for name in self.types}
         return LoweredModule(
             Module(self.node.name, oid, dict(self.types)),
@@ -843,7 +847,61 @@ class Lowerer:
             self.size,
             self.index,
             notations,
+            identified,
         )
+
+    def _identified(self, own: tuple[int, ...], label: str) -> tuple[tuple, ...]:
+        """What the IMPORTS of the module, whose own object identifier is `own`, identifies each of the others by is
+        a value of that type (X.680 13.9), and none of them is another's or `own` (13.16 e). Those with a value
+        reference in them are returned, each with its arcs (`Links.hold`). One whose value is of a module that is
+        not at hand is passed over."""
+        held, out = {own: f"{self.node.name} itself"} if own else {}, []
+        seen: set[str] = set()
+        for item in self.node.imports:
+            where, references = f"{label}: IMPORTS from {item.module}", _references(item)
+            self._hold_apart(references, seen, where)
+            try:
+                if item.oid is not None:
+                    arcs = self._oid(item.oid, where)
+                elif item.defined_value is not None:
+                    value = item.defined_value
+                    value = ast.RefValue(value) if isinstance(value, str) else value
+                    arcs = tuple(self.value(value, _AN_OBJECT_IDENTIFIER, where))
+                else:
+                    continue
+            except _NotAtHand:
+                continue
+            if arcs in held:
+                raise Asn1SemanticError(
+                    f"{where}: its object identifier is that of {held[arcs]} (X.680 13.16 e)"
+                )
+            held[arcs] = item.module
+            if references:
+                out.append((item, arcs))
+        return tuple(out)
+
+    def _hold_apart(self, names: list[str], seen: set[str], where: str) -> None:
+        """X.680 13.9 a, b: each of the value references `names`, which are in what IMPORTS identifies a module by,
+        is of a value that the module assigns, with such references alone in it, or of one that it takes from a
+        module which it identifies without any. Those that were `seen` are so."""
+        names = list(names)
+        while names:
+            name = names.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            made = self.index.assigned(name)
+            if made is not None:
+                dummies = getattr(made, "params", ())
+                within = _references(getattr(getattr(made, "body", made), "value", None))
+                names += [name for name in within if name not in dummies]
+                continue
+            module, dot, _ = name.rpartition(".")
+            for other in [module] if dot else self.index.listed(name):
+                if other in self.index.by_reference:
+                    raise Asn1SemanticError(
+                        f"{where}: {name!a} is from {other}, which a value reference identifies itself (X.680 13.9 b)"
+                    )
 
     @contextlib.contextmanager
     def _lowering(self):
@@ -6464,8 +6522,11 @@ class _Index:
             for name in item.templates:
                 self._braced.setdefault(name, []).append(item.module)
         self._exported = None if node.exports is None else frozenset(node.exports)
-        #: The modules its IMPORTS takes something from, none of them twice (13.16 e).
-        self.modules = tuple(item.module for item in node.imports)
+        #: What its IMPORTS takes from each module, none of them twice (13.16 e).
+        self.groups = {item.module: item for item in node.imports}
+        self.modules = tuple(self.groups)
+        #: Those that it identifies by a value reference, or with one in the object identifier (13.9).
+        self.by_reference = frozenset(item.module for item in node.imports if _references(item))
 
     def assigned(self, name: str, kind=object):
         """The assignment of `kind` the module makes under `name`, None where it makes none."""
@@ -6634,10 +6695,15 @@ def all_run(lowerers: dict[str, "Lowerer"], made: dict[str, LoweredModule]) -> N
 
 def identifier(oid: ast.OidValue | None) -> tuple[int, ...] | None:
     """The arcs of a module's object identifier, its own or the one IMPORTS gives it, where each is a
-    number or a name X.660 gives one. None for none, and for one that names a defined value, whose
-    module the name decides."""
+    number or a name X.660 gives one. None for none, and for one with a value reference in it
+    (`Links`)."""
+    return _numbers(oid.arcs) if oid is not None else None
+
+
+def _numbers(written) -> tuple[int, ...] | None:
+    """The arcs `written`, each a number or a name X.660 gives one, or None."""
     arcs: list[int] = []
-    for arc in oid.arcs if oid is not None else ():
+    for arc in written:
         number = arc.number
         if number is None:
             number = arc_number(arc.name, arcs)
@@ -6647,54 +6713,174 @@ def identifier(oid: ast.OidValue | None) -> tuple[int, ...] | None:
     return tuple(arcs) or None
 
 
-def denoted(item: ast.SymbolsFromModule, known: dict, named, itself=None):
+def _references(value) -> list[str]:
+    """The value references in an OBJECT IDENTIFIER value as it is written (X.680 32.3), or in what an
+    `ast.SymbolsFromModule` identifies its module by. A name that X.660 gives a number there is none (32.8)."""
+    if isinstance(value, ast.SymbolsFromModule):
+        value = value.oid if value.oid is not None else value.defined_value
+    if isinstance(value, ast.OpenTypeValue):  # an actual parameter with what governs it
+        value = value.value
+    if isinstance(value, ast.RefValue):
+        value = value.name
+    if isinstance(value, str):
+        return [value] if _names_a_value(value) else []
+    if isinstance(value, ast.ParameterizedRef):
+        return [
+            _reference(value),
+            *(name for actual in value.actuals for name in _references(actual)),
+        ]
+    names, above = [], []
+    for arc in getattr(value, "arcs", None) or ():
+        number = arc_number(arc.name, above) if arc.number is None else arc.number
+        if type(number) is not int:
+            names += _references(arc.name if number is None else number)
+            number = None
+        above.append(number)
+    return names
+
+
+def denoted(
+    wanted: tuple[int, ...] | None,
+    selection: str | None,
+    known: Mapping,
+    named,
+    itself=None,
+    near=lambda key: 0,
+):
     """Which module an IMPORTS list takes from, as its key in `known`, which gives each module's
-    `identifier`; `named` is the key of the one of that name, or None, and `itself` that of the module
-    whose list it is. The object identifier decides where a module has it (X.680 13.11): that module;
-    WITH SUCCESSORS, the latest of it and those that differ from it by a greater last arc; WITH
-    DESCENDANTS, the largest of it and those beneath it (13.16 f). Where none has it the name decides,
-    whatever its module's identifier (RFC 6268 prints a wrong one), but for a selection, which said
-    what else would do."""
-    wanted = identifier(item.oid)
+    `identifier`: `wanted` are the arcs of the one that the list gives, if it does, `named` is the key of
+    the module of the name there, or None, and `itself` that of the module whose list it is. The object
+    identifier decides where a module has it (X.680 13.11): that module; WITH SUCCESSORS, the latest of it and
+    those that differ from it by a greater last arc; WITH DESCENDANTS, the largest of it and those beneath it
+    (13.16 f). Of two with one identifier, as where two documents print one module, it is the one of that
+    name, and of others the one for which `near` gives most, whatever order they are in. Where none has it the
+    name decides, whatever its module's identifier (RFC 6268 prints a wrong one), but for a selection, which
+    said what else would do."""
     if wanted is None:
         return named
 
     def meets(arcs: tuple[int, ...]) -> bool:
-        if item.selection == "SUCCESSORS":
+        if selection == "SUCCESSORS":
             return arcs[:-1] == wanted[:-1] and arcs[-1] >= wanted[-1]
-        return (arcs[: len(wanted)] if item.selection == "DESCENDANTS" else arcs) == wanted
+        return (arcs[: len(wanted)] if selection == "DESCENDANTS" else arcs) == wanted
 
     found = [
-        (arcs, key)
+        (arcs, key == named, near(key), key)
         for key, arcs in known.items()
         if arcs is not None and key != itself and meets(arcs)
     ]
     if found:
-        return max(found, key=lambda pair: pair[0])[1]
+        return max(found)[-1]
     other = known.get(named) if named != itself else None
-    return None if item.selection and other is not None else named
+    return None if selection and other is not None else named
+
+
+class Links:
+    """Which module each list of IMPORTS takes from, found before any of them is lowered, since the names in the
+    list are that one's. `nodes` are the modules by their keys, `known` has the `identifier` of each,
+    `named(key, name)` is the key of the one that a name alone means in the module `key`, or None, and
+    `near(key, other)` says how near to that module another is, of two with one identifier (`denoted`)."""
+
+    #: How many definitions, and lists of IMPORTS that pass one on, are followed to a value, and over how many arcs
+    #: in all of them: as many as RFC 2578 3.5 lets an identifier have.
+    MOST, ARCS = 64, 128
+
+    def __init__(self, nodes: Mapping, known: Mapping, named, near=lambda key, other: 0):
+        self.nodes, self.known, self.named, self.near = nodes, known, named, near
+        self._said: dict[object, _Index] = {}
+        self._taken: dict[tuple, object] = {}
+
+    def taken(self, key, item: ast.SymbolsFromModule):
+        """The key of the module that `item`, of the IMPORTS of the module `key`, takes from, or None for none at
+        hand."""
+        if (key, item.module) not in self._taken:
+            self._taken[key, item.module] = self._denoted(key, item, self._arcs(key, item))
+        return self._taken[key, item.module]
+
+    def _denoted(self, key, item: ast.SymbolsFromModule, arcs: tuple[int, ...] | None):
+        named = self.named(key, item.module)
+        return denoted(
+            arcs, item.selection, self.known, named, key, lambda other: self.near(key, other)
+        )
+
+    def _arcs(self, key, item: ast.SymbolsFromModule) -> tuple[int, ...] | None:
+        """The arcs of what `item` identifies its module by: a value reference (X.680 13.9) that is all of that, or its
+        start, stands for the value it is of. None where there is no such, or one is not written so: then the name
+        decides, and is held to the value when that is read (`hold`)."""
+        value, parts, room = item.oid or item.defined_value, [], self.ARCS
+        for _ in range(self.MOST):
+            names, arcs = _references(value), getattr(value, "arcs", None) or ()
+            if not names:
+                return _numbers(itertools.chain(arcs, *reversed(parts))) if arcs else None
+            if arcs and (arcs[0].number is not None or arc_number(arcs[0].name, []) is not None):
+                return None  # it is a later arc
+            parts.append(arcs[1:])
+            key, value = self._leads(key, names[0])
+            room -= len(getattr(value, "arcs", None) or ())
+            if room < 0:
+                return None
+        return None
+
+    def _leads(self, key, name: str) -> tuple:
+        """What the value reference `name` in the module `key` leads to, and in which module: the value that is assigned
+        there, or, where it is taken from another, the reference in that. 13.9 b has it from one that no such
+        reference identifies."""
+        if key not in self.nodes:
+            return None, None
+        if key not in self._said:
+            self._said[key] = _Index(self.nodes[key])
+        index, (module, dot, called) = self._said[key], name.rpartition(".")
+        made = index.assigned(name, ast.ValueAssignment)
+        if made is not None:
+            return key, made.value
+        sources = [module] if dot else index.sources(name)
+        item = index.groups.get(sources[0]) if len(sources) == 1 else None
+        if item is None or item.module in index.by_reference:
+            return None, None
+        return self.taken(key, item), called
+
+    def hold(self, key, module: LoweredModule) -> None:
+        """X.680 13.11 for the module `key`, which is `module` as it is lowered: what a value reference in its IMPORTS
+        says of another is what that was `taken` for before there was the value."""
+        for item, arcs in module.identified:
+            meant = self._denoted(key, item, arcs)
+            if meant != self.taken(key, item):
+                other = (
+                    self.nodes[meant].name if meant in self.nodes else meant or "no module at hand"
+                )
+                raise Asn1SemanticError(
+                    f"module {module.node.name}: IMPORTS from {item.module}: its object identifier is that of {other}, "
+                    f"and has to be written as arcs to be found by (X.680 13.11)"
+                )
 
 
 def lower_modules(
     nodes: dict[str, ast.ModuleNode], imports: dict[str, Module] | None = None
 ) -> dict[str, LoweredModule]:
     """`lower` for modules that import one another (`sibling_lowerers`), by module name, beside the
-    `imports` lowered already. What a module's IMPORTS calls a module is the one `denoted` finds;
+    `imports` lowered already. What a module's IMPORTS calls a module is the one `Links` finds;
     any other name of a module is its own (X.680 13.17)."""
     imports = imports or {}
     modules = {**imports, **{name: name for name in nodes}}
     known = {name: module.oid or None for name, module in imports.items()}
     known.update({name: identifier(node.oid) for name, node in nodes.items()})
+    written = {name: getattr(module, "node", None) for name, module in imports.items()}
+    links = Links(
+        {name: node for name, node in {**written, **nodes}.items() if node is not None},
+        known,
+        lambda key, name: name if name in known and name != key else None,
+    )
     reach = {}
     for name, node in nodes.items():
         reach[name] = taken = {name: None}
         for item in node.imports:
-            named = item.module if item.module in known and item.module != name else None
-            taken[item.module] = modules.get(denoted(item, known, named, name))
+            taken[item.module] = modules.get(links.taken(name, item))
     lowerers = sibling_lowerers(nodes, reach, modules)
     for lowerer in lowerers.values():
         lowerer.read()
     made = {name: lowerer.run() for name, lowerer in lowerers.items()}
+    for name, module in made.items():
+        links.hold(name, module)
     all_run(lowerers, made)
     return made
 
