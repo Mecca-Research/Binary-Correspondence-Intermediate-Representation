@@ -316,6 +316,11 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     `MTSAbstractService`, and what follows from it ends at `ISO8571-FTAM` of ISO/IEC 8571-4, which ISO sells. None
     of it is pinned. Lawful Interception waits for `TS101909201`, and CAP for its CS1 and CS2 data types: ETSI
     prints them in PDFs alone, and the corpus takes no module from the layout of a page.
+  - **Their generated C.** The check that holds the generated C of 3GPP's protocols to the oracle
+    (`tools/asn1/codecs.py`) takes X.880 and Q.773, in BER, and the ITS modules, in unaligned PER: 11, 19 and 407
+    types, and nothing found. X.880's `Priority` is `INTEGER (0..MAX)`, of which the check draws a value past 64
+    bits: the C has no room for one, reads its octets as its limit, and the check counts that where it had called
+    it a finding. Q.775 and TS 101 671 are named as not held, each with the reason.
   - **A license's later name.** The RFCs since 2021 call a Code Component's terms the Revised BSD License, as the
     Trust Legal Provisions do. A vendored source's entry names the one that its RFC names, its files carry that
     name, and pinning refuses an RFC whose own statement names the other.

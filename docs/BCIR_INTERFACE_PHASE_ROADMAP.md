@@ -169,6 +169,11 @@ ITS modules landed 2027-01-01, at the owner's word, with the RFCs in force for O
     (LangRef §17.2).
   - **What it moved.** MAP's operations, the supplementary services and two modules of CAP compile, since
     X.880's, Q.773's and Q.775's do; ETSI's ITS modules compile whole.
+  - **Their generated C.** `tools/asn1/codecs.py` holds the C of X.880's and Q.773's types, in BER, and of
+    the ITS modules, in unaligned PER, to the oracle as it holds 3GPP's. A source of theirs with a module that
+    compiles and no protocol there is named in the tool's `NOT_HELD`, with the reason: Q.775 has no type, and
+    TS 101 671 holds an OBJECT IDENTIFIER to one value, which no rule sees and the checker alone holds a value
+    to (LangRef §17), where the check expects every violation refused.
   - **What it did not close.** The PKCS rows, and with them the CMP of RFC 4210 and of RFC 9810. The X.500
     family of 1997 does not compile out of what is published: X.520's `SelectedAttributeTypes` imports
     X.411's `MTSAbstractService`, and what that needs runs through X.413, X.419, X.420 and T.415 to

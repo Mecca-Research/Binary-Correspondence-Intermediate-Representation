@@ -80,7 +80,8 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`),
   and so are ITU-T's and ETSI's modules, file by file (a source's `parts`; `test_asn1_bodies`); a module of an earlier edition is read with
   the form that its manifest entry names and with no other (`parser.EARLIER`);
-  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both.
+  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and of ITU-T's remote operations and TCAP and ETSI's ITS
+  messages (a source of theirs that is not held is named there, with the reason); CI's `asn1-corpus` job runs both.
   Where each rule belongs -- on a ring, in IPC, between devices, in what is signed, in a shard of tokens -- is `placement.py`, whose
   record `python3 tools/asn1/placement.py --check` holds; a field read where it lies, without a decoder, is `views.py`. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the

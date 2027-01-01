@@ -897,7 +897,8 @@ jobs:
     # read as data; nothing in them is run. The one job that fetches them, so the one place where the
     # census of every module is re-derived, where the C++ front end is held to it, module for
     # module, with its sources and its compiler required (L2), and where the C that cgen generates of
-    # 3GPP's protocols is held to the oracle; test_asn1_3gpp holds this job to the pins, and
+    # 3GPP's protocols, of ITU-T's remote operations and TCAP and of ETSI's ITS messages is held to the
+    # oracle; test_asn1_3gpp holds this job to the pins, and
     # test_asn1_codecs to every protocol.
     name: ASN.1 corpus (IF-1, the RFCs, 3GPP's, ITU-T's and ETSI's modules, both front ends, generated C)
     runs-on: ubuntu-24.04
@@ -935,7 +936,7 @@ jobs:
         # PER are large: test_asn1_codecs has the thorough tier hold a small one of that kind so.
         run: >-
           python3 tools/asn1/codecs.py --sources build/asn1-sources --jobs 4 --sanitize --cc gcc
-          --only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459
+          --only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459 x880 q773
 
       - name: The corpus leaves the checkout unchanged
         run: git diff --exit-code && test -z "$(git status --porcelain)"

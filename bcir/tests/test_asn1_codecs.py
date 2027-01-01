@@ -202,6 +202,29 @@ def test_each_kind_of_wrong_c_is_found():
         assert all(line.startswith((f"{root}: ", "the generated C ")) for line in found), found
 
 
+_WIDE = """Wide DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+Priority ::= INTEGER (0..MAX)
+Held ::= SEQUENCE { p Priority, b BOOLEAN }
+END
+"""
+
+
+def test_a_number_that_c_has_no_room_for_is_read_as_its_limit():
+    """An INTEGER with a bound and no end has values past 64 bits, which the C does not carry. The check draws
+    one, gives the C nothing to write of it, and has it read the octets as its limit: that is counted, and is no
+    finding. C that reads such octets as anything else is found."""
+    tool = _tool()
+    if tool is None or _CC is None:
+        return
+    row = tool.check("wide", _types(_WIDE), "ber", cc=_CC, seeds=6, damaged=6)
+    assert not row.findings and row.types == 2 and row.values == 12, row.text()
+    assert 1 <= row.limit < row.values and f"past what C carries: {row.limit};" in row.text()
+    limit = r"if \(t->content_len > 8u\) return T_E_LIMIT;"
+    change = (limit, "if (t->content_len > 8u) return T_E_MALFORMED;")
+    found = _found(tool, _WIDE, "ber", ["Priority"], change, seeds=6, damaged=6)
+    assert any("C ERR 3, the oracle ERR 5" in line for line in found), found[:3]
+
+
 def test_what_c_reads_otherwise_than_the_oracle_is_known():
     """In BER a value outside the constraints of its type, which the oracle leaves to `admit`, is refused, and a time
     that DER has no octets for is read and not written; in DER alone a component of a later version is past the limit;
@@ -462,7 +485,8 @@ def test_a_next_version_has_one_part_more_wherever_a_type_may():
 
 def test_every_protocol_whose_modules_compile_is_held():
     """The specifications of the corpus that have a module that compiles, no more and no fewer, each read by a
-    rule that its codec is generated for."""
+    rule that its codec is generated for. 3GPP's are all held. Of what ITU-T and ETSI publish, each source with
+    a module that compiles is held or is named with the reason why it is not, and none is both."""
     tool = _tool()
     if tool is None:
         return
@@ -474,7 +498,15 @@ def test_every_protocol_whose_modules_compile_is_held():
     }
     rows = C.load_census()["all"]
     compiled = {key.split("/")[0] for key, row in rows.items() if row["status"] == "compiled"}
-    assert set(tool.PROTOCOLS) == ours & compiled
+    bodies = {s["id"] for s in sources if not re.fullmatch(r"(rfc|ts)\d+", s["id"])}
+    assert ours and bodies and not ours & bodies
+    assert set(tool.PROTOCOLS) & ours == ours & compiled
+    assert set(tool.PROTOCOLS) - ours == (bodies & compiled) - set(tool.NOT_HELD)
+    assert set(tool.NOT_HELD) <= bodies & compiled and not set(tool.NOT_HELD) & set(tool.PROTOCOLS)
+    assert all(len(why) > 40 for why in tool.NOT_HELD.values())
+    assert {"x880", "q773", "etsi-its"} <= set(tool.PROTOCOLS) and tool.PROTOCOLS[
+        "etsi-its"
+    ] == "buper"
     assert set(tool.PROTOCOLS.values()) == set(tool._WRITES) == {"ber", "baper", "buper"}
 
 
