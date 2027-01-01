@@ -157,3 +157,42 @@ The companion Modular AI study lives under
 `BCIR Model Training/Unicode Language Processing/bcir-semantic-grounding`.
 Only public lessons, commitments, checkpoints and aggregates belong there.
 No trained reader, lesson files or held questions are required for BCIR.
+
+## Semantic generalization and database execution
+
+The [batch verifier](../database/tools/slm/evidence_batch.py) accepts
+questions about a single-valued fact at a specified time. A domain parser
+must derive the answer from the complete validated passage. An unresolved
+argument, absent value or tied correction requires abstention. Keep date
+and relation in the key. Test extraction with and without supplied slots,
+on previously unseen families, including separately authored prose.
+Report coverage, raw and verified decisions, unsupported answers and the
+worst loss on the frozen panels separately for each seed. Reusing the
+same prose under different script identifiers adds no new authors.
+
+The trusted service shares a search by exact normalized pair. Compare
+four physical plans on identical questions, catalogs and checkpoints.
+
+* Scalar rechecks each supported question with a fresh search.
+* Grouped rechecks the shared assertion once per key.
+* Replay retains the original DER lookup envelope for a second live
+  execution after inference. It still checks authorization and ranking.
+* Indexed additionally reduces all admitted rows to a per-key conflict
+  test. It never caches the authority or the result beyond the batch.
+
+[Witness projection](../database/tools/db/witness.py) implements a
+restricted application of [Gatterbauer, arXiv 2612.50641v1](https://arxiv.org/abs/2612.50641v1),
+sections 2.2 and 3.4–3.6. Equation 7 multiplies counts for conjunction,
+tests absence for negation and squashes logical OR. Equation 11 sums
+over occurrences. Theorem 4 permits a semijoin for existence. Counts
+require the sum of posting length products. A conflict guard needs
+both a positive match and the absence of any different admitted value,
+even beyond the ranked prefix. Preserve multiplicity, ordering, evidence
+identity and revision wherever observable. Never use a presence bit to
+price a materialized join, count rows, vote or select a citation.
+
+The admissible plans use K_BCIR's typed equijoin and cost vector.
+Operation estimates are uncalibrated. Record setup, warm latency,
+throughput, plan disagreement and working set before attempting a native
+lowering. The companion study is in Modular AI under
+`BCIR Model Training/Unicode Language Processing/bcir-semantic-generalization`.
