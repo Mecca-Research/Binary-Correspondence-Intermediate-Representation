@@ -80,7 +80,7 @@ solvers=("exact:bcir_exact_schedule" "csp:bcir_csp_solve" "diff:bcir_diff_bounds
          "movement:bcir_mv_fit bcir_mv_plan bcir_mv_route bcir_mv_spec_digest bcir_mv_transform_of bcir_mv_verify"
          "context_shard:bcir_cs_activation_digest bcir_cs_activation_json bcir_cs_activation_read bcir_cs_catalog_digest bcir_cs_catalog_free bcir_cs_catalog_json bcir_cs_catalog_read bcir_cs_certify bcir_cs_manifest_digest bcir_cs_manifest_json bcir_cs_manifest_read bcir_cs_resolve bcir_cs_verify_payload"
          "uc_compiler:bcir_uc_pages bcir_uc_fit"
-         "asn1_front:bcir_asn1_print_module" "asn1_lower:bcir_asn1_ast_key bcir_asn1_census")
+         "asn1_front:bcir_asn1_print_module" "asn1_lower:bcir_asn1_ast_key bcir_asn1_census bcir_asn1_census_read")
 
 # Builds and runs go through a pool of at most BCIR_SOLVER_JOBS (default 2, the repository's worker cap) at once, each
 # one's output kept apart; every phase reports in the order below once its pool has drained, so the words and the

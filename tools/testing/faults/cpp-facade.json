@@ -1,0 +1,37 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_build_manifest:test_the_cpp_gate_lists_for_each_facade_what_its_header_declares"
+ ],
+ "faults": [
+  {
+   "label": "CF-1 a function that a façade's header declares not in the gate's list for it (as PR #901 was pushed)",
+   "expects": "test_the_cpp_gate_lists_for_each_facade_what_its_header_declares",
+   "path": "tools/cpp/check_solver.sh",
+   "old": "bcir_asn1_ast_key bcir_asn1_census bcir_asn1_census_read\")",
+   "new": "bcir_asn1_ast_key bcir_asn1_census\")"
+  },
+  {
+   "label": "CF-2 a name in the gate's list that no header declares",
+   "expects": "test_the_cpp_gate_lists_for_each_facade_what_its_header_declares",
+   "path": "tools/cpp/check_solver.sh",
+   "old": "\"uc_compiler:bcir_uc_pages bcir_uc_fit\"",
+   "new": "\"uc_compiler:bcir_uc_pages bcir_uc_fit bcir_uc_more\""
+  },
+  {
+   "label": "CF-3 a unit that the gate builds without a list of its façade's functions",
+   "expects": "test_the_cpp_gate_lists_for_each_facade_what_its_header_declares",
+   "path": "tools/cpp/check_solver.sh",
+   "old": "         \"asn1_front:bcir_asn1_print_module\" \"asn1_lower:",
+   "new": "         \"asn1_lower:"
+  },
+  {
+   "label": "CF-4 a declaration of a header under another name than the gate lists",
+   "expects": "test_the_cpp_gate_lists_for_each_facade_what_its_header_declares",
+   "path": "runtime/cpp/bcir_asn1_lower.h",
+   "old": "bcir_af_status bcir_asn1_census_read(const bcir_asn1_module *modules, const unsigned *reads, size_t count,",
+   "new": "bcir_af_status bcir_asn1_census_reads(const bcir_asn1_module *modules, const unsigned *reads, size_t count,"
+  }
+ ]
+}

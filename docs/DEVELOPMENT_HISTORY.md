@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-1S: the gate of the C++ library names the entry that the earlier reading added, and the suite reads its list without a compiler**
+  (`tools/cpp/check_solver.sh`, `runtime/cpp/fuzz_asn1_lower.cpp`; `test_build_manifest.py`; `cpp-facade.json`).
+  - **What was wrong.** The corpus slice gave the C++ lowering a second entry, `bcir_asn1_census_read`, for a module
+    that is read by a form of an earlier edition. The gate of the hosted library holds the library's strong symbols
+    to a list that it has for each façade, and the list did not name the entry. The C runtime job was red on x86-64,
+    on aarch64 and on clang 23, in its last step. Nothing local had said so: the Python suite builds the library for
+    its own tests and never read that list, and I had not run the gate before the push.
+  - **What is built.** The list names the entry. `test_build_manifest` reads the gate's list beside the façades'
+    headers: every function that a header declares is in the list of its unit, the list has no other, and the units
+    that the gate builds are the façades that it lists. It needs no compiler, so the quick tier fails where the gate
+    would. The fuzz target asks the new entry too: without a form it is `bcir_asn1_census`, a form of an earlier
+    edition is read to an end and changes nothing of what X.680 (02/2021) reads, and a read that is none of them is
+    an argument refused.
+  - **Evidence.** The gate's check alone, on the list as it was pushed, differs as CI said, and is the same with
+    the entry named. The whole gate passes on LLVM 23 and on the host's compilers, its replay of the lowering's fuzz
+    target under ASan and UBSan among them. `cpp-facade.json` has four defects of the list, each caught by the test.
+
 - **2027-01-01 — IF-23: RFC 9846's requirements traced to lines and tests, two repaired, and a packet for an outside review**
   (`bcir/tls/engine.py`; `test_tls_traced.py`, `test_tls.py`; `tls-traced.json`;
   `docs/security/TLS13_REVIEW_PACKET.md`).
