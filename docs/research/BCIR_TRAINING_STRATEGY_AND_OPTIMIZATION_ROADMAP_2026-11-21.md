@@ -329,7 +329,7 @@ proposal in BCIR must enforce:
 `BCIR-50M-Study` Exp A demonstrated that a compiled 50-parameter `3→8→2` ReLU full adder achieves
 `65,536/65,536` exact 8-bit arithmetic whereas 1/3 identical Adam controls collapsed to `10.01%`.
 Combined with `wedge-integrated`'s 68-byte C exact KV registry (`1,568/1,568`), this reinforces
-[`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) §2.6 (`SLM-6`):
+[`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) §2.6 (`SLM-6`):
 - Route schema-known exact associations and deterministic arithmetic/logic to **verified symbolic
   engines or compiled exact micro-circuits** behind BCIR's `verify` callback boundary, rather than
   burning neural capacity on tasks where SGD exhibits dead-neuron variance.

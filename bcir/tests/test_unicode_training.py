@@ -115,10 +115,10 @@ def test_native_unicode_requires_an_explicit_bound_backend():
 
 
 def test_host_unicode_only_in_differential():
-    """No module-level allowance: the one named oracle function owns the import."""
+    """No module-level allowance: restrict imports to the rebuild adapter and lab oracle."""
     root = Path(__file__).resolve().parents[2]
     found = []
-    for tree in ("bcir/hosted/training", "training/tools"):
+    for tree in ("bcir/hosted/training", "database", "training/tools"):
         for path in (root / tree).rglob("*.py"):
             module = ast.parse(path.read_bytes(), filename=str(path))
             for node in ast.walk(module):
@@ -147,7 +147,10 @@ def test_host_unicode_only_in_differential():
                         None,
                     )
                     found.append((path.relative_to(root).as_posix(), owner))
-    assert found == [("training/tools/unicode/verify_unicode.py", "_host_ucd")], found
+    expected = [("database/python_ucd.py", "provider")]
+    if (root / "training/tools").is_dir():
+        expected.append(("training/tools/unicode/verify_unicode.py", "_host_ucd"))
+    assert found == expected, found
 
 
 def test_packaged_segmentation():

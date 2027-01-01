@@ -11,7 +11,7 @@
 
 ## 1. Scope & Motivation
 
-This report documents the empirical **Track 1 (SLM-2 through SLM-5)** gate run **strictly before staged `prealign`** (zero curriculum stages, zero SLM-1 control tokens, zero training on `records.der` labels), directly implementing the contracts in [`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) §§2.3–2.10 against BCIR's live modules:
+This report documents the empirical **Track 1 (SLM-2 through SLM-5)** gate run **strictly before staged `prealign`** (zero curriculum stages, zero SLM-1 control tokens, zero training on `records.der` labels), directly implementing the contracts in [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) §§2.3–2.10 against BCIR's live modules:
 
 - **SLM-2 (Legality-First Priced Lookup & `Theta` Coupling):** Append-only extension of `training/tools/plan.py` (`LEGALITY_RULES` + 6 rules: `binding`, `space`, `generation`, `bounds`, `fanout`, `engine`), Q8 `theta_factor(Theta)` scaling via `CostVector.couple` (`bcir/kbcir/cost.py`), and live admission/clock revalidation over `training/tools/db/sources.py` (`Registry`) and `training/tools/catalog.py` before any search backend executes (including `want_text=False`).
 - **SLM-3 (Sharded Exact Q15 Search & Two-Space Fusion):** Multi-shard invocation of C11 `bcir_ai_q15_topk` (`training/tools/bcir_native.py`) across `<= 65,536`-row shards with exact `uint64` tie-breaking merge, two-space `cascade(b=8)` / `sum` fusion, and C11 `bcir_ai_q8_rows_dot_f64` execution for unprotected `require_exact=False` Q8 plans.

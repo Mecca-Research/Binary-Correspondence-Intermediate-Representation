@@ -15,11 +15,11 @@ the line (see [`AGENTS.md`](AGENTS.md) and
   GEM, M5 transduction, ROP/MAP front-ends, lowering (AOT/JIT), telemetry, verifier.
 - **`mlir/`** — the IR law: the TableGen/ODS dialect family, the compiled
   `bcir-opt`, and the IRDL projection. `tools/` holds the validation scripts.
-- **`training/`** — a separate training corpus for humans, agents, and model
-  training; `training/llvm/` holds the LLVM/MLIR/compiler subject. It is
-  not part of the IR and the IR never imports it; the IR's `train` rail reads
-  a pinned selection of it as training data, one way (the one-way corpus law,
-  `AGENTS.md` §2). The naming conventions below are about this corpus.
+- **Database** — [engine and access commands](database/README.md).
+- **Corpus** — [Modular AI coding](https://github.com/Mecca-Research/Modular-AI/tree/main/coding)
+  owns the examples, data, grading and Unicode conformance jobs. The training paths
+  and commands below refer to its assembled CI checkout. Use its assembly script
+  before working on those examples. They are outside the BCIR build gates.
 
 ## Documentation and example naming conventions
 

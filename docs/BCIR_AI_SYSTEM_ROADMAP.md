@@ -1,9 +1,9 @@
 # BCIR AI system: one knowledge plane, its planner, and its processes
 
 > **Status: design (2026-11-08); no AIS slice has landed.** This roadmap defines how the hybrid
-> database ([`training/DATABASE_ROADMAP.md`](../training/DATABASE_ROADMAP.md)), the Unicode 17.0
-> database ([`training/UNICODE_ROADMAP.md`](../training/UNICODE_ROADMAP.md)) and the
-> small-language-model laboratory ([`training/SLM_ROADMAP.md`](../training/SLM_ROADMAP.md)) work
+> database ([`training/DATABASE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/DATABASE_ROADMAP.md)), the Unicode 17.0
+> database ([`training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md)) and the
+> small-language-model laboratory ([`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)) work
 > as one system rather than three. It covers what K_BCIR and GEM+ do in that system, which
 > algorithms it needs beyond those roadmaps and the ML program, and how the system becomes a set of
 > operating-system processes on the kernel's IPC. The processes serve three workloads: building and
@@ -95,39 +95,39 @@
 
 The [installed ASN.1 module](../bcir/asn1/BCIR-Knowledge.asn1) defines a
 bounded `KnowledgeEpochV1` and a detached `EpochCertificateV1`. The
-[scope binding](../bcir/kbcir/knowledge.py) and the [hosted lookup](../training/tools/unicode/LOOKUP.md#knowledge-epochs)
+[scope binding](../bcir/kbcir/knowledge.py) and the [hosted lookup](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#knowledge-epochs)
 share this record. The source registry generation includes policy. A
 second digest binds the selected revisions. The request-specific grant
 is bound separately to the evidence so access by one user never grants
 access to another. A historical proof permits verification only.
 
-The [source registry](../training/TRAINING_LANGREF.md#source-registry)
-supplies an offline input to this design. [Offline RAG](../training/tools/slm/SLM67_RESULTS.md)
+The [source registry](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/TRAINING_LANGREF.md#source-registry)
+supplies an offline input to this design. [Offline RAG](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/SLM67_RESULTS.md)
 now checks captured revisions, byte spans and fresh authority on replay.
-The [UC-9 Greek replay](../training/tools/slm/UC9_RESULTS.md) extends this
-to natural passages and ambiguous queries. [UC-9 Cyrillic](../training/tools/slm/UC9_CYRILLIC.md)
+The [UC-9 Greek replay](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_RESULTS.md) extends this
+to natural passages and ambiguous queries. [UC-9 Cyrillic](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_CYRILLIC.md)
 checks mixed-script lookalikes in identifiers, queries and evidence.
-[Armenian and Georgian](../training/tools/slm/UC9_ARMENIAN_GEORGIAN.md)
-repeat the comparison with two more catalogs. [Hebrew and Arabic](../training/tools/slm/UC9_HEBREW_ARABIC.md)
-add logical RTL citations and display checks. [Syriac](../training/tools/slm/UC9_SYRIAC.md)
-adds word-final Alaph and an eighth binding. [Thaana](../training/tools/slm/UC9_THAANA.md)
+[Armenian and Georgian](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_ARMENIAN_GEORGIAN.md)
+repeat the comparison with two more catalogs. [Hebrew and Arabic](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_HEBREW_ARABIC.md)
+add logical RTL citations and display checks. [Syriac](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_SYRIAC.md)
+adds word-final Alaph and an eighth binding. [Thaana](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_THAANA.md)
 tests logical UTF-8 ranges and access denials across nine bindings.
-[NKo](../training/tools/slm/UC9_NKO.md) checks RTL digits and tone order
-across ten bindings. [Devanagari](../training/tools/slm/UC9_DEVANAGARI.md)
+[NKo](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_NKO.md) checks RTL digits and tone order
+across ten bindings. [Devanagari](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_DEVANAGARI.md)
 checks conjuncts and logical source bytes across eleven bindings.
-[Bengali](../training/tools/slm/UC9_BENGALI.md) checks two-part vowel signs,
-conjuncts and cited spans across twelve bindings. [Gurmukhi](../training/tools/slm/UC9_GURMUKHI.md)
+[Bengali](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_BENGALI.md) checks two-part vowel signs,
+conjuncts and cited spans across twelve bindings. [Gurmukhi](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_GURMUKHI.md)
 tests virama, addak and Punjabi notice updates across thirteen bindings.
-[Gujarati](../training/tools/slm/UC9_GUJARATI.md) tests mark order, conjuncts
-and Gujarati notice updates across fourteen bindings. [Odia](../training/tools/slm/UC9_ODIA.md)
+[Gujarati](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_GUJARATI.md) tests mark order, conjuncts
+and Gujarati notice updates across fourteen bindings. [Odia](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_ODIA.md)
 tests vowel composition, nukta and citations across fifteen bindings.
-[Tamil](../training/tools/slm/UC9_TAMIL.md)
+[Tamil](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TAMIL.md)
 tests split vowels, pulli and original source spans across sixteen bindings.
-[Telugu](../training/tools/slm/UC9_TELUGU.md)
+[Telugu](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TELUGU.md)
 tests split AI, conjuncts and source ranges across seventeen bindings.
-[Kannada](../training/tools/slm/UC9_KANNADA.md) checks recursive OO,
+[Kannada](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_KANNADA.md) checks recursive OO,
 virama and original byte ranges across eighteen profiles.
-[Malayalam](../training/tools/slm/UC9_MALAYALAM.md) repeats the comparison
+[Malayalam](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_MALAYALAM.md) repeats the comparison
 on nineteen profiles and binds two source revisions per profile as well
 as nine training runs.
 
@@ -169,8 +169,8 @@ Training already is (NDT-GEM, PX-2b). The table names the claim family for each 
 | Workload | Claim family | Status |
 |---|---|---|
 | A training step | kernel calls, launches, arena spans | landed (PX-2b) |
-| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | [implemented for hosted Q15](../training/tools/unicode/LOOKUP.md#query-programs) (AIS-2) |
-| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | [AIS-5](../training/tools/slm/UC9_TIBETAN.md) native text and hosted feature alignment |
+| A lookup | `resolve` (predicate → selection), `intersect` (postings), `seek` (sorted index), `topk` (Q15 kernel, masked), `fuse` (shards, two spaces), `fetch` (late materialization) | [implemented for hosted Q15](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#query-programs) (AIS-2) |
+| A text batch | `decode` (UTF-8, bounded), `nfc` (quick-check then full), `segment` (UAX #29), `bpe` (byte_bpe.v2), `features` (character records) | [AIS-5](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TIBETAN.md) native text and hosted feature alignment |
 | An inference request | lookup, prompt assembly, decoder steps (L0) | proposed (AIS-6) |
 | An agent action | retrieve, propose, build, verify, record | proposed (AIS-8) |
 
@@ -187,25 +187,25 @@ plan and row for row (the parity gate, §2 seam 3). What this buys:
 - TMSAO-1/2 certificates on small query plans from the exact solvers (G4, G28);
 - signed plans (G21) for every service request.
 
-The [AIS-2 study](../training/tools/slm/UC9_SINHALA.md) compares 6,720
+The [AIS-2 study](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_SINHALA.md) compares 6,720
 candidates and 984 decisions, then replays 2,560 Sinhala requests over
 twenty profiles. Each program uses the existing dispatch opcode. Exact
 selection and placement certificates apply to the dispatch graph.
 The service signature and co-scheduling goals above remain separate.
 
-The [AIS-3 study](../training/tools/slm/UC9_THAI.md) groups compatible
+The [AIS-3 study](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_THAI.md) groups compatible
 Q15 scans for 2,688 Thai requests under 42 serving epochs. It retains
 each solo receipt and records the shared packed bytes separately. G22
 prices handle reuse from observed replay counts. Live admission and
 independent delivery checks remain mandatory on hits.
 
-The [AIS-4 study](../training/tools/slm/UC9_LAO.md) joins catalog
+The [AIS-4 study](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_LAO.md) joins catalog
 indexes and restricts reader inputs using the subject and relation
-of each ranked fact. Its [next experiments](../training/tools/slm/UC9_LAO.md#next-experiments)
+of each ranked fact. Its [next experiments](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_LAO.md#next-experiments)
 separate syntax supervision, compressed retrieval and review of generated
 records so each change has an independent baseline.
 
-The [AIS-5 study](../training/tools/slm/UC9_TIBETAN.md) decodes borrowed
+The [AIS-5 study](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TIBETAN.md) decodes borrowed
 UTF-8 chunks in C. The result distinguishes original from normalized
 offsets. The caller can retain the original chunks for citations and
 use the existing SLM-1 records for features. The tokenizer may merge
@@ -221,7 +221,7 @@ one, separated from cost:
 | Certificate | Where it comes from | Status |
 |---|---|---|
 | The `SelectionEnvelope` | the ASN.1 rail (`bcir/asn1/manifest.py`) | landed |
-| The `LookupEnvelope` | [SLM-4](../training/tools/unicode/LOOKUP.md#replay) | hosted replay and optional epoch receipt implemented |
+| The `LookupEnvelope` | [SLM-4](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#replay) | hosted replay and optional epoch receipt implemented |
 | The plan statement | `PlanStatementV1`, G21 | landed |
 | The TMSAO certificate | G4 onward | landed |
 | The training ledger's stage records | `TrainingPipelineLedger` | landed |
@@ -295,7 +295,7 @@ Two decisions are measured rather than assumed:
   non-`EXACTNESS` backend the `exactness` rule already fences.
 - **Learned proposers** stay at L2: the reasoning proposer, the code proposer and the routing
   gate. Each is promoted only past a written gate of the kind
-  [`training/LEARNED_EMBEDDING_GATE.md`](../training/LEARNED_EMBEDDING_GATE.md) holds.
+  [`training/LEARNED_EMBEDDING_GATE.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/LEARNED_EMBEDDING_GATE.md) holds.
 
 ## 5. The OS processes, on the kernel's IPC
 
@@ -410,10 +410,10 @@ its parity gate corpus-side.
 |---|---|---|---|
 | **AIS-0** | this design | — | docs governance |
 | **AIS-1** | the knowledge epoch: the record, its binding in every certificate, its declaration in `ExecutionScopeV1`'s `G` component | SLM-4, UC-8 | an epoch-mixed plan is refused; every certificate kind names one epoch; the scope digest moves when the epoch does and only then |
-| **AIS-2** | [hosted lookup implemented](../training/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
-| **AIS-3** | [implemented](../training/tools/unicode/LOOKUP.md#batched-lookup) batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
-| **AIS-4** | [implemented catalog equi-joins](../training/tools/unicode/LOOKUP.md#catalog-joins) (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
-| **AIS-5** | [fused native text pipeline](../training/tools/slm/UC9_TIBETAN.md) (AL3, complete) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
+| **AIS-2** | [hosted lookup implemented](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#query-programs) as a StreamPack program with the query claim family, K_BCIR planning, GEM+ hydration, the oracle and the C twin | SLM-5, AIS-1 | parity with `plan.py` plan for plan and row for row over the plan baseline's requests; TMSAO-1/2 on the small plans the exact solvers reach |
+| **AIS-3** | [implemented](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#batched-lookup) batched multi-query lookup (AL2) and the expected-cost cache (AL4) | AIS-2 | each query's result equals its solo result; the cache never serves another epoch; the admission price reproduces from the recorded profile |
+| **AIS-4** | [implemented catalog equi-joins](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/LOOKUP.md#catalog-joins) (AL1) | AIS-2, UC-3 | join results equal the nested-loop reference; the computed size equals the joined row count on every indexed key; mistyped and cross-generation joins are refused |
+| **AIS-5** | [fused native text pipeline](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_TIBETAN.md) (AL3, complete) | UC-8, SLM-1 | byte-identical to the oracles on `NormalizationTest`, `GraphemeBreakTest` and `WordBreakTest`, and to SLM-1's tokenizer over the corpus; fuzzed under ASan and UBSan at the trust boundary |
 | **AIS-6** | services at rung I1: text, store, train, infer and ledger in one process over RuntimeChannel; the control record's v2 request and completion kinds, on both rails; the pipeline priced as G23/G24 regions | AIS-2, AIS-5 | results identical to the direct calls; every v1 record still decodes byte-identically and every malformed v2 record is refused on both rails; the cycle-time certificate reproduces |
 | **AIS-7** | services at rung I2: separate processes, read-only generation mappings, leased buffers, channel-mode selection (AL5) | AIS-6; DMA's lease laws (driver order 2) | rung I2's comparator (memfd + futex2 + eventfd); zero copies of generation bytes, counted; peer-death and stale-generation semantics |
 | **AIS-8** | the agent loop: verify as a service, `bounded_reasoning_search` over code proposals, the sandbox's bounds | AIS-6, SLM-6 | a candidate failing any verify engine is never accepted, even when a witness gives it the best score; every accepted action names its epoch and certificate |

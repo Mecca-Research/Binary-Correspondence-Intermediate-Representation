@@ -24,7 +24,7 @@ source inclusion. This separation keeps agreement meaningful.
 | `runtime/cpp/` | Narrow C++ orchestration boundary; it does not own legality, planning, or learned policy | `tools/cpp/check_handoff.sh` |
 | `channels/` | Channel/profile inputs and their documentation; modeled channels are labeled as such | oracle and C channel tests |
 | `tools/` | Build, validation, documentation, model-gate, performance, and hardware scripts | called by CI and local runbooks |
-| `training/` | Standalone teaching, evaluation, and model-training corpus, one folder per subject (`llvm/` first); read by the IR's `train` rail as pinned training data and never imported by it (the one-way corpus law, `AGENTS.md` §2) | per-subject curriculum/autograder gates |
+| [database/](../database/README.md) | Database builders, Unicode access and verified storage. [Modular AI coding](https://github.com/Mecca-Research/Modular-AI/tree/main/coding) hosts corpus data and its gates. | Database |
 | `docs/` | Normative references, current state, execution roadmaps, history, and scoped research | generated-status, link, and retired-path checks |
 | `.github/workflows/` | Required host, oracle, C, MLIR, training, and documentation CI jobs | GitHub Actions |
 
