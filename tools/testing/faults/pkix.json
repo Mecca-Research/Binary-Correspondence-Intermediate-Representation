@@ -27,7 +27,11 @@
   "bcir.tests.test_pkix:test_a_reference_name_is_one_and_a_path_has_a_certificate_once",
   "bcir.tests.test_pkix:test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
   "bcir.tests.test_pkix:test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
-  "bcir.tests.test_pkix:test_the_reasons_that_crls_are_of_decide_a_status_between_them"
+  "bcir.tests.test_pkix:test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+  "bcir.tests.test_pkix:test_a_number_of_any_size_is_kept_as_octets_and_compared_as_a_number",
+  "bcir.tests.test_pkix:test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+  "bcir.tests.test_pkix:test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand",
+  "bcir.tests.test_pkix:test_what_does_not_read_is_refused_when_a_certificate_is_read_and_a_path_gives_a_verdict"
  ],
  "faults": [
   {
@@ -375,7 +379,7 @@
   },
   {
    "label": "PP-28 a delta CRL ignored rather than failed closed",
-   "old": "    if any(c.delta for c in candidates) or (x509.FRESHEST_CRL in cert.extensions):\n",
+   "old": "    if any(c.delta for c in candidates):\n",
    "new": "    if False:\n",
    "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
    "path": "bcir/pkix/path.py"
@@ -818,8 +822,8 @@
    "label": "PP-77 a name relative to several CRL issuers",
    "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
    "path": "bcir/pkix/x509.py",
-   "old": "            elif len(issuers) > 1:\n",
-   "new": "            elif False:\n"
+   "old": "            if kind != \"fullName\" and len(issuers) > 1:\n",
+   "new": "            if False:\n"
   },
   {
    "label": "PP-78 a path length without keyCertSign",
@@ -972,8 +976,8 @@
    "label": "PP-99 the point that the issuer's name is forgotten beside others",
    "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
    "path": "bcir/pkix/path.py",
-   "old": "    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp:\n",
-   "new": "    points = points if not cert.crl_distribution_points else []\n    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp:\n"
+   "old": "    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp and \"cRLIssuer\" not in dp:\n",
+   "new": "    points = points if not cert.crl_distribution_points else []\n    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp and \"cRLIssuer\" not in dp:\n"
   },
   {
    "label": "PP-100 the reasons of a point and of its CRL added",
@@ -1023,6 +1027,111 @@
    "path": "bcir/pkix/path.py",
    "old": "    if len({cert.der for cert in path}) != n:\n",
    "new": "    if False:\n"
+  },
+  {
+   "label": "PP-107 a name of a form that is not read kept as the text of its numbers",
+   "old": "    return GeneralName(kind, encode_tlv(modules.type_(IMPLICIT, \"GeneralName\").encode(value)))\n",
+   "new": "    return GeneralName(kind, repr(inner))\n",
+   "expects": "test_a_number_of_any_size_is_kept_as_octets_and_compared_as_a_number",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-108 two keys compared by the text of their numbers",
+   "old": "        and (cert.key.kind, cert.key.key) == (issuer_key.kind, issuer_key.key)\n",
+   "new": "        and (cert.key.kind, repr(cert.key.key)) == (issuer_key.kind, repr(issuer_key.key))\n",
+   "expects": "test_a_number_of_any_size_is_kept_as_octets_and_compared_as_a_number",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-109 a verdict remembered by the text of a key",
+   "old": "        cache_key = (key.key, key.kind, key.name, key.pss, alg_id, message, signature)\n",
+   "new": "        cache_key = (repr(key.key), key.kind, key.name, key.pss, alg_id, message, signature)\n",
+   "expects": "test_a_number_of_any_size_is_kept_as_octets_and_compared_as_a_number",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-110 a trailerField of 1 that is written refused",
+   "old": "            written = bool(node.children) and encode_tlv(node.children[-1]) == _TRAILER_WRITTEN\n",
+   "new": "            written = False\n",
+   "expects": "test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-111 any last field of the parameters taken for a written trailerField",
+   "old": "            written = bool(node.children) and encode_tlv(node.children[-1]) == _TRAILER_WRITTEN\n",
+   "new": "            written = bool(node.children)\n",
+   "expects": "test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-112 absent parameters of a PKCS #1 v1.5 signature refused",
+   "old": "        if alg.parameters not in (None, NULL):\n",
+   "new": "        if alg.parameters != NULL:\n",
+   "expects": "test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-113 any parameters of a PKCS #1 v1.5 signature taken",
+   "old": "        if alg.parameters not in (None, NULL):\n",
+   "new": "        if False:\n",
+   "expects": "test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-114 a question about a digest answered by a refusal",
+   "old": "    except PkixError:  # parameters that are none name no digest\n",
+   "new": "    except ZeroDivisionError:\n",
+   "expects": "test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-115 a certificate refused for saying where a delta CRL is",
+   "old": "    if any(c.delta for c in candidates):\n",
+   "new": "    if any(c.delta for c in candidates) or (x509.FRESHEST_CRL in cert.extensions):\n",
+   "expects": "test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-116 a certificate refused for naming the issuer of an indirect CRL",
+   "old": "    if any(crl.issuer.matches(issuer_name) for crl in inputs.crls for issuer_name in named):\n",
+   "new": "    if named:\n",
+   "expects": "test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-117 an indirect CRL that is at hand passed over",
+   "old": "    if any(crl.issuer.matches(issuer_name) for crl in inputs.crls for issuer_name in named):\n",
+   "new": "    if False:\n",
+   "expects": "test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-118 the point of an indirect CRL taken for one of the issuer's",
+   "old": "        if \"distributionPoint\" in dp and \"cRLIssuer\" not in dp:\n",
+   "new": "        if \"distributionPoint\" in dp:\n",
+   "expects": "test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-119 a relative name of a distribution point read while a path is validated",
+   "old": "            elif kind == \"nameRelativeToCRLIssuer\":\n                _name((\"rdnSequence\", [inner]))  # read here, not while a path is validated\n",
+   "new": "",
+   "expects": "test_what_does_not_read_is_refused_when_a_certificate_is_read_and_a_path_gives_a_verdict",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-120 a refusal of a value met on a path leaves the validation",
+   "old": "    except PkixError as exc:\n        # of a name or a value that is read only here: a verdict, as every other refusal\n",
+   "new": "    except ZeroDivisionError as exc:\n",
+   "expects": "test_what_does_not_read_is_refused_when_a_certificate_is_read_and_a_path_gives_a_verdict",
+   "path": "bcir/pkix/path.py"
+  },
+  {
+   "label": "PP-121 a code that is no verdict's given as one",
+   "old": "        code = exc.code if exc.code in CODES else \"profile\"\n",
+   "new": "        code = exc.code\n",
+   "expects": "test_what_does_not_read_is_refused_when_a_certificate_is_read_and_a_path_gives_a_verdict",
+   "path": "bcir/pkix/path.py"
   }
  ]
 }

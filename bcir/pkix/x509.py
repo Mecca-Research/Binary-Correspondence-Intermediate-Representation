@@ -23,7 +23,7 @@ import stringprep
 import unicodedata
 
 from bcir.asn1.codec import Strictness
-from bcir.asn1.tlv import decode_one, encode_tlv
+from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
 from bcir.crypto.policy import CURVES, MLDSA_SIZES
 from bcir.crypto.provider import RsaPublicKey
 from bcir.pkix import modules
@@ -308,7 +308,8 @@ def _general_name(value) -> GeneralName:
         return GeneralName(kind, oid(inner))
     if kind == "otherName":
         return GeneralName(kind, (oid(inner["type-id"]), bytes(inner["value"])))
-    return GeneralName(kind, repr(inner))
+    # a form that nothing here reads (an x400Address, an ediPartyName): its octets, and no text of its numbers
+    return GeneralName(kind, encode_tlv(modules.type_(IMPLICIT, "GeneralName").encode(value)))
 
 
 def _general_names(values, what: str) -> tuple[GeneralName, ...]:
@@ -547,9 +548,32 @@ class Signature:
     name: str | None = None
 
 
+#: `trailerField [3] 1`, which DER leaves out and RFC 4055 §3.1 has a validator recognize where it is written.
+_TRAILER_WRITTEN = bytes.fromhex("a303020101")
+
+
+def _pss_params(parameters: bytes):
+    """RSASSA-PSS-params in DER, and with their trailerField of 1 written: "Implementations that perform signature
+    validation MUST recognize both a present trailerField field with value 1 and an absent trailerField field" (RFC 4055
+    §3.1)."""
+    what = "RSASSA-PSS-params"
+    try:
+        return _der((PSS_MODULE, what), parameters, what)[1]
+    except PkixError as refusal:
+        try:
+            node = decode_one(bytes(parameters))
+            written = bool(node.children) and encode_tlv(node.children[-1]) == _TRAILER_WRITTEN
+        except Exception:  # no TLV at all: the refusal above says so (L1)
+            written = False
+        if not written:
+            raise refusal from None
+        without = encode_tlv(Tlv(node.tag, children=node.children[:-1]))
+        return _der((PSS_MODULE, what), without, what)[1]
+
+
 def _pss(parameters: bytes) -> tuple[str, int]:
     """The digest and the salt length of RSASSA-PSS-params (RFC 4055 §3.1), a signature's or a key's."""
-    params = _der((PSS_MODULE, "RSASSA-PSS-params"), parameters, "RSASSA-PSS-params")[1]
+    params = _pss_params(parameters)
     digest = _HASH_OIDS.get(oid(params.get("hashAlgorithm", {}).get("algorithm", _SHA1)))
     mgf = params.get("maskGenAlgorithm")
     mgf_hash = None
@@ -569,16 +593,21 @@ def deprecated_digest(alg: AlgorithmId) -> str | None:
         return _DEPRECATED.get(alg.oid)
     if alg.parameters is None:
         return None
-    params = _der((PSS_MODULE, "RSASSA-PSS-params"), alg.parameters, "RSASSA-PSS-params")[1]
+    try:
+        params = _pss_params(alg.parameters)
+    except PkixError:  # parameters that are none name no digest
+        return None
     named = oid(params.get("hashAlgorithm", {}).get("algorithm", _SHA1))
     return {".".join(map(str, _SHA1)): "sha1", _MD5: "md5"}.get(named)
 
 
 def signature_algorithm(alg: AlgorithmId) -> Signature:
     if alg.oid in _RSA_PKCS1:
-        if alg.parameters != NULL:
+        if alg.parameters not in (None, NULL):
+            # RFC 4055 §5: "MUST accept the parameters being absent as well as present"
             raise PkixError(
-                "profile", "an RSA PKCS #1 v1.5 signature's parameters are NULL (RFC 4055 §5)"
+                "profile",
+                "an RSA PKCS #1 v1.5 signature's parameters are NULL or absent (RFC 4055 §5)",
             )
         return Signature("rsa-pkcs1", _RSA_PKCS1[alg.oid])
     if alg.oid in _ECDSA:
@@ -1146,7 +1175,9 @@ def _distribution_points(der: bytes, what: str) -> tuple:
             kind, inner = point["distributionPoint"]
             if kind == "fullName":
                 _general_names(inner, "a distribution point's fullName")
-            elif len(issuers) > 1:
+            elif kind == "nameRelativeToCRLIssuer":
+                _name(("rdnSequence", [inner]))  # read here, not while a path is validated
+            if kind != "fullName" and len(issuers) > 1:
                 raise PkixError(
                     "profile",
                     f"{what}: a name relative to the CRL issuer beside more than one cRLIssuer (§4.2.1.13)",

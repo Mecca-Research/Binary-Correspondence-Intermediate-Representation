@@ -1595,3 +1595,158 @@ def test_a_reference_name_is_one_and_a_path_has_a_certificate_once():
     unsigned = ({"algorithm": _oid("1.3.6.1.5.5.7.6.36")}, lambda tbs: b"")
     target = x509.read_certificate(make("leaf", "ica", "leaf", "ica", signed=unsigned))
     assert _verify(target, [ica], [root]).code == "unsupported"
+
+
+def _long(tag: int, body: bytes) -> bytes:
+    """A TLV in DER, its length in the long form where it has to be."""
+    n = len(body)
+    size = n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([tag]) + (bytes([n]) if n < 128 else bytes([0x80 | len(size)]) + size) + body
+
+
+def test_a_number_of_any_size_is_kept_as_octets_and_compared_as_a_number():
+    """Nothing of a certificate is kept, or compared, as the decimal text of a number: CPython refuses the text of one of
+    more than 4300 digits, and a refusal of that kind is nobody's verdict on a certificate."""
+    # a name of a form that nothing here reads (an x400Address), with an attribute type of 15,207 bits
+    attribute = _long(0x30, _long(0x80, b"\x7f" + b"\xff" * 1900) + _long(0xA1, b"\x05\x00"))
+    x400 = _long(0xA3, _long(0x30, b"") + _long(0x31, attribute))
+    names = _long(0x30, _long(0x82, b"server.example") + x400)
+    san = _ext("2.5.29.17", False, None, None, raw=names)
+    cert = x509.read_certificate(make("any", "body", "x", "y", extensions=[san]))
+    assert [(n.kind, n.value) for n in cert.subject_alt_names] == [
+        ("dNSName", "server.example"),
+        ("x400Address", x400),
+    ]
+    # a key of 16,384 bits, in a certificate that takes an anchor's name: compared with the anchor's as a number
+    big = spki("rsa", modulus=(1 << 16383) + 1)
+    root = x509.read_certificate(make("root", "root", "root", "root", ca=True))
+    taken = x509.read_certificate(make("root", "root", "evil", "evil", aki=False, spki=big))
+    assert path._self_signed(taken, taken.key) and not path._self_signed(taken, root.key)
+    refused = _verify(taken, [], [root])
+    assert refused.code == "profile" and "authorityKeyIdentifier" in refused.detail
+    # and it is what a verdict is remembered by
+    verifier = path.Verifier(PROVIDERS)
+    alg = x509.AlgorithmId("1.2.840.113549.1.1.11", x509.NULL)
+    first = verifier.check(taken.key, alg, b"message", bytes(2048))
+    assert verifier.check(taken.key, alg, b"message", bytes(2048)) == first and verifier.calls == 1
+    other = dataclasses.replace(
+        taken.key, key=dataclasses.replace(taken.key.key, n=taken.key.key.n + 2)
+    )
+    verifier.check(other, alg, b"message", bytes(2048))
+    assert verifier.calls == 2
+
+
+def test_rsassa_pss_parameters_and_absent_ones_are_read_as_rfc_4055_asks():
+    """RFC 4055 §3.1: a trailerField of 1 is recognized where it is written, though DER leaves it out; §5: the parameters
+    of a PKCS #1 v1.5 signature are NULL or absent. Nothing else that is not DER is taken for them."""
+    plain = pss_params()
+    body = plain[2:]
+    assert plain[0] == 0x30 and plain[1] == len(body) < 100
+
+    def with_(trailer: str) -> bytes:
+        more = bytes.fromhex(trailer)
+        return b"\x30" + bytes([len(body) + len(more)]) + body + more
+
+    assert x509._pss(with_("a303020101")) == x509._pss(plain) == ("sha256", 32)
+    key = x509.AlgorithmId(x509.RSASSA_PSS, with_("a303020101"))
+    assert x509.signature_algorithm(key) == x509.signature_algorithm(
+        x509.AlgorithmId(x509.RSASSA_PSS, plain)
+    )
+    for trailer in ("a303020102", "a30402020001", "a303020101a303020101", "a303020101" + "0500"):
+        assert _code(x509._pss, with_(trailer)) in ("der", "unsupported"), trailer
+    # the default salt written, which DER leaves out as well, and which nothing says to take
+    sha1 = pss_params("sha1", 20)
+    assert (
+        _code(x509._pss, sha1[:1] + bytes([sha1[1] + 5]) + sha1[2:] + bytes.fromhex("a203020114"))
+        == "der"
+    )
+    # parameters that are none name no digest, and a question about them is no refusal
+    for junk in (b"\x02\x01\x01", b"\x30\x03\x05\x00\x00", b""):
+        assert x509.deprecated_digest(x509.AlgorithmId(x509.RSASSA_PSS, junk)) is None
+        assert _code(x509.signature_algorithm, x509.AlgorithmId(x509.RSASSA_PSS, junk)) != "ok"
+    assert x509.deprecated_digest(x509.AlgorithmId(x509.RSASSA_PSS, sha1)) == "sha1"
+    assert x509.deprecated_digest(x509.AlgorithmId(x509.RSASSA_PSS, with_("a303020101"))) is None
+    for oid_text in ("1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13"):
+        absent = x509.signature_algorithm(x509.AlgorithmId(oid_text, None))
+        assert absent == x509.signature_algorithm(x509.AlgorithmId(oid_text, x509.NULL))
+        assert (
+            _code(x509.signature_algorithm, x509.AlgorithmId(oid_text, b"\x02\x01\x00"))
+            == "profile"
+        )
+
+
+def test_what_a_certificate_says_of_other_crls_refuses_nothing_while_none_is_at_hand():
+    """§6.3.3: freshestCRL, and a distribution point's cRLIssuer, say where a delta CRL or an indirect one may be found.
+    Such a CRL is not combined here, so one that is at hand leaves the status unknown; that a certificate names one
+    does not."""
+    fresh = _raw(
+        "2.5.29.46", False, _points({"distributionPoint": _at("http://c.example/d")}).hex()
+    )
+    point = {
+        "distributionPoint": _at("http://c.example/i"),
+        "cRLIssuer": [("directoryName", _name("other"))],
+    }
+    indirect = _raw("2.5.29.31", False, _points(point).hex())
+    clean = (_crl("root", "root"), _crl("ica", "ica"))
+    delta = {
+        "extnID": _oid("2.5.29.27"),
+        "critical": True,
+        "extnValue": _tlv(IMPLICIT, "CRLNumber", 1),
+    }
+    for ext, beside in (
+        (fresh, _crl("ica", "ica", extra=[delta])),
+        (indirect, _crl("other", "other")),
+    ):
+        root, ica, leaf = chain(leaf_ext=[ext])
+        assert _verify(leaf, [ica], [root], revocation="available").valid
+        assert _verify(leaf, [ica], [root], revocation="required").code == "revocation-unknown"
+        for mode in ("available", "required"):
+            assert _verify(leaf, [ica], [root], revocation=mode, crls=clean).valid, mode
+            got = _verify(leaf, [ica], [root], revocation=mode, crls=(*clean, beside))
+            assert got.code == "revocation-unknown", mode
+        revoked = (clean[0], _crl("ica", "ica", revoked=[7]))
+        assert _verify(leaf, [ica], [root], revocation="available", crls=revoked).code == "revoked"
+    # the point that names another issuer is none that a CRL of the certificate's issuer may be of
+    root, ica, leaf = chain(leaf_ext=[indirect])
+    at_point = _crl("ica", "ica", extra=[_idp(distributionPoint=_at("http://c.example/i"))])
+    got = _verify(leaf, [ica], [root], revocation="required", crls=(clean[0], at_point))
+    assert got.code == "revocation-unknown"
+    # a CRL of another issuer that no point of the certificate names is nothing to it
+    root, ica, leaf = chain(leaf_ext=[fresh])
+    assert _verify(
+        leaf, [ica], [root], revocation="required", crls=(*clean, _crl("other", "other"))
+    ).valid
+
+
+def test_what_does_not_read_is_refused_when_a_certificate_is_read_and_a_path_gives_a_verdict():
+    """A name that a distribution point gives relative to the CRL's issuer is read with the certificate, as its other
+    names are; and whatever a validation meets, its answer is a verdict with a code."""
+    at = [{"type": Oid((2, 5, 4, 3)), "value": b"\x13\x03a@b"}]  # a PrintableString with an '@'
+    point = {"distributionPoint": ("nameRelativeToCRLIssuer", at)}
+    ext = _raw("2.5.29.31", False, _points(point).hex())
+    assert (
+        _code(x509.read_certificate, make("leaf", "root", "leaf", "root", extensions=[ext]))
+        == "der"
+    )
+    good = [{"type": Oid((2, 5, 4, 3)), "value": _utf8("crl 1")}]
+    ext = _raw(
+        "2.5.29.31", False, _points({"distributionPoint": ("nameRelativeToCRLIssuer", good)}).hex()
+    )
+    root, ica, leaf = chain(leaf_ext=[ext])
+    assert _verify(leaf, [ica], [root], revocation="available").valid
+    meets = path._validate
+    try:
+        for code, told in (
+            ("der", "profile"),
+            ("unsupported", "unsupported"),
+            ("profile", "profile"),
+        ):
+
+            def refuses(*_, code=code):
+                raise PkixError(code, "met on the way")
+
+            path._validate = refuses
+            got = path.validate([ica, leaf], root, path.Inputs(NOW), path.Verifier(PROVIDERS))
+            assert (got.valid, got.code, got.detail) == (False, told, "met on the way"), code
+    finally:
+        path._validate = meets

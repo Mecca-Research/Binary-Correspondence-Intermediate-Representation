@@ -14,7 +14,13 @@
   "bcir.tests.test_http:test_how_a_body_is_framed_is_not_the_callers_to_say",
   "bcir.tests.test_transport:test_a_tls_connection_ends_as_its_peer_says",
   "bcir.tests.test_transport:test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
-  "bcir.tests.test_http:test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar"
+  "bcir.tests.test_http:test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+  "bcir.tests.test_http:test_what_was_whole_before_a_refusal_is_given_first",
+  "bcir.tests.test_http:test_an_interim_response_is_not_its_requests_answer",
+  "bcir.tests.test_transport:test_the_requests_before_a_refused_one_have_their_answers",
+  "bcir.tests.test_transport:test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole",
+  "bcir.tests.test_transport:test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile",
+  "bcir.tests.test_transport:test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words"
  ],
  "faults": [
   {
@@ -131,8 +137,8 @@
   },
   {
    "label": "HT-18 a response to HEAD with a body",
-   "old": "            if method == \"HEAD\" or m.status < 200 or m.status in (204, 304):\n",
-   "new": "            if m.status < 200 or m.status in (204, 304):\n",
+   "old": "            if method == \"HEAD\" or m.status in (204, 304):\n",
+   "new": "            if m.status in (204, 304):\n",
    "expects": "test_responses_are_framed_by_their_request_and_status",
    "path": "bcir/net/http.py"
   },
@@ -278,8 +284,8 @@
   },
   {
    "label": "TR-3 a refused request not answered",
-   "old": "                stream.write(\n                    http.response(\n",
-   "new": "                (\n                    http.response(\n",
+   "old": "    def refused(exc: http.HttpError) -> dict:\n        stream.write(\n",
+   "new": "    def refused(exc: http.HttpError) -> dict:\n        (\n",
    "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
    "path": "bcir/hosted/net/transport.py"
   },
@@ -292,15 +298,15 @@
   },
   {
    "label": "TR-5 a request to close kept open",
-   "old": "                last = not message.keep_alive or served + 1 >= max_requests\n",
-   "new": "                last = served + 1 >= max_requests\n",
+   "old": "                asked = not message.keep_alive\n",
+   "new": "                asked = False\n",
    "expects": "test_http_is_served_and_asked_for_over_tcp_and_tls",
    "path": "bcir/hosted/net/transport.py"
   },
   {
    "label": "TR-6 a reset read as another failure",
-   "old": "            if _reset(exc):\n                raise PeerReset(str(exc)) from None\n            raise TransportError(str(exc)) from None\n\n    def write",
-   "new": "            raise TransportError(str(exc)) from None\n\n    def write",
+   "old": "            if _reset(exc):\n                raise PeerReset(str(exc)) from None\n            raise TransportError(str(exc)) from None\n        if not data:\n",
+   "new": "            raise TransportError(str(exc)) from None\n        if not data:\n",
    "expects": "test_split_io_deadlines_and_resets_are_each_a_structured_ending",
    "path": "bcir/hosted/net/transport.py"
   },
@@ -439,7 +445,7 @@
   },
   {
    "label": "TR-10 a TLS stream cut off read as the end of the data",
-   "old": "            self.broken = Truncated(\"the transport ended without a close_notify\")\n",
+   "old": "                self.broken = Truncated(\"the transport ended without a close_notify\")\n",
    "new": "",
    "expects": "test_a_tls_connection_ends_as_its_peer_says",
    "path": "bcir/hosted/net/transport.py"
@@ -488,8 +494,8 @@
   },
   {
    "label": "TR-17 a refusal hidden by the transport that cannot take its alert",
-   "old": "            except TransportError:\n                pass  # the refusal is what went wrong\n",
-   "new": "            except ZeroDivisionError:\n                pass\n",
+   "old": "            if not isinstance(self.broken, TlsError):\n                raise  # else the refusal is what went wrong\n",
+   "new": "            if True:\n                raise\n",
    "expects": "test_a_tls_connection_ends_as_its_peer_says",
    "path": "bcir/hosted/net/transport.py"
   },
@@ -588,8 +594,8 @@
    "label": "HT-57 a 2xx to CONNECT is read by its length",
    "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
    "path": "bcir/net/http.py",
-   "old": "            if method == \"CONNECT\" and 200 <= m.status < 300:\n",
-   "new": "            if False:\n"
+   "old": "            if (method == \"CONNECT\" and 200 <= m.status < 300) or m.status == 101:\n",
+   "new": "            if m.status == 101:\n"
   },
   {
    "label": "HT-58 a tunnel read on as messages",
@@ -625,6 +631,195 @@
    "path": "bcir/net/http.py",
    "old": "        if self.method == \"CONNECT\":\n            return self.target\n",
    "new": ""
+  },
+  {
+   "label": "HT-63 the messages before a refusal lost with it",
+   "old": "            self.refusal = exc\n            if not out:\n                raise\n",
+   "new": "            self.refusal = exc\n            raise\n",
+   "expects": "test_what_was_whole_before_a_refusal_is_given_first",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-64 a refusal raised once, and the reading goes on",
+   "old": "        if self.refusal is not None:\n            raise self.refusal\n        self.buffer += data\n",
+   "new": "        self.buffer += data\n",
+   "expects": "test_what_was_whole_before_a_refusal_is_given_first",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-65 a refusal forgotten when the peer closes",
+   "old": "        if self.refusal is not None:\n            raise self.refusal\n        self.closed = True\n",
+   "new": "        self.closed = True\n",
+   "expects": "test_what_was_whole_before_a_refusal_is_given_first",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-66 an interim response taken for its request's answer",
+   "old": "            if m.interim:\n",
+   "new": "            if False:\n",
+   "expects": "test_an_interim_response_is_not_its_requests_answer",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-67 interim responses without a bound",
+   "old": "                if self.interims > self.limits.interim:\n",
+   "new": "                if False:\n",
+   "expects": "test_an_interim_response_is_not_its_requests_answer",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-68 the interim responses of one request counted against the next",
+   "old": "            self.interims = 0\n            method = self.methods.pop(0) if self.methods else None\n",
+   "new": "            method = self.methods.pop(0) if self.methods else None\n",
+   "expects": "test_an_interim_response_is_not_its_requests_answer",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-69 a 101 read as an interim response",
+   "old": "        return self.status is not None and 100 <= self.status < 200 and self.status != 101\n",
+   "new": "        return self.status is not None and 100 <= self.status < 200\n",
+   "expects": "test_an_interim_response_is_not_its_requests_answer",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-70 what follows a 101 read as a message",
+   "old": "            if (method == \"CONNECT\" and 200 <= m.status < 300) or m.status == 101:\n",
+   "new": "            if method == \"CONNECT\" and 200 <= m.status < 300:\n",
+   "expects": "test_an_interim_response_is_not_its_requests_answer",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "TR-24 a refusal behind requests that were whole not answered",
+   "old": "            if reader.refusal is not None:\n                return refused(reader.refusal)\n",
+   "new": "",
+   "expects": "test_the_requests_before_a_refused_one_have_their_answers",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-25 the bound on a connection's requests told as a request to close",
+   "old": "                    return {\"served\": served, \"ended\": \"close asked\" if asked else \"bound\"}\n",
+   "new": "                    return {\"served\": served, \"ended\": \"close asked\"}\n",
+   "expects": "test_the_requests_before_a_refused_one_have_their_answers",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-26 an interim response returned as the answer",
+   "old": "        out.extend(m for m in (reader.feed(data) if data else reader.close()) if not m.interim)\n",
+   "new": "        out.extend(reader.feed(data) if data else reader.close())\n",
+   "expects": "test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-27 the answers that were whole lost with the connection",
+   "old": "    except (TransportError, TlsError, http.HttpError) as exc:\n        exc.responses = out\n        raise\n",
+   "new": "    except (TransportError, TlsError, http.HttpError):\n        raise\n",
+   "expects": "test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-28 requests written to a server that has gone",
+   "old": "            if ended:\n                break\n            reader.expect(method)\n",
+   "new": "            reader.expect(method)\n",
+   "expects": "test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-29 every request written before anything is read",
+   "old": "            stream.write(http.request(method, target, headers, body), arrived)\n",
+   "new": "            stream.write(http.request(method, target, headers, body))\n",
+   "expects": "test_an_exchange_takes_the_final_responses_and_keeps_what_was_whole",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-30 a write that reads nothing meanwhile",
+   "old": "            if reading is not None and not self.ended:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-31 a write held to one deadline for the whole of it",
+   "old": "            return self.sock.send(view)\n",
+   "new": "            self.sock.sendall(view)\n            return len(view)\n",
+   "expects": "test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-32 what a reader returns is not written",
+   "old": "                    more += reading(self.read()) or b\"\"\n",
+   "new": "                    reading(self.read())\n",
+   "expects": "test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-33 the peer's end read again while a write goes on",
+   "old": "        if not data:\n            self.ended = True\n        return data\n",
+   "new": "        return data\n",
+   "expects": "test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-34 the data before a refusal lost",
+   "old": "            new = self.conn.receive(b\"\")  # what came before the refusal\n",
+   "new": "            new = []\n",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-35 a write behind one that was given up",
+   "old": "        if self.cut is not None:\n            raise self.cut\n",
+   "new": "",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-36 a reader's failure within a write leaves the stream to be written",
+   "old": "            self.cut = TransportError(f\"a write was given up: {type(exc).__name__}\")\n",
+   "new": "            pass\n",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-37 a handshake given up in silence",
+   "old": "            try:\n                self.conn.close()\n                self._flush()\n            except (TransportError, TlsError):\n                pass  # what ended the handshake is what went wrong\n            raise\n",
+   "new": "            raise\n",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-38 the peer's close_notify within a write not told to the reader",
+   "old": "                if self.broken is None:\n                    reading(b\"\")  # its close_notify: it sends no more\n",
+   "new": "",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-39 a transport that has gone written to",
+   "old": "                if isinstance(self.broken, Ended):\n                    raise self.broken  # the peer is gone: nothing more is written\n",
+   "new": "",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-40 what the engine answers within a write is lost",
+   "old": "            # what the engine answers, or its alert, goes behind what is being written\n            return self.conn.data_to_send()\n",
+   "new": "            self.conn.data_to_send()\n            return b\"\"\n",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "TR-41 a transport's end within a write taken for the end of the data",
+   "old": "            if not self.eof:\n                self.eof = True\n                self.broken = Truncated",
+   "new": "            if not self.eof:\n                self.eof = True\n                self.broken = None and Truncated",
+   "expects": "test_a_tls_stream_gives_what_came_before_its_end_and_ends_in_words",
+   "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "HT-71 a status that a request is refused with has no words",
+   "old": "    414: \"URI Too Long\",\n",
+   "new": "",
+   "expects": "test_the_requests_before_a_refused_one_have_their_answers",
+   "path": "bcir/net/http.py"
   }
  ]
 }

@@ -522,6 +522,23 @@ def test_a_key_is_for_what_its_certificate_says():
     ):
         holder = _holder("RSA", usage)
         assert _refused(enveloped.make, CONTENT, [holder], _every()) == verdict, usage
+    # a key that is certified for RSASSA-PSS alone transports no key (RFC 4055 §1.2): what is not made for it is not
+    # opened with it either
+    from bcir.tests.test_pkix import make, pss_params, spki
+
+    certificate, key = _rsa()
+    modulus = certificate.key.key.n
+    plain = x509.read_certificate(
+        make("r", "r", "r", "r", spki=spki("rsa", None, modulus), ku="101")
+    )
+    alone = make("r", "r", "r", "r", spki=spki("rsa-pss", pss_params(), modulus), ku="101")
+    alone = x509.read_certificate(alone)
+    message = enveloped.make(CONTENT, [enveloped.KeyTransport(plain)], _every())
+    assert _open(message, enveloped.KeyTransport(plain, key)).content == CONTENT
+    assert (
+        _refused(enveloped.make, CONTENT, [enveloped.KeyTransport(alone)], _every()) == "recipient"
+    )
+    assert _refusal(message, enveloped.KeyTransport(alone, key)) == "recipient"
 
 
 def test_a_tag_is_as_long_as_the_parameters_say():

@@ -377,11 +377,13 @@ def test_each_message_takes_its_extensions_in_their_bounds():
     }
     table = {int(row.split()[0]): set(row.split()[1:]) for row in _TABLE.split(";")}
     assert table == wire.WHERE
-    versions = (wire.SUPPORTED_VERSIONS, b"\x03\x04")  # without it a ServerHello is TLS 1.2's
+    versions = (wire.SUPPORTED_VERSIONS, b"\x03\x04")  # without it a hello is TLS 1.2's
+    offered = (wire.SUPPORTED_VERSIONS, b"\x02\x03\x04")
     for message, read in readers.items():
-        hello = {"CH": [(0xFFAA, b"pad")], "SH": [versions], "HRR": [versions]}.get(message, [])
+        hello = {"CH": [offered], "SH": [versions], "HRR": [versions]}.get(message, [])
         for kind in (*range(60), 0xFF01):
-            data = {wire.SUPPORTED_VERSIONS: versions[1]}.get(kind, b"")
+            said = (offered if message == "CH" else versions)[1]
+            data = {wire.SUPPORTED_VERSIONS: said}.get(kind, b"")
             exts = [*(e for e in hello if e[0] != kind), (kind, data)]
             told = "accepted" if message in table.get(kind, {message}) else "illegal_parameter"
             assert read(wire.write_extensions(exts, 0, 65535)) == told, (message, kind)
@@ -392,12 +394,23 @@ def test_each_message_takes_its_extensions_in_their_bounds():
     for message in ("EE", "CR", "CT", "NST"):
         assert readers[message](b"\x00\x00") == readers[message](unknown(0)) == "accepted", message
         assert readers[message](b"") == readers[message](b"\x00\x01") == "decode_error", message
-    assert [client_hello(unknown(n)) for n in (3, 2, 0)] == ["accepted", *["decode_error"] * 2]
-    assert client_hello(b"\x00\x00") == "decode_error"
+    few = lambda size: wire.write_extensions([(wire.SUPPORTED_VERSIONS, bytes(size))], 0, 65535)  # noqa: E731
+    assert [client_hello(few(n)) for n in (3, 2, 0)] == ["accepted", *["decode_error"] * 2]
+    # one without supported_versions is an earlier version's, whatever its extensions are and however few (§4.2.2,
+    # §E.2): the version is decided before any bound or table of TLS 1.3 is applied
+    for earlier in (b"\x00\x00", unknown(0), unknown(2), unknown(3), unknown(300)):
+        assert client_hello(earlier) == "protocol_version", earlier[:8]
+    assert (
+        client_hello(wire.write_extensions([(0xFF01, b"\x00")] * 2, 0, 65535)) == "protocol_version"
+    )
     assert server_hello(b"\x00\x05\x00\x2b\x00\x01\x03") == "decode_error"
     # the most: 2^16 - 1 of each
-    for message in ("CH", "EE", "CR", "CT", "NST"):
+    for message in ("EE", "CR", "CT", "NST"):
         assert readers[message](unknown(65535 - 4)) == "accepted", message
+    assert (
+        client_hello(wire.write_extensions([offered, (0xFFAA, bytes(65535 - 7 - 4))], 0, 65535))
+        == "accepted"
+    )
     full = wire.write_extensions([versions, (0xFFAA, bytes(65535 - 6 - 4))], 0, 65535)
     assert server_hello(full) == "accepted"
     assert server_hello(b"\x00\x00") == "protocol_version"  # TLS 1.2's, see below
@@ -1286,7 +1299,7 @@ def test_a_failed_connection_keeps_no_secret_and_no_ticket():
     assert len(store) == len(held) == 2 and all(t.lifetime for t in held)
     assert _alert(lambda: s.receive(junk)) == "bad_record_mac" and not kept(s) and not store
     assert c.receive(s.data_to_send()) == [engine.AlertReceived("bad_record_mac")] and not kept(c)
-    assert [t.lifetime for t in held] == [0, 0]
+    assert [(t.lifetime, t.psk) for t in held] == [(0, b""), (0, b"")]
     assert _alert(lambda: c.exporter(b"label", b"", 32)) == "internal_error"
     again = _client(_Double(), ticket=held[0])
     again.start()
@@ -1298,6 +1311,8 @@ def test_a_failed_connection_keeps_no_secret_and_no_ticket():
     s.close()
     c.receive(s.data_to_send())
     assert c.closed and s.closed and len(store) == 1 and _tickets(ce)[0].lifetime
+    # the secret that tickets come of goes with the connection (§7.1), and a ticket keeps its own
+    assert kept(c) == kept(s) == ["schedule", "secrets"] and len(_tickets(ce)[0].psk) == 32
     c = _client(_Double(), ticket=_tickets(ce)[0])
     c.start()
     assert kept(c) == ["secrets", "shares", "ticket"]
@@ -1694,6 +1709,12 @@ def test_a_second_retry_is_refused_whatever_it_says():
         {"compression": 1},
         {"extensions": [versions]},
         {"extensions": [(wire.SUPPORTED_VERSIONS, wire.u16(wire.TLS12))]},
+        # what no HelloRetryRequest may say, or be without
+        {"extensions": [(wire.COOKIE, b"\x00\x01c")]},
+        {"extensions": [versions, (wire.PRE_SHARED_KEY, b"\x00\x00")]},
+        {"extensions": [versions, (wire.EARLY_DATA, b"")]},
+        {"extensions": [versions, versions]},
+        {"extensions": [versions, (0xFFAA, b"")]},
     ):
         c = _client(p, key_share_groups=())
         c.start()
@@ -1701,6 +1722,16 @@ def test_a_second_retry_is_refused_whatever_it_says():
         second = dataclasses.replace(sh, **change).encode()
         again = Record(wire.HANDSHAKE, 0x0303, second).encode()
         assert _alert(lambda c=c, a=again: c.receive(a)) == "unexpected_message", change
+    # one without any extension, and one that ends before them
+    whole = dataclasses.replace(sh, extensions=[versions]).encode()
+    bare = whole[4 : -2 - 6]
+    for body in (bare + b"\x00\x00", bare, bare[:40]):
+        c = _client(p, key_share_groups=())
+        c.start()
+        c.receive(first.encode())
+        again = Record(wire.HANDSHAKE, 0x0303, wire.handshake(wire.SERVER_HELLO, body)).encode()
+        told = "unexpected_message" if len(body) >= 34 else "decode_error"
+        assert _alert(lambda c=c, a=again: c.receive(a)) == told, len(body)
 
 
 def test_a_psk_is_taken_in_the_mode_that_the_client_lists():
@@ -1950,13 +1981,33 @@ def test_a_peer_is_held_to_the_record_size_that_it_was_told():
             assert len(_records(data)) == 1
             assert _alert(lambda r=reader, d=data: r.receive(d)) == told, (size, ours)
 
-    # a flight of one long record that says it has read the limit: the answer is within that very record. Where the
-    # server does not know the extension nothing holds it to a limit
+    # a flight of one long record that says it has read the limit: the answer is within that very record, and it
+    # comes from a server with no limit of its own too (§4: "even if they have no need to limit the size of records").
+    # Where the server does not know the extension nothing holds it to a limit
     class Deaf(engine.Server):
         peer_record_limit = property(lambda self: 1 << 14, lambda self, value: None)
 
-    for answers, told in ((limits, "record_overflow"), ({}, "accepted")):
-        c, s = _client(p, record_size_limit=64), Deaf(_server_config(p, **answers))
+    class Unaware(Deaf):
+        def _client_hello(self, body, raw):
+            read = wire.read_client_hello
+
+            def without(body):
+                hello = read(body)
+                hello.extensions = [e for e in hello.extensions if e[0] != wire.RECORD_SIZE_LIMIT]
+                return hello
+
+            wire.read_client_hello = without
+            try:
+                super()._client_hello(body, raw)
+            finally:
+                wire.read_client_hello = read
+
+    for kind, answers, told in (
+        (Deaf, limits, "record_overflow"),
+        (Deaf, {}, "record_overflow"),
+        (Unaware, {}, "accepted"),
+    ):
+        c, s = _client(p, record_size_limit=64), kind(_server_config(p, **answers))
         c.start()
         s.receive(c.data_to_send())
         octets = s.data_to_send()
@@ -2159,7 +2210,7 @@ def test_a_certificate_has_to_be_one_that_signs_in_tls():
 
 def test_a_chain_that_does_not_validate_is_answered_by_its_reason():
     """§6.2's alerts for a certificate, §4.5.1.3's for one over MD5 or SHA-1."""
-    from bcir.tests.test_pkix import _crl, make, pss_params, spki
+    from bcir.tests.test_pkix import _crl, _ext, _oid, make, pss_params, spki
 
     p, pki = _Double(), _pki()
     root, now = pki["root"], pki["now"]
@@ -2169,6 +2220,13 @@ def test_a_chain_that_does_not_validate_is_answered_by_its_reason():
     by_ca = _cert(issuer="ca", by="ca")
     rsa = make("rsa", "rsa", "rsa", "rsa", ca=True, spki=spki("rsa"))
     later = {"when": now + datetime.timedelta(days=60)}
+    purposes = [
+        _ext("2.5.29.37", False, "ExtKeyUsageSyntax", [_oid(use)]) for use in (server, client)
+    ]
+    twice = make(
+        "other", "root", "other", "root", extensions=purposes
+    )  # an extension twice (RFC 5280 §4.2)
+    ca_twice = make("ca", "root", "ca", "root", ca=True, extensions=purposes)
 
     def crl(serial: int) -> bytes:
         return _crl("root", "root", (serial,)).der
@@ -2190,6 +2248,12 @@ def test_a_chain_that_does_not_validate_is_answered_by_its_reason():
         ("by one that is no CA", [by_ca, no_ca], {}, "bad_certificate"),
         ("one that does not read", [b"\x30\x03\x02\x01\x01"], {}, "bad_certificate"),
         ("a second that does not read", [pki["leaf"], b""], {}, "bad_certificate"),
+        # §4.5.1: what a list holds besides its path may be of any kind, while it is a certificate
+        ("with one that is not of the profile", [pki["leaf"], twice], {}, "accepted"),
+        ("the leaf is not of the profile", [twice], {}, "bad_certificate"),
+        ("through one that is not of the profile", [by_ca, ca_twice], {}, "unknown_ca"),
+        ("with parameters that are none", [_cert(signed=("1.2.840.113549.1.1.10", b"\x02\x01\x01"))], {},
+         "bad_certificate"),
         ("over MD5", [_cert(signed="md5")], {}, "bad_certificate"),
         ("over SHA-1", [_cert(signed="sha1")], {}, "bad_certificate"),
         ("by ECDSA over SHA-1", [_cert(signed="ecdsa-sha1")], {}, "bad_certificate"),
@@ -2204,6 +2268,9 @@ def test_a_chain_that_does_not_validate_is_answered_by_its_reason():
             **{"anchors": [root], "providers": [p], "when": now, **change}
         )
         assert _alert(lambda v=verifier, c=chain: v(c, "server.example")) == told, what
+    # a name that no certificate is held to is the caller's, and the verifier says so as it says everything
+    for name in ("*.example", "exa_mple.example", "ex\u00e4mple.example"):
+        assert _alert(lambda name=name: verifier([pki["leaf"]], name)) == "internal_error", name
 
 
 def test_the_certificate_sent_is_the_one_that_the_peer_asks_for():
@@ -2246,7 +2313,12 @@ def test_the_certificate_sent_is_the_one_that_the_peer_asks_for():
     ):
         old = _cred("a.example", signed=signed, **ec)
         assert pick([old]) is None and pick([old, a]) == (1, ed), signed
-        assert pick([old, a], accepted=(scheme, ed)) == ((0, p256) if scheme else (1, ed)), signed
+        # where the peer takes it, it is sent only if no other chain can be (§4.3.3), for the name asked for
+        assert pick([old, a], accepted=(scheme, ed)) == (1, ed), signed
+        assert pick([old], accepted=(scheme, ed)) == ((0, p256) if scheme else None), signed
+        elsewhere = _cred("b.example")
+        told = (0, p256) if scheme else (1, ed)
+        assert pick([old, elsewhere], accepted=(scheme, ed), host="a.example") == told, signed
     # one signed by itself nobody validates (§4.5.1.2), nor a root that comes with its chain
     itself = _cred("a.example", issuer="leaf", by="leaf", signed="sha1", ski=False, aki=False)
     assert itself.signatures == [] and pick([itself]) == (0, ed)
@@ -2471,6 +2543,420 @@ def test_a_server_and_a_client_choose_by_what_was_said():
 
 
 # --- the gate and CI ----------------------------------------------------------------------------
+
+
+def _first_hello(octets: bytes) -> wire.ClientHello:
+    """The ClientHello at the head of what a client sends, over however many records it goes."""
+    whole = b"".join(r.fragment for r in _records(octets) if r.content_type == wire.HANDSHAKE)
+    return wire.read_client_hello(whole[4 : 4 + int.from_bytes(whole[1:4], "big")])
+
+
+def test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it():
+    """A ClientHello's extensions are 2^16-1 octets at most. A ticket that they have no room for is not offered, and the
+    handshake is a full one; a cookie that they have no room for is the server's fault (illegal_parameter), not this
+    side's (§6.2: internal_error is "unrelated to the peer")."""
+    p = _Double()
+    ticket = _tickets(_joined(p, server={"max_early_data": 100})[2])[0]
+    for size, told in ((65_000, True), (65_400, False), (65_535, False)):
+        c = _client(p, ticket=dataclasses.replace(ticket, ticket=bytes(size)))
+        c.start()
+        hello = _first_hello(c.data_to_send())
+        assert (hello.ext(wire.PRE_SHARED_KEY) is not None) == c.psk_offered == told, size
+    # early data go under a ticket, so there are none without it
+    c = _client(p, ticket=dataclasses.replace(ticket, ticket=bytes(65_400)))
+    assert _alert(lambda: c.start(early_data=b"x")) == "internal_error"
+    assert c.closed and c.data_to_send() == b""
+
+    def retried(cookie: int, ticket=None):
+        """A client's second ClientHello to a HelloRetryRequest with a cookie of that many octets, or its alert."""
+        c = _client(p, key_share_groups=(), ticket=ticket)
+        s = engine.Server(_server_config(p, cookie=lambda digest: bytes(cookie)))
+        c.start()
+        s.receive(c.data_to_send())
+        told = _alert(lambda: c.receive(s.data_to_send()))
+        return told if told != "accepted" else _first_hello(c.data_to_send())
+
+    second = retried(65_000)
+    assert len(second.ext(wire.COOKIE)) == 65_002 and second.ext(wire.PRE_SHARED_KEY) is None
+    assert retried(65_500) == "illegal_parameter"
+    # a ticket that fits alone, and not beside the cookie, is left out of the second ClientHello
+    long = dataclasses.replace(ticket, ticket=bytes(40_000))
+    assert retried(100, long).ext(wire.PRE_SHARED_KEY) is not None
+    assert retried(30_000, long).ext(wire.PRE_SHARED_KEY) is None
+    # what the configuration itself overfills is this side's
+    c = _client(p, extra_extensions=((0xFFAA, bytes(65_500)),))
+    assert _alert(c.start) == "internal_error" and c.data_to_send() == b""
+
+
+def test_a_ticket_that_has_outlived_itself_is_not_in_the_second_client_hello():
+    """§4.7.1: "Clients MUST NOT attempt to use tickets which have ages greater than the ticket_lifetime value": nor in the
+    ClientHello that answers a HelloRetryRequest, whenever that came."""
+    p = _Double()
+    ticket = _tickets(_joined(p)[2])[0]
+    for waited, told in ((7_199_999, True), (7_200_000, False)):
+        at = [ticket.received_ms]
+        c = _client(p, ticket=ticket, clock=lambda at=at: at[0], key_share_groups=())
+        s = engine.Server(_server_config(p))
+        c.start()
+        assert c.psk_offered
+        s.receive(c.data_to_send())
+        at[0] += waited
+        c.receive(s.data_to_send())
+        second = _first_hello(c.data_to_send())
+        assert (second.ext(wire.PRE_SHARED_KEY) is not None) == c.psk_offered == told, waited
+
+
+def test_a_hello_of_many_identities_costs_one_binder_and_one_validation():
+    """§4.3.11: "the server SHOULD select a single PSK and validate solely the binder that corresponds to that PSK". The
+    PSK is the first that this server knows and can go on with; what it asks of the client's certificates it asks
+    about that one, behind its binder."""
+    p, pki, store = _Double(), _pki(), {}
+    cred = engine.Credential((pki["client"],), pki["client_key"])
+    asked: list = []
+
+    def verifier(days: int):
+        when = pki["now"] + datetime.timedelta(days=days)
+        inner = engine.PkixVerifier([pki["root"]], [p], when=when, purpose="client")
+        return lambda chain, name: asked.append(len(chain)) or inner(chain, name)
+
+    asks = {
+        "ticket_store": store,
+        "require_client_certificate": True,
+        "client_verifier": verifier(0),
+    }
+    known = _tickets(_joined(p, {"credential": cred}, asks)[2])[0]
+
+    def hello(count: int, good: bool = True) -> bytes:
+        """A ClientHello that offers `known` that many times, each time with its binder."""
+        c = _client(p, credential=cred, ticket=known)
+        c.start()
+        octets = c.data_to_send()
+        offered = wire.offered_psks(wire.read_client_hello(octets[9:]).ext(wire.PRE_SHARED_KEY))
+        identity, size = offered.identities[0], len(offered.binders[0])
+
+        def many(h, binder=bytes(size)):
+            _put(
+                h,
+                wire.PRE_SHARED_KEY,
+                wire.write_offered_psks([identity] * count, [binder] * count),
+            )
+
+        made = wire.read_client_hello(_rewritten(octets, many, known)[9:])
+        binder = wire.offered_psks(made.ext(wire.PRE_SHARED_KEY)).binders[-1]
+        many(made, binder if good else bytes(size))
+        return Record(wire.HANDSHAKE, 0x0301, made.encode()).encode()
+
+    for count in (1, 40):
+        for days, state in ((0, "wait_finished"), (60, "wait_client_cert")):
+            del asked[:]
+            s = engine.Server(_server_config(p, **{**asks, "client_verifier": verifier(days)}))
+            s.receive(hello(count))
+            assert (s.state, len(asked)) == (state, 1), (count, days)
+            assert (s.peer_chain == (pki["client"],)) == (days == 0), (count, days)
+        # one whose binder is not good is not asked about at all
+        del asked[:]
+        s = engine.Server(_server_config(p, **{**asks, "client_verifier": verifier(60)}))
+        assert _alert(lambda s=s, c=count: s.receive(hello(c, good=False))) == "decrypt_error"
+        assert not asked, count
+
+
+def test_a_clients_alert_goes_under_the_key_that_the_server_reads():
+    """Appendix A.1: "clients may send alerts that derive from post-ServerHello messages in the clear or with the early
+    data keys. If clients need to send such alerts, they SHOULD first rekey to the handshake keys if possible." It is
+    possible unless the server reads early data."""
+    p, pki, store = _Double(), _pki(), {}
+    server = {"ticket_store": store, "max_early_data": 100, "tickets": 2}
+    tickets = _tickets(_joined(p, server=server)[2])
+    # a server that knows no ticket, with a certificate for another name
+    other = {
+        "credentials": (engine.Credential((pki["client"],), pki["client_key"]),),
+        "max_early_data": 100,
+    }
+
+    def refused(ticket, early, config, corrupt):
+        c = _client(p, ticket=ticket)
+        s = engine.Server(_server_config(p, **config))
+        c.start(early_data=early) if early is not None else c.start()
+        s.receive(c.data_to_send())
+        flight = [r.encode() for r in _records(s.data_to_send())]
+        c.receive(flight[0])  # the ServerHello
+        secret = c.c_hs
+        assert c.state == "wait_ee" and secret
+        if corrupt:
+            flight[1] = Record(wire.APPLICATION_DATA, 0x0303, bytes(len(flight[1]) - 5)).encode()
+        told = _alert(lambda: [c.receive(r) for r in flight[1:]])
+        record = _records(c.data_to_send())[-1]
+        key, iv = schedule.KeySchedule(p, c.suite or s.suite).traffic_keys(secret)
+        opened = Protection(p, s.suite, key, iv).trial_open(record)
+        return told, record.content_type, opened, s.receive(record.encode()), s
+
+    for what, ticket, early in (
+        ("no early data", None, None),
+        ("early data, rejected", tickets[0], b"early"),
+    ):
+        told, kind, opened, events, s = refused(ticket, early, other, False)
+        assert (told, kind) == ("bad_certificate", wire.APPLICATION_DATA), what
+        assert opened == (wire.ALERT, bytes([2, wire.ALERTS["bad_certificate"]])), what
+        assert events == [engine.AlertReceived("bad_certificate")] and s.closed, what
+    # where the server reads early data, the alert is one of them, for as long as it says nothing else
+    told, kind, opened, events, s = refused(tickets[1], b"early", server, True)
+    assert (told, kind, opened) == ("bad_record_mac", wire.APPLICATION_DATA, None)
+    assert s.early_accepted and events == [engine.AlertReceived("bad_record_mac")] and s.closed
+    # a close within the handshake goes the same way
+    c, s = _client(p), engine.Server(_server_config(p))
+    c.start()
+    s.receive(c.data_to_send())
+    c.receive(_records(s.data_to_send())[0].encode())
+    c.close()
+    assert _records(c.data_to_send())[-1].content_type == wire.APPLICATION_DATA
+
+
+def test_the_peers_close_within_the_handshake_ends_it():
+    """§6.1: after the peer's close_notify nothing more comes. Before there is a connection, that is its end on this
+    side too: in words, and with nothing of it kept (§6)."""
+    p = _Double()
+    bye = Record(wire.ALERT, 0x0303, b"\x01\x00").encode()
+
+    def kept(conn) -> list:
+        names = (
+            "read",
+            "write",
+            "schedule",
+            "c_hs",
+            "s_hs",
+            "c_ap",
+            "secrets",
+            "shares",
+            "early_data",
+        )
+        return [name for name in names if getattr(conn, name, None)]
+
+    for after_hello in (False, True):
+        c, s = _client(p), engine.Server(_server_config(p))
+        c.start()
+        s.receive(c.data_to_send())
+        if after_hello:
+            c.receive(_records(s.data_to_send())[0].encode())
+            assert "c_hs" in kept(c)
+        assert c.receive(bye) == [engine.Closed()], after_hello
+        assert c.closed and c.error is None and not c.handshake_done and not kept(c), after_hello
+        # what the server still sends is nothing to it, and it says its own close
+        assert (
+            c.receive(s.data_to_send()) == []
+            and _alert(lambda c=c: c.send(b"x")) == "internal_error"
+        )
+        answer = c.data_to_send()
+        assert len(_records(answer)) == 1
+        if not after_hello:
+            assert answer == bye
+        assert s.receive(answer) == [engine.Closed()] and s.closed and not kept(s), after_hello
+    # a server that has not been answered yet
+    c, s = _client(p), engine.Server(_server_config(p))
+    c.start()
+    assert s.receive(c.data_to_send() + bye) == [engine.Closed()] and s.closed and not kept(s)
+    # after the handshake a close_notify is the end of one direction only
+    c, s, _, _ = _joined(p)
+    assert s.receive(c.write.seal(wire.ALERT, b"\x01\x00")) == [engine.Closed()] and not s.closed
+
+
+def test_what_came_before_a_refusal_is_the_callers():
+    """What a call completes before it refuses is given by the next call: what arrives does not depend on how the
+    transport cut it."""
+    junk = b"\x17\x03\x03\x00\x20" + bytes(32)
+    for cut in (False, True):
+        c, s, _, _ = _joined()
+        c.send(b"the whole answer")
+        good = c.data_to_send()
+        if cut:
+            assert _data(s.receive(good)) == [b"the whole answer"]
+            assert _alert(lambda s=s: s.receive(junk)) == "bad_record_mac"
+            assert s.receive(b"") == []
+        else:
+            assert _alert(lambda s=s, g=good: s.receive(g + junk)) == "bad_record_mac"
+            assert _data(s.receive(b"more")) == [b"the whole answer"]
+            assert s.receive(b"") == []
+        assert s.closed and s.error.alert == "bad_record_mac"
+
+
+def test_a_refusal_is_kept_without_the_frames_it_was_raised_in():
+    """§6: the keys of a failed connection are forgotten. The refusal that the connection keeps (`error`) is its alert
+    and its words: a traceback holds the frames that it went through, and they hold keys."""
+    junk = b"\x17\x03\x03\x00\x20" + bytes(32)
+    c, s, _, _ = _joined()
+    assert _alert(lambda: s.receive(junk)) == "bad_record_mac"
+    kept = s.error
+    assert (type(kept), kept.alert, kept.detail) == (
+        TlsError,
+        "bad_record_mac",
+        "the record does not authenticate",
+    )
+    assert kept.__traceback__ is None and kept.__context__ is None and kept.__cause__ is None
+
+    # what is no refusal of the protocol's is internal_error, kept the same way
+    class Broken(_Double):
+        def _seal(self, alg, key, nonce, aad, plaintext):
+            raise RuntimeError("no more")
+
+    _, _, ce, _ = _joined(server={"max_early_data": 100})
+    c = _client(Broken(), ticket=_tickets(ce)[0])
+    try:
+        c.start(b"early")
+    except TlsError as raised:
+        assert raised.alert == "internal_error" and isinstance(raised.__cause__, CryptoError)
+    kept = c.error
+    assert kept.alert == "internal_error" and "RuntimeError" in kept.detail
+    assert kept.__traceback__ is None and kept.__context__ is None and kept.__cause__ is None
+
+
+def test_a_key_that_the_policy_refuses_is_told_as_a_certificate_is():
+    """§4.5.1.2: what is wrong with a certificate is answered by a certificate-related alert. The key of a leaf is first
+    used by CertificateVerify; where the provider's key policy refuses it there, the alert is the one that a path
+    gives for a CA's key that it refuses."""
+    pki = _pki()
+
+    class Strict(_Double):
+        def verify(self, name, key, message, signature, **kw):
+            raise CryptoError("policy", "an RSA modulus of 1024 bits is outside 2048..8192")
+
+    good = engine.PkixVerifier([pki["root"]], [_Double()], when=pki["now"])
+    c, s = _client(Strict(), verifier=good), engine.Server(_server_config(_Double()))
+    c.start()
+    assert _alert(lambda: _pump(c, s)) == "unsupported_certificate"
+    assert "the key policy" in c.error.detail
+    strict = engine.PkixVerifier([pki["root"]], [Strict()], when=pki["now"])
+    assert _alert(lambda: strict([pki["leaf"]], "server.example")) == "unsupported_certificate"
+
+
+def test_the_schemes_of_certificates_are_held_as_the_schemes_of_signatures_are():
+    """§4.3.3, §9.3: signature_algorithms_cert names what this side verifies in certificates, each scheme once, and
+    those over SHA-1 last: "Clients offering these values MUST list them as the lowest priority"."""
+    p, pki = _Double(), _pki()
+    ed, sha1, ecdsa_sha1 = wire.ED25519, wire.RSA_PKCS1_SHA1, wire.ECDSA_SHA1
+    pinned = engine.PinnedVerifier((pki["leaf"],))
+    hello = _hello(
+        verifier=pinned, certificate_algorithms=(sha1, ed, ecdsa_sha1, wire.RSA_PKCS1_SHA256)
+    )
+    assert _codes(hello.ext(wire.SIGNATURE_ALGORITHMS_CERT)) == [
+        ed,
+        wire.RSA_PKCS1_SHA256,
+        sha1,
+        ecdsa_sha1,
+    ]
+    for listed in ((), (ed, ed), (0x0101, ed), (0x0202, ed), (ed, 0x0603)):
+        c = _client(p, verifier=pinned, certificate_algorithms=listed)
+        assert _alert(c.start) == "internal_error" and c.data_to_send() == b"", listed
+        config = _server_config(p, certificate_algorithms=listed, request_client_certificate=True)
+        assert _alert(lambda config=config: engine.Server(config)) == "internal_error", listed
+    # with a verifier that says what it takes, nothing else is listed: PkixVerifier takes nothing over SHA-1
+    c = _client(p, certificate_algorithms=(ed, sha1))
+    assert _alert(c.start) == "internal_error" and c.data_to_send() == b""
+    assert _hello(certificate_algorithms=(ed,)).ext(wire.SIGNATURE_ALGORITHMS_CERT) is None
+    # what a trace offers is sent as it stands, where that is asked for
+    traced = _hello(certificate_algorithms=(0x0101, ed, ed), advertise_unsupported=True)
+    assert _codes(traced.ext(wire.SIGNATURE_ALGORITHMS_CERT)) == [0x0101, ed, ed]
+
+
+def test_a_limit_on_records_is_said_by_a_side_that_has_none():
+    """RFC 8449 §4: "Endpoints SHOULD advertise the "record_size_limit" extension, even if they have no need to limit the
+    size of records", so that the peer can say its own and knows that it is kept."""
+    p = _Double()
+    whole = (1 << 14) + 1
+    assert wire.record_size_limit(_hello().ext(wire.RECORD_SIZE_LIMIT)) == whole
+    for client, server in (
+        ({}, {}),
+        ({}, {"record_size_limit": 512}),
+        ({"record_size_limit": 64}, {}),
+    ):
+        c, s, _, _ = _joined(p, client, server)
+        assert c.peer_record_limit == server.get("record_size_limit", whole) - 1, (client, server)
+        assert s.peer_record_limit == client.get("record_size_limit", whole) - 1, (client, server)
+        assert c.read_limit == client.get("record_size_limit", whole), (client, server)
+        assert s.read_limit == server.get("record_size_limit", whole), (client, server)
+        s.send(bytes(2000))
+        longest = max(len(r.fragment) for r in _records(s.data_to_send()))
+        assert longest == min(2000, s.peer_record_limit) + 1 + 16, (
+            client,
+            server,
+        )  # the type and the tag
+
+
+def test_the_shares_of_a_hello_are_held_to_its_groups_in_one_pass():
+    """§4.3.8: each share is for a group of supported_groups, and they come in its order. That is judged in one pass over
+    the two lists: a hello costs its server what its octets cost, not their square."""
+    p, x = _Double(), wire.X25519
+    strange = range(0x5000, 0x5000 + 2000)
+
+    def answered(shared) -> tuple:
+        c = _client(p)
+        c.start()
+
+        def change(h) -> None:
+            own = wire.key_shares(h.ext(wire.KEY_SHARE))
+            _put(h, wire.SUPPORTED_GROUPS, wire.uints([x, *strange], 2, 2, 65535))
+            shares = [*own, *((group, b"\x01") for group in shared)]
+            entries = b"".join(wire.write_key_share_entry(group, key) for group, key in shares)
+            _put(h, wire.KEY_SHARE, wire.opaque(entries, 0, 65535))
+
+        octets = _rewritten(c.data_to_send(), change)
+        scans: list = []
+
+        class Counted(list):
+            def index(self, *args):
+                scans.append("index")
+                return super().index(*args)
+
+            def __contains__(self, item):
+                scans.append("in")
+                return super().__contains__(item)
+
+        read = wire.named_groups
+        wire.named_groups = lambda data: Counted(read(data))
+        try:
+            s = engine.Server(_server_config(p))
+            return _alert(lambda: s.receive(octets)), len(scans) <= 2 * len(s.groups)
+        finally:
+            wire.named_groups = read
+
+    assert answered(strange) == ("accepted", True)
+    assert answered([*strange[:1000], 0x4FFF]) == ("illegal_parameter", True)
+    assert answered([*strange[:1000], strange[1001], strange[1000]]) == ("illegal_parameter", True)
+
+
+def test_a_hello_of_an_earlier_version_is_answered_by_its_version():
+    """§4.2.2, Appendix E.2: a ClientHello without supported_versions is TLS 1.2's or older, and is answered with
+    protocol_version whatever its extensions are: their bounds and their table are TLS 1.3's, and are held against a
+    hello that offers it."""
+    p = _Double()
+    head = b"\x03\x03" + bytes(32) + b"\x00" + b"\x00\x02\x13\x01" + b"\x01\x00"
+    refusal = Record(wire.ALERT, 0x0303, bytes([2, wire.ALERTS["protocol_version"]]))
+    blocks = [
+        wire.write_extensions(exts, 0, 65535)
+        for exts in (
+            [(0x0017, b"")],  # extended_master_secret alone: four octets
+            [(0xFF01, b"\x00")],
+            [(0x0017, b""), (0xFF01, b"\x00")],
+            [(wire.SIGNATURE_ALGORITHMS, b"\x00\x02\x04\x03")]
+            * 2,  # twice, which TLS 1.3's table refuses
+            [(wire.EARLY_DATA, b"")] * 300,
+            [],
+        )
+    ]
+    for block in (*blocks, b""):
+        hello = wire.handshake(wire.CLIENT_HELLO, head + block)
+        s = engine.Server(_server_config(p))
+        octets = Record(wire.HANDSHAKE, 0x0301, hello).encode()
+        assert _alert(lambda s=s, o=octets: s.receive(o)) == "protocol_version", block[:12]
+        assert _records(s.data_to_send()) == [refusal], block[:12]
+    # one that offers TLS 1.3 is held to them
+    for exts, told in (
+        ([(wire.SUPPORTED_VERSIONS, b"")], "decode_error"),
+        ([(wire.SUPPORTED_VERSIONS, b"\x02\x03\x04")] * 2, "illegal_parameter"),
+        ([(wire.SUPPORTED_VERSIONS, b"\x02\x03\x03")], "protocol_version"),
+    ):
+        hello = wire.handshake(wire.CLIENT_HELLO, head + wire.write_extensions(exts, 0, 65535))
+        s = engine.Server(_server_config(p))
+        octets = Record(wire.HANDSHAKE, 0x0301, hello).encode()
+        assert _alert(lambda s=s, o=octets: s.receive(o)) == told, exts
 
 
 def test_the_gate_reads_a_trace_and_pads_as_nss_does():

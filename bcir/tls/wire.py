@@ -479,8 +479,19 @@ def read_client_hello(body: bytes) -> ClientHello:
     if not r.left():
         # §4.2.2: a ClientHello without extensions is from an earlier TLS
         raise TlsError("protocol_version", "a ClientHello without extensions")
-    exts = read_extensions(r, 7, (1 << 16) - 1, CH)
+    # §4.2.2, §E.2: the version is decided first. A hello of an earlier version has extensions of any number and kind,
+    # so the bounds and the table of a TLS 1.3 hello are applied to one that offers it
+    block = Reader(r.opaque(0, (1 << 16) - 1, "the ClientHello extensions"), "extensions")
     r.done()
+    raw = []
+    while block.left():
+        kind = block.u16()
+        raw.append((kind, block.opaque(0, (1 << 16) - 1, f"extension {kind}")))
+    if all(kind != SUPPORTED_VERSIONS for kind, _ in raw):
+        raise TlsError("protocol_version", "a ClientHello without supported_versions")
+    exts = read_extensions(
+        Reader(write_extensions(raw, 0, (1 << 16) - 1), "x"), 7, (1 << 16) - 1, CH
+    )
     return ClientHello(version, random, session_id, suites, compression, exts)
 
 

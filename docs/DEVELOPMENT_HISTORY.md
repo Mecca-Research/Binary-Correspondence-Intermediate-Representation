@@ -289,6 +289,49 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-23, IF-20, IF-21, IF-25: what five readers of the TLS engine found, repaired**
+  (`bcir/tls/{engine,wire}.py`, `bcir/pkix/{x509,path}.py`, `bcir/cms/recipients.py`, `bcir/net/http.py`,
+  `bcir/hosted/net/transport.py`; `test_tls.py`, `test_pkix.py`, `test_transport.py`, `test_http.py`,
+  `test_cms_recipients.py`).
+  - **What it is.** The engine that RFC 9846 rewrote was read by five readers who did not know each other's work, each
+    with one part of it: the server's side, the client's, keys and tickets, records and streams, and certificates.
+    Each finding came with a program that shows it, and each was seen on the tree before it was repaired. They are
+    27, of which none breaks the secrecy or the authentication of a connection that completes; the tests had held
+    none of them.
+  - **A peer's certificates.** A number of more than 4300 digits in a certificate, in a name of a form that is not read
+    or in a key of 16,384 bits, ended in the interpreter's refusal to print it, and so in `internal_error`: such a name
+    is kept as its octets, and keys are compared and remembered as numbers. RSASSA-PSS parameters with their
+    trailerField written, and a PKCS #1 v1.5 signature without parameters, are read (RFC 4055 §3.1, §5). A certificate
+    was refused for saying where a delta CRL or an indirect one may be found, though none was at hand. What a peer's
+    list holds beside its path may break the profile (§4.5.1). A refusal of a value met while a path is validated is a
+    verdict, and no exception.
+  - **What a side offers.** A chain over SHA-1 is sent only where no other can be (§4.3.3).
+    `signature_algorithms_cert` is held as `signature_algorithms` is, its schemes over SHA-1 last. `record_size_limit`
+    is said by a side that has no limit of its own, so that its peer's is kept (RFC 8449 §4). A ticket, or a cookie,
+    that a ClientHello has no room for is not offered, or is the server's fault; a ticket past its lifetime is not in
+    the second ClientHello. A hello without `supported_versions` is an earlier version's whatever its extensions are.
+  - **Work in proportion.** The shares of a hello were looked up by a scan of its groups for each, a second of
+    processor time for 64 KiB; and a server that authenticates clients validated a path for each identity of a hello,
+    before any binder. One PSK is chosen, its binder checked, and that one asked about (§4.3.11).
+  - **Ends.** The peer's close_notify within the handshake left it neither complete nor closed; it ends it, in words.
+    A client's alert about what followed the ServerHello goes under its handshake key, unless the server reads early
+    data (Appendix A.1). A refusal is kept without its traceback, whose frames hold keys; the secret that tickets come
+    of goes with the connection. A second HelloRetryRequest is refused before it is read.
+  - **Streams.** The data that came before a refused record in the same read are the caller's. A write has its deadline
+    step by step, and reads meanwhile, so two sides that each write more than the transport holds do not stall; one
+    that was given up ends the writing, since half a record is none. A handshake that is given up says close_notify.
+    A server answers the requests before a refused one; a client passes over interim responses, and keeps the answers
+    that were whole when the connection ended (RFC 9112 §9.3.2, §9.8; RFC 9110 §15.2). The status 414 of the entry
+    before this one had no words in the table, so a server failed where it should have answered: the transport gate
+    found it, and asks for 414 and 501 now.
+  - **Seen beside them.** A key that the policy refuses is told as a certificate is (`unsupported_certificate`), and a
+    message is not opened with a key that is certified for RSASSA-PSS alone, as none is made for it.
+  - **Faults.** `tls.json` (TL-241 to TL-271), `http.json` (HT-63 to HT-70, TR-24 to TR-41), `pkix.json` (PP-107 to
+    PP-121) and `cms-recipients.json` (RCP-79): 73 rows, with 23 older ones whose text had moved, each caught by the
+    test it names. Ten rows of older tables that no test caught have a witness now, or are gone with a guard that
+    held nothing (SB-39, SB-82, TK-27). One of them showed that the words of a refusal, in a circle of modules of
+    which one is not at hand, can depend on the order that the modules are given in; the verdict does not.
+
 - **2026-12-31 — IF-20, IF-21, IF-22, IF-25: certificates, CMS, mail and HTTP are held to the RFCs that have updated
   theirs** (`bcir/pkix/{x509,path,suites}.py`, `bcir/cms/signed.py`, `bcir/smime/{mime,smime}.py`, `bcir/net/http.py`;
   `test_pkix.py`, `test_cms.py`, `test_smime.py`, `test_http.py`).

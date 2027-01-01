@@ -12,8 +12,9 @@ the current write key, if there is one), forgets its secrets, and raises the err
 any other failure inside the engine is `internal_error`, never a half-open state (L1).
 
 **Research-grade.** This engine is held to RFC 8448's traces, OpenSSL in both roles and its own
-refusals, but it has had no external review; until it has, a production path uses the hosted
-provider's TLS (the roadmap's IF-23 row).
+refusals, and has been read against RFC 9846 by five independent readers whose findings are
+repaired (the development history, 2027-01-01); it has had no external review, and until it has, a
+production path uses the hosted provider's TLS (the roadmap's IF-23 row).
 
 **Implemented:** the full handshake, HelloRetryRequest (with or without a cookie), PSK
 resumption with (EC)DHE (``psk_dhe_ke``), 0-RTT data both ways (accepted, or rejected and
@@ -150,14 +151,21 @@ class PeerKey:
     pss: tuple[str, int] | None = None
 
 
-def _read_chain(chain) -> tuple:
-    """The certificates of a chain, read by IF-20 (`bcir.pkix.x509`)."""
+def _read_chain(chain, *, extraneous: bool = False) -> tuple:
+    """The certificates of a chain, read by IF-20 (`bcir.pkix.x509`). With `extraneous`, one behind the first that is a
+    certificate and not one of RFC 5280's profile, or of a kind that is not read here, is left out: a peer's list may hold
+    what no path needs (§4.5.1: "SHOULD be prepared to handle potentially extraneous certificates and arbitrary
+    orderings")."""
     from bcir.pkix import x509
 
-    try:
-        return tuple(x509.read_certificate(bytes(c)) for c in chain)
-    except x509.PkixError as exc:
-        raise TlsError("bad_certificate", f"a certificate does not read: {exc}") from None
+    out = []
+    for place, der in enumerate(chain):
+        try:
+            out.append(x509.read_certificate(bytes(der)))
+        except x509.PkixError as exc:
+            if not (extraneous and place and exc.code in ("profile", "unsupported")):
+                raise TlsError("bad_certificate", f"a certificate does not read: {exc}") from None
+    return tuple(out)
 
 
 def _key_of(cert) -> PeerKey:
@@ -286,7 +294,9 @@ def _select(credentials, order, offered, accepted, host=None, authorities=(), fi
     The scheme is one of `order`, this side's, that the peer offered and the key fits; oid_filters has to be satisfied. Of
     those, the first by: a leaf for the name asked for; a chain signed only by schemes that the peer takes in certificates
     (`accepted`); one issued by an authority it lists; this side's order of the schemes; its order of the credentials. A
-    chain with a signature over MD5 or SHA-1 is no choice at all, unless the peer says that it takes such."""
+    chain with a signature over MD5 or SHA-1 is no choice at all unless the peer says that it takes such, and is the
+    choice then only where no other chain can be sent (§4.3.3: "MUST NOT offer a SHA-1 signed certificate unless no valid
+    certificate chain can be produced without it")."""
     best = None
     for place, cred in enumerate(credentials):
         scheme = next((s for s in order if s in offered and _fits(s, cred.key)), None)
@@ -297,6 +307,7 @@ def _select(credentials, order, offered, accepted, host=None, authorities=(), fi
             continue
         rank = (
             not cred.names(host),
+            any(weak for _, weak in cred.signatures),
             bool(strange),
             not cred.issued_by(authorities),
             order.index(scheme),
@@ -396,12 +407,17 @@ class PkixVerifier:
 
         if not server_name and self.needs_name:
             raise TlsError("bad_certificate", "no name to hold the server's certificate to")
-        certs = _read_chain(chain)
+        certs = _read_chain(chain, extraneous=True)
         when = self.when or datetime.datetime.now(datetime.UTC)
         name = None
         if server_name:
             kind = "IP" if wire.is_address(server_name) else "DNS"
-            name = path.peer_name(kind, server_name)
+            try:
+                name = path.peer_name(kind, server_name)
+            except path.PathError as exc:  # the caller's name, and no fault of the peer
+                raise TlsError(
+                    "internal_error", f"no name to hold a certificate to: {exc.detail}"
+                ) from None
         role = path.Role(
             purpose=path.SERVER_AUTH if self.purpose == "server" else path.CLIENT_AUTH,
             peer_name=name,
@@ -496,6 +512,7 @@ class ClientConfig:
     #: signature_algorithms_cert (§4.3.3); None for what the verifier says that it checks
     certificate_algorithms: tuple | None = None
     alpn: tuple = ()
+    #: RFC 8449: the longest record that this side takes; None for the protocol's own bound, which is said as such
     record_size_limit: int | None = None
     compatibility_mode: bool = False
     credential: Credential | None = None
@@ -531,6 +548,7 @@ class ServerConfig:
     #: signature_algorithms_cert (§4.3.3); None for what `client_verifier` says that it checks
     certificate_algorithms: tuple | None = None
     alpn: tuple = ()
+    #: RFC 8449: the longest record that this side takes; None for the protocol's own bound, which is said as such
     record_size_limit: int | None = None
     #: the server's supported_groups in EncryptedExtensions (§4.3.7); None for all of its groups
     #: when it prefers another than the client's share is of, and () for none ever
@@ -666,10 +684,11 @@ class Connection:
         return out
 
     def receive(self, data: bytes) -> list:
-        """Feed octets from the peer; the events they complete. A refusal queues its alert,
-        closes the connection and is raised."""
+        """Feed octets from the peer; the events they complete. A refusal queues its alert, closes the connection and is
+        raised; what the same octets completed before it is returned by the next call, whatever it is given."""
         if self.closed or self.peer_closed:
-            return []  # §6.1: data after a closure alert is ignored
+            events, self.events = self.events, []
+            return events  # §6.1: data after a closure alert is ignored
         self._run(self._receive, data)
         events, self.events = self.events, []
         return events
@@ -685,6 +704,8 @@ class Connection:
         if self.closed or self.sent_close:
             return
         if self.state != "start":
+            if not self.handshake_done:
+                self._rekey_for_alert()
             self._send_alert("close_notify")
         self.sent_close = True
         if self.peer_closed or not self.handshake_done:
@@ -726,21 +747,32 @@ class Connection:
     def _fail(self, exc: TlsError) -> None:
         if self.closed:
             return
-        self.error = exc
+        # without its traceback: the frames that it was raised in hold keys, which a failed connection forgets (§6)
+        self.error = TlsError(exc.alert, exc.detail)
         if self.state == "start":
             self.out.clear()  # nothing has gone out yet, and nothing does
         elif not self.sent_close:  # §6.1: nothing goes after a close_notify
             try:
+                self._rekey_for_alert()
                 self._send_alert(exc.alert)
             except Exception:  # noqa: BLE001 -- the alert is best effort; the refusal stands
                 pass
         self._end(failed=True)
+
+    def _rekey_for_alert(self) -> None:
+        """Appendix A.1: a client that refuses what followed the ServerHello "SHOULD first rekey to the handshake keys if
+        possible". It is not possible where the server reads early data, which it does until their end."""
+
+    def _spent(self) -> None:
+        """What a role keeps for a connection that lives, at its end (§7.1: a secret is erased when nothing more is derived
+        from it)."""
 
     def _end(self, failed: bool) -> None:
         """Nothing goes either way any more: the keys are dropped, and with a failed connection every secret (§6)."""
         self.closed = True
         self.read = self.write = None
         self.read_secret = self.write_secret = b""
+        self._spent()
         if failed:
             self.schedule = None
             self.c_hs = self.s_hs = self.c_ap = b""
@@ -765,6 +797,14 @@ class Connection:
             raise TlsError(
                 "internal_error", "a record_size_limit outside 64 to 2^14 + 1 (RFC 8449)"
             )
+        verifier = cfg.verifier if self.role == "client" else cfg.client_verifier
+        #: signature_algorithms_cert, or None where signature_algorithms says it all
+        self.certificate_schemes = self._certificate_schemes(verifier)
+
+    def _own_limit(self) -> int:
+        """record_size_limit as this side says it (RFC 8449 §4): its own, or the protocol's."""
+        limit = self.config.record_size_limit
+        return MAX_PLAINTEXT + 1 if limit is None else limit
 
     def _listed(self, what: str, needs: dict, default: tuple) -> tuple:
         """The list `what` of the configuration, or all of `default` that runs. What is offered has to be run (§9.3), and
@@ -783,10 +823,26 @@ class Connection:
         return tuple(named)
 
     def _certificate_schemes(self, verifier) -> tuple | None:
-        """signature_algorithms_cert (§4.3.3), or None where signature_algorithms says it all."""
+        """signature_algorithms_cert (§4.3.3), or None where signature_algorithms says it all. A list of the configuration
+        is held as signature_algorithms is: schemes of a certificate's signature that the verifier takes, each once (§9.3);
+        those over SHA-1 go last, whatever their place was ("MUST list them as the lowest priority")."""
         listed = self.config.certificate_algorithms
+        taken = getattr(verifier, "certificate_schemes", None)
         if listed is None:
-            listed = getattr(verifier, "certificate_schemes", None)
+            listed = taken
+        elif not self.config.advertise_unsupported:
+            known = (
+                set(taken)
+                if taken is not None
+                else {*SCHEMES, *CERTIFICATE_SCHEMES, *_SHA1_SCHEMES.values()}
+            )
+            if not listed or len(set(listed)) != len(listed) or not set(listed) <= known:
+                raise TlsError(
+                    "internal_error",
+                    "certificate_algorithms has nothing, one thing twice, or what is not verified here (§9.3)",
+                )
+        if listed:
+            listed = sorted(listed, key=lambda scheme: scheme in _SHA1_SCHEMES.values())
         return tuple(listed) if listed and set(listed) != set(self.schemes) else None
 
     # records ----------------------------------------------------------------------------------
@@ -927,6 +983,10 @@ class Connection:
             self.events.append(Closed())
             if self.sent_close:
                 self._end(failed=False)
+            elif not self.handshake_done:
+                # the peer has ended before there was a connection: this side ends too, in words (§6.1), and nothing
+                # is left of what it held (§6)
+                self.close()
             return
         self.events.append(AlertReceived(name))
         if name != "user_canceled":  # §6: every other one is an error, an unknown one too
@@ -1040,7 +1100,9 @@ class Connection:
             self.p.verify(name, key.key, content, signature, salt_length=salt)
         except CryptoError as exc:
             if exc.code == "policy":
-                raise TlsError("insufficient_security", f"the key policy: {exc.detail}") from None
+                # the certificate's key is one that is not taken: as a CA's is told in the path (§4.5.1.2:
+                # "an appropriate certificate-related alert (by default, "unsupported_certificate")")
+                raise TlsError("unsupported_certificate", f"the key policy: {exc.detail}") from None
             raise TlsError("decrypt_error", f"the CertificateVerify: {exc.code}") from None
 
     def _finished(self, base: bytes) -> bytes:
@@ -1141,7 +1203,21 @@ class Client(Connection):
     def _forget(self) -> None:
         self.shares, self.early_data, self.ticket, self.resumption = {}, None, None, b""
         for ticket in self.given:  # §6: those of a failed connection are not to be used
-            ticket.lifetime = 0
+            ticket.lifetime, ticket.psk = 0, b""
+
+    def _spent(self) -> None:
+        self.resumption = b""  # no ticket comes any more
+
+    def _rekey_for_alert(self) -> None:
+        if not self.c_hs or self.write_epoch not in ("plaintext", "early"):
+            return
+        # With early data out, the server reads under their key for as long as it takes them: it says that it does in
+        # EncryptedExtensions, and that it does not there or by a ServerHello that takes no PSK. Until it has said
+        # either, one that took the PSK is taken to read them.
+        waits = self.resumed and self.state == "wait_ee"
+        if self.write_epoch == "early" and (self.early_accepted or waits):
+            return
+        self._set_write(self.c_hs, "handshake")
 
     def start(self, early_data: bytes | None = None) -> None:
         """Send the ClientHello; with `early_data` and a ticket that allows it, 0-RTT data too."""
@@ -1193,14 +1269,12 @@ class Client(Connection):
     def _usable(self, ticket: Ticket) -> bool:
         """Whether a ticket may be offered (§4.7.1): its suite is, it lives, and the certificates that authenticated the
         server then do so now, for the name asked for now."""
-        cfg, now = self.config, self.config.clock()
-        begun = ticket.received_ms if ticket.established_ms is None else ticket.established_ms
+        cfg = self.config
         if (
             ticket.suite not in self.suites
             or ticket.suite not in SUITES
             or ticket.server_name != cfg.server_name
-            or _expired(now, ticket.received_ms, ticket.lifetime)
-            or _expired(now, begun, MAX_TICKET_LIFETIME)
+            or not self._alive(ticket)
             or not ticket.peer_chain
         ):
             return False
@@ -1209,6 +1283,15 @@ class Client(Connection):
         except TlsError:
             return False
         return True
+
+    def _alive(self, ticket: Ticket) -> bool:
+        """§4.3.11.1: a ticket is not used past its lifetime, nor past seven days from the handshake it goes back to."""
+        now = self.config.clock()
+        begun = ticket.received_ms if ticket.established_ms is None else ticket.established_ms
+        return not (
+            _expired(now, ticket.received_ms, ticket.lifetime)
+            or _expired(now, begun, MAX_TICKET_LIFETIME)
+        )
 
     def _client_hello(self, retry: bool) -> bytes:
         cfg = self.config
@@ -1225,7 +1308,7 @@ class Client(Connection):
             exts[wire.EARLY_DATA] = b""
         exts[wire.SUPPORTED_VERSIONS] = wire.uints([wire.TLS13], 2, 2, 254)
         exts[wire.SIGNATURE_ALGORITHMS] = _write_schemes(self.schemes)
-        accepted = self._certificate_schemes(cfg.verifier)
+        accepted = self.certificate_schemes
         if accepted is not None:
             exts[wire.SIGNATURE_ALGORITHMS_CERT] = _write_schemes(accepted)
         if cfg.alpn:
@@ -1233,18 +1316,29 @@ class Client(Connection):
         if self.cookie is not None:
             exts[wire.COOKIE] = wire.opaque(self.cookie, 1, (1 << 16) - 1)
         exts[wire.PSK_KEY_EXCHANGE_MODES] = wire.opaque(bytes([wire.PSK_DHE_KE]), 1, 255)
-        if cfg.record_size_limit is not None:
-            exts[wire.RECORD_SIZE_LIMIT] = wire.u16(cfg.record_size_limit)
+        # RFC 8449 §4: said "even if they have no need to limit the size of records", so that a peer can say its own
+        exts[wire.RECORD_SIZE_LIMIT] = wire.u16(self._own_limit())
         for code, data in cfg.extra_extensions:
             exts[code] = bytes(data)
         ordered = _ordered(exts, cfg.extension_order)
+        room = (1 << 16) - 1 - sum(4 + len(data) for _, data in ordered)
         psk_ext, binders_size = None, 0
         if self.ticket is not None:
             t = self.ticket
-            age = (cfg.clock() - t.received_ms + t.age_add) % (1 << 32)
             size = SUITES[t.suite].hash_size
-            psk_ext = wire.write_offered_psks([(t.ticket, age)], [bytes(size)])
             binders_size = 2 + 1 + size
+            if 4 + 2 + (2 + len(t.ticket) + 4) + binders_size > room:
+                # a ticket that the hello has no room for is not offered: the handshake is a full one
+                if self.early_data is not None:
+                    raise TlsError("internal_error", "no ticket allows this early data")
+                binders_size, self.ticket = 0, None
+            else:
+                age = (cfg.clock() - t.received_ms + t.age_add) % (1 << 32)
+                psk_ext = wire.write_offered_psks([(t.ticket, age)], [bytes(size)])
+        if room < 0:
+            # what a peer's cookie leaves no room for is the peer's; what the configuration does not, this side's
+            alert = "illegal_parameter" if retry and self.cookie is not None else "internal_error"
+            raise TlsError(alert, "a ClientHello whose extensions are past 2^16-1 octets")
         if cfg.padding is not None:
             trial = self._hello_bytes(ordered, psk_ext)
             pad = cfg.padding(len(trial))
@@ -1291,9 +1385,10 @@ class Client(Connection):
         return schedule.finished(key, self.p.digest(suite.hash, transcript))
 
     def _server_hello(self, body: bytes, raw: bytes) -> None:
-        sh = wire.read_server_hello(body)
-        if sh.retry and self.retried:  # §4.2.4: whatever it says
+        # §4.2.4: whatever it says, so before it is read
+        if self.retried and body[2:34] == wire.HRR_RANDOM:
             raise TlsError("unexpected_message", "a second HelloRetryRequest")
+        sh = wire.read_server_hello(body)
         version = wire.single_u16(sh.ext(wire.SUPPORTED_VERSIONS), "supported_versions")
         if version != wire.TLS13:
             raise TlsError("illegal_parameter", f"version {version:#06x} was not offered")
@@ -1372,7 +1467,10 @@ class Client(Connection):
         if self.early_data is not None:  # §4.3.10: no early data after a retry
             self.early_data = None
             self.write, self.write_epoch = None, "plaintext"
-        if self.ticket is not None and SUITES[self.ticket.suite].hash != self.suite.hash:
+        if self.ticket is not None and (
+            SUITES[self.ticket.suite].hash != self.suite.hash or not self._alive(self.ticket)
+        ):
+            # §4.3.11.1: nor one that has outlived itself while the server took its time
             self.ticket = None
         hello = self._client_hello(retry=True)
         if cfg.compatibility_mode:
@@ -1398,7 +1496,7 @@ class Client(Connection):
             elif kind == wire.RECORD_SIZE_LIMIT:
                 self.peer_record_limit = min(MAX_PLAINTEXT, wire.record_size_limit(data) - 1)
                 # RFC 8449 §4: the server knows this side's limit, so its records keep to it, this one too
-                self.read_limit = self.read.limit = cfg.record_size_limit
+                self.read_limit = self.read.limit = self._own_limit()
                 if self.read.largest > self.read_limit:
                     raise TlsError("record_overflow", f"a record past {self.read_limit} octets")
             elif kind == wire.SUPPORTED_GROUPS:
@@ -1572,10 +1670,7 @@ class Server(Connection):
         second = self.state == "wait_ch2"
         self.skip_early = None  # what the first one announced came before the second
         self.first_hello_seen = True
-        versions = ch.ext(wire.SUPPORTED_VERSIONS)
-        if versions is None:
-            raise TlsError("protocol_version", "a ClientHello without supported_versions")
-        r = wire.Reader(versions, "supported_versions")
+        r = wire.Reader(ch.ext(wire.SUPPORTED_VERSIONS), "supported_versions")
         offered_versions = r.uints(2, 2, 254, "versions")
         r.done()
         if wire.TLS13 not in offered_versions:
@@ -1602,9 +1697,14 @@ class Server(Connection):
         self._hold_retry(ch, second)
         client_groups = wire.named_groups(groups_raw) if groups_raw is not None else []
         shares = wire.key_shares(shares_raw) if shares_raw is not None else []
-        if any(group not in client_groups for group, _ in shares):
+        first: dict[int, int] = {}
+        for place, group in enumerate(client_groups):
+            first.setdefault(
+                group, place
+            )  # one look-up a share: a hello of many groups costs its length
+        if any(group not in first for group, _ in shares):
             raise TlsError("illegal_parameter", "a key share for a group not in supported_groups")
-        places = [client_groups.index(group) for group, _ in shares]
+        places = [first[group] for group, _ in shares]
         if places != sorted(places):
             raise TlsError("illegal_parameter", "key shares in another order than supported_groups")
         sni = ch.ext(wire.SERVER_NAME)
@@ -1741,7 +1841,6 @@ class Server(Connection):
                 issued is None
                 or _expired(now, issued.issued_ms, issued.lifetime)
                 or _expired(now, issued.established_ms, MAX_TICKET_LIFETIME)
-                or not self._still_known(issued)
             ):
                 continue
             want = SUITES[issued.suite].hash
@@ -1757,6 +1856,10 @@ class Server(Connection):
             binder = offered.binders[index]
             if len(binder) != len(expected) or not _hmac.compare_digest(binder, expected):
                 raise TlsError("decrypt_error", "the PSK binder does not verify")
+            if not self._still_known(issued):
+                # §4.3.11: one PSK is selected and its binder alone validated. The client's certificates are asked
+                # about for that one, behind its binder: a hello of many identities costs one validation
+                return None
             claimed = (obfuscated - issued.age_add) % (1 << 32)
             age_ok = abs(claimed - (now - issued.issued_ms)) <= AGE_WINDOW_MS
             return _Chosen(index, issued, code, age_ok)
@@ -1862,9 +1965,11 @@ class Server(Connection):
             advertised = self.groups if self.groups[0] != group else ()
         if advertised:
             ee[wire.SUPPORTED_GROUPS] = wire.uints(advertised, 2, 2, (1 << 16) - 1)
-        if ch.ext(wire.RECORD_SIZE_LIMIT) is not None and cfg.record_size_limit is not None:
-            ee[wire.RECORD_SIZE_LIMIT] = wire.u16(cfg.record_size_limit)
-            self.read_limit = cfg.record_size_limit
+        if ch.ext(wire.RECORD_SIZE_LIMIT) is not None:
+            # RFC 8449 §4: answered though this side has no limit of its own, so "clients ... know that their limit will be
+            # respected"
+            ee[wire.RECORD_SIZE_LIMIT] = wire.u16(self._own_limit())
+            self.read_limit = self._own_limit()
         if host is not None and cfg.acknowledge_server_name:
             ee[wire.SERVER_NAME] = b""
         if alpn is not None:
@@ -1909,7 +2014,7 @@ class Server(Connection):
 
     def _certificate_request(self) -> bytes:
         exts = [(wire.SIGNATURE_ALGORITHMS, _write_schemes(self.schemes))]
-        accepted = self._certificate_schemes(self.config.client_verifier)
+        accepted = self.certificate_schemes
         if accepted is not None:
             exts.append((wire.SIGNATURE_ALGORITHMS_CERT, _write_schemes(accepted)))
         return wire.CertificateRequest(b"", exts).encode()

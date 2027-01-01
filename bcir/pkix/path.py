@@ -143,7 +143,7 @@ class Verifier:
     def check(
         self, key: x509.PublicKey, alg_id: x509.AlgorithmId, message: bytes, signature: bytes
     ):
-        cache_key = (repr(key.key), key.kind, key.name, key.pss, alg_id, message, signature)
+        cache_key = (key.key, key.kind, key.name, key.pss, alg_id, message, signature)
         if cache_key in self.cache:
             return self.cache[cache_key]
         self.calls += 1
@@ -426,7 +426,7 @@ def _self_signed(cert: Certificate, issuer_key) -> bool:
         cert.self_issued
         and cert.key is not None
         and issuer_key is not None
-        and (cert.key.kind, repr(cert.key.key)) == (issuer_key.kind, repr(issuer_key.key))
+        and (cert.key.kind, cert.key.key) == (issuer_key.kind, issuer_key.key)
     )
 
 
@@ -437,6 +437,10 @@ def validate(path, anchor: Certificate, inputs: Inputs, verifier: Verifier) -> R
         policies = _validate(path, anchor, inputs, verifier)
     except PathError as exc:
         return Result(False, exc.code, exc.detail, path, anchor)
+    except PkixError as exc:
+        # of a name or a value that is read only here: a verdict, as every other refusal
+        code = exc.code if exc.code in CODES else "profile"
+        return Result(False, code, exc.detail, path, anchor)
     verified = tuple(
         verifier.records.get(c.der) for c in path if verifier.records.get(c.der) is not None
     )
@@ -798,11 +802,11 @@ def _spelled(name: GeneralName) -> tuple:
 def _cert_points(cert: Certificate) -> list:
     """The points that a CRL of the certificate's issuer may be of, as (names, reasons or None for all): each of its
     distribution points, and the one that the last paragraph of §6.3.3 assumes for a CRL which none of them names: the
-    issuer's name with those of the certificate's issuerAltName, every reason. (A point with a cRLIssuer is for an
-    indirect CRL, and is refused before this.)"""
+    issuer's name with those of the certificate's issuerAltName, every reason. A point with a cRLIssuer is for an
+    indirect CRL, and is none of them."""
     points = [((GeneralName("directoryName", cert.issuer), *(cert.issuer_alt_names or ())), None)]
     for dp in cert.crl_distribution_points or ():
-        if "distributionPoint" in dp:
+        if "distributionPoint" in dp and "cRLIssuer" not in dp:
             reasons = _reasons(dp["reasons"]) if "reasons" in dp else None
             points.append((_dp_names(dp["distributionPoint"], cert.issuer), reasons))
     return points
@@ -846,18 +850,26 @@ def _revocation(
     if inputs.revocation == "none" or cert.no_revocation:
         return  # RFC 9608 §4: the step is skipped for a certificate that says so
     candidates = [c for c in inputs.crls if c.issuer.matches(cert.issuer)]
-    if any(c.delta for c in candidates) or (x509.FRESHEST_CRL in cert.extensions):
+    if any(c.delta for c in candidates):
         # A delta CRL could revoke what the complete one does not; this implementation does not
-        # combine them, so it cannot decide (fail closed, §6.3.3 (c)).
+        # combine them, so it cannot decide (fail closed, §6.3.3 (c)). A freshestCRL in the certificate
+        # says where one might be found, and refuses nothing while none is at hand.
         raise PathError(
             "revocation-unknown",
             f"certificate {i}: a delta CRL, which this implementation does not process",
             i,
         )
-    if any("cRLIssuer" in dp for dp in cert.crl_distribution_points or ()):
+    named = [
+        name.value
+        for dp in cert.crl_distribution_points or ()
+        if "cRLIssuer" in dp
+        for name in x509._general_names(dp["cRLIssuer"], "cRLIssuer")
+        if name.kind == "directoryName"
+    ]
+    if any(crl.issuer.matches(issuer_name) for crl in inputs.crls for issuer_name in named):
         raise PathError(
             "revocation-unknown",
-            f"certificate {i}: a distribution point with a cRLIssuer (an indirect CRL)",
+            f"certificate {i}: a CRL of the cRLIssuer of a distribution point (an indirect CRL)",
             i,
         )
     points = _cert_points(cert)

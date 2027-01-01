@@ -54,7 +54,7 @@ FLOORS = {
     "split": 2,
     "timeouts": 2,
     "resets": 2,
-    "bounds": 9,
+    "bounds": 10,
     "io_uring": 2,
     "udp": 1,
 }
@@ -490,7 +490,8 @@ def _edges(g: Gate) -> None:
     # bounds at entry, each answered with its status
     limits = http.Limits(line=256, header_block=1024, fields=8, body=1000, chunk_line=64)
     cases = [
-        ("a request line past the bound", b"GET /" + b"a" * 300 + b" HTTP/1.1\r\nHost: h\r\n\r\n", 400),
+        ("a target past the bound", b"GET /" + b"a" * 300 + b" HTTP/1.1\r\nHost: h\r\n\r\n", 414),
+        ("a method past the bound", b"G" * 300 + b" / HTTP/1.1\r\nHost: h\r\n\r\n", 501),
         ("a header block past the bound", b"GET / HTTP/1.1\r\nHost: h\r\n" + b"X-A: " + b"b" * 200 + b"\r\n" * 1 + b"X-B: " + b"b" * 200 + b"\r\nX-C: " + b"c" * 200 + b"\r\nX-D: " + b"d" * 200 + b"\r\nX-E: " + b"e" * 200 + b"\r\n\r\n", 431),
         ("more fields than the bound", b"GET / HTTP/1.1\r\nHost: h\r\n" + b"".join(b"X-%d: v\r\n" % i for i in range(9)) + b"\r\n", 431),
         ("a body past the bound", b"POST / HTTP/1.1\r\nHost: h\r\nContent-Length: 1001\r\n\r\n", 413),

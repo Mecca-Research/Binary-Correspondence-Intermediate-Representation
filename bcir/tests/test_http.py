@@ -3,6 +3,7 @@ http.server are `tools/net/transports.py`'s; these witnesses need nothing outsid
 
 from __future__ import annotations
 
+import functools
 import random
 
 from bcir.frontends.abnf import corpus, native, recognize, sample
@@ -18,7 +19,8 @@ def _status(kind: str, data: bytes, limits: Limits = Limits(), *, expect=None) -
         reader.feed(data)
     except HttpError as exc:
         return exc.status
-    return "accepted"
+    # a refusal behind messages that were whole is raised by the next call
+    return "accepted" if reader.refusal is None else reader.refusal.status
 
 
 def _request(*lines: bytes, body: bytes = b"") -> bytes:
@@ -350,3 +352,80 @@ def test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar():
     assert reader.close() == []
     reader, [message] = response(b"HTTP/1.1 403 No\r\nContent-Length: 2\r\n\r\nno", "CONNECT")
     assert message.body == b"no" and not reader.tunnel
+
+
+def test_what_was_whole_before_a_refusal_is_given_first():
+    """RFC 9112 §9.3.2: a server answers its requests in the order they came. The messages that were complete before one
+    that is refused are returned; the refusal is raised by the next call, and by every call after it."""
+    good = _request(b"GET /first HTTP/1.1", b"Host: h")
+    bad = _request(b"POST /second HTTP/1.1", b"Host: h", b"Transfer-Encoding: gzip, chunked")
+
+    def refused(action) -> int:
+        try:
+            action()
+        except HttpError as exc:
+            return exc.status
+        raise AssertionError("taken")
+
+    for cut in range(len(good) + 1, len(good) + len(bad)):
+        reader = Reader("request")
+        got = reader.feed((good + bad)[:cut])
+        assert [m.target for m in got] == [b"/first"] and reader.refusal is None, cut
+        assert refused(functools.partial(reader.feed, (good + bad)[cut:] + good)) == 501, cut
+        for again in (
+            functools.partial(reader.feed, b""),
+            functools.partial(reader.feed, good),
+            reader.close,
+        ):
+            assert refused(again) == 501, cut
+    reader = Reader("request")
+    got = reader.feed(good + good + bad + good)
+    assert [m.target for m in got] == [b"/first"] * 2 and refused(lambda: reader.feed(b"")) == 501
+    # with nothing before it, it is raised at once, and kept
+    reader = Reader("request")
+    assert refused(lambda: reader.feed(bad)) == 501 and refused(reader.close) == 501
+    assert reader.refusal.status == 501 and Reader("request").refusal is None
+
+
+def test_an_interim_response_is_not_its_requests_answer():
+    """RFC 9110 §15.2: "A client MUST be able to parse one or more 1xx responses received prior to a final response, even
+    if the client does not expect one." The final response is the request's, so it is the one that is read by the
+    request's method; a 101 is the end of HTTP/1.1 on the connection (§15.2.2)."""
+    hints = b"HTTP/1.1 103 Early Hints\r\nLink: </a>\r\n\r\n"
+    go_on = b"HTTP/1.1 100 Continue\r\n\r\n"
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n"
+    reader = Reader("response")
+    reader.expect("HEAD")
+    reader.expect("GET")
+    got = reader.feed(hints + go_on + head + hints + head + b"hello")
+    assert [(m.status, m.interim, m.body) for m in got] == [
+        (103, True, b""),
+        (100, True, b""),
+        (200, False, b""),
+        (103, True, b""),
+        (200, False, b"hello"),
+    ]
+    assert got[0].field("link") == b"</a>"
+    # an interim response has no body, whatever it says of one
+    reader = Reader("response")
+    reader.expect("GET")
+    got = reader.feed(b"HTTP/1.1 102 Processing\r\nContent-Length: 5\r\n\r\n" + head + b"hello")
+    assert [(m.status, m.body) for m in got] == [(102, b""), (200, b"hello")]
+    # their number before one final response is bounded, and the next request has its own
+    reader = Reader("response", Limits(interim=2))
+    got = reader.feed(hints * 2 + head + b"hello" + hints * 2)
+    assert [m.status for m in got] == [103, 103, 200, 103, 103]
+    assert _status("response", hints * 3, Limits(interim=2)) == 400
+    assert _status("response", hints * 32 + head + b"hello") == "accepted"
+    assert _status("response", hints * 33 + head + b"hello") == 400
+    # a 101: what follows it is another protocol's
+    switch = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\n"
+    reader = Reader("response")
+    reader.expect("GET")
+    [message] = reader.feed(switch + b"\x00\x01frames")
+    assert message.status == 101 and not message.interim and reader.tunnel and not reader.methods
+    assert reader.feed(b"more") == [] and bytes(reader.buffer) == b"\x00\x01framesmore"
+    assert reader.close() == []
+    # a request is none of this
+    [message] = Reader("request").feed(_request(b"GET / HTTP/1.1", b"Host: h"))
+    assert not message.interim

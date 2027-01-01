@@ -570,6 +570,13 @@
    "new": "    if False:\n",
    "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
    "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-79 a message opened with a key that is for RSASSA-PSS alone",
+   "old": "    if key is not None and key.name == \"rsa-pss\":\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_is_for_what_its_certificate_says",
+   "path": "bcir/cms/recipients.py"
   }
  ]
 }

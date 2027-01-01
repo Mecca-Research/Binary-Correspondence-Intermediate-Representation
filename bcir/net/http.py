@@ -38,6 +38,7 @@ MAX_LEADING_CRLF = 4
 STATUS = {
     400: "Bad Request",
     413: "Content Too Large",
+    414: "URI Too Long",
     431: "Request Header Fields Too Large",
     501: "Not Implemented",
     505: "HTTP Version Not Supported",
@@ -57,6 +58,8 @@ class Limits:
     fields: int = 100
     body: int = 16 << 20
     chunk_line: int = 1024
+    #: interim responses (1xx) before a request's final one
+    interim: int = 32
 
 
 @functools.cache
@@ -202,6 +205,12 @@ class Message:
         return m.group(1) if m else self.field("host")
 
     @property
+    def interim(self) -> bool:
+        """A response that is not its request's answer yet (RFC 9110 §15.2): a 1xx, but a 101, which ends HTTP/1.1 on
+        the connection."""
+        return self.status is not None and 100 <= self.status < 200 and self.status != 101
+
+    @property
     def keep_alive(self) -> bool:
         tokens = {t.strip().lower() for v in self.fields("connection") for t in v.split(b",")}
         if self.version >= (1, 1):
@@ -229,25 +238,41 @@ class Reader:
         self.body_size = 0
         self.methods: list[str] = []
         self.closed = False
-        #: A response has made the connection a tunnel (a 2xx to CONNECT): what follows it is in `buffer`, and is no message.
+        #: A response has made the connection a tunnel (a 2xx to CONNECT), or another protocol's (a 101): what follows it
+        #: is in `buffer`, and is no message.
         self.tunnel = False
+        #: what ended the reading: every call after it raises it
+        self.refusal: HttpError | None = None
+        self.interims = 0
 
     def expect(self, method: str) -> None:
         self.methods.append(method)
 
     def feed(self, data: bytes) -> list[Message]:
+        """The messages that `data` completes. What is refused ends the reading; the messages that were complete before
+        it are returned first, and the refusal is raised by the next call (it is `refusal` meanwhile): a server answers
+        its requests in the order they came (RFC 9112 §9.3.2), so the ones before a bad one have their answers."""
+        if self.refusal is not None:
+            raise self.refusal
         self.buffer += data
         out = []
-        while True:
-            message = self._step()
-            if message is None:
-                break
-            out.append(message)
+        try:
+            while True:
+                message = self._step()
+                if message is None:
+                    break
+                out.append(message)
+        except HttpError as exc:
+            self.refusal = exc
+            if not out:
+                raise
         return out
 
     def close(self) -> list[Message]:
         """The peer closed: a response read until close is complete; anything else that was
         begun is not."""
+        if self.refusal is not None:
+            raise self.refusal
         self.closed = True
         if self.state == "until-close":
             message = self.message
@@ -374,12 +399,21 @@ class Reader:
             # §6.1: the framing of such a message is faulty, whatever else it says of its length
             raise HttpError(400, "a Transfer-Encoding in an HTTP/1.0 message (RFC 9112 §6.1)")
         if self.kind == "response":
+            if m.interim:
+                # RFC 9110 §15.2: any number of them come before the final response, which alone is the request's
+                self.interims += 1
+                if self.interims > self.limits.interim:
+                    raise HttpError(400, f"more than {self.limits.interim} interim responses")
+                self.state = "done"
+                return
+            self.interims = 0
             method = self.methods.pop(0) if self.methods else None
-            if method == "CONNECT" and 200 <= m.status < 300:
-                # §6.3: the connection is a tunnel after it; its length fields are ignored, and nothing more is read
+            if (method == "CONNECT" and 200 <= m.status < 300) or m.status == 101:
+                # §6.3: the connection is a tunnel after it; its length fields are ignored, and nothing more is read.
+                # After a 101 it is another protocol's (RFC 9110 §15.2.2)
                 self.state, self.tunnel = "done", True
                 return
-            if method == "HEAD" or m.status < 200 or m.status in (204, 304):
+            if method == "HEAD" or m.status in (204, 304):
                 self.state = "done"
                 return
         length = m.fields("content-length")

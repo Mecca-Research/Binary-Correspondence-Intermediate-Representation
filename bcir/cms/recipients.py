@@ -231,6 +231,10 @@ def _oaep_digest(params: bytes | None) -> str:
 
 
 def _transported(alg, wrapped: bytes, recipient, providers, size: int) -> bytes:
+    key = recipient.certificate.key
+    if key is not None and key.name == "rsa-pss":
+        # what is not made is not opened: the key is certified for signatures alone
+        raise CmsError("recipient", "key transport to a key for RSASSA-PSS alone (RFC 4055 §1.2)")
     if alg.oid == x509.RSA_ENCRYPTION:
         if alg.parameters not in (None, x509.NULL):
             raise CmsError("syntax", "rsaEncryption's parameters are NULL (RFC 3370 §4.2.1)")
