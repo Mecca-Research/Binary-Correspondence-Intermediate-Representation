@@ -66,6 +66,26 @@ def _named(*names):
     return [c for c in ALL_CANDIDATES if c.name in set(names)]
 
 
+def _rounds_with_the_faster_decode(faster, slower, rounds: int = 33) -> int:
+    """In how many of `rounds` does the Python harness report `faster` as the faster decode of the two.
+
+    One `measure_one` keeps the least of five runs, and a decode of this record takes some microseconds: each
+    candidate is measured in less than a tenth of a millisecond, the one after the other. Where other tests run
+    beside this one, a burst of load falls on the one candidate's runs and misses the other's, and then the order
+    of the two turns now and then; a shared runner did that. So the two are measured back to back many times,
+    the one first and then the other first, and the rounds are counted: what the harness reports is what it
+    reports in most of them. The least time over all the rounds would not do: under load that stays, one clean
+    run of the one candidate alone moves it.
+    """
+    count = 0
+    for number in range(rounds):
+        pair = (faster, slower) if number % 2 else (slower, faster)
+        measured = {m.candidate: m for m in (measure_one(c, _RECORD, _VALUE) for c in pair)}
+        assert all(m.legal for m in measured.values()), [m.refusal for m in measured.values()]
+        count += measured[faster.name].decode_ns < measured[slower.name].decode_ns
+    return count
+
+
 # --- the finding ----------------------------------------------------------------------------
 
 
@@ -88,10 +108,12 @@ def test_the_oracle_ordering_is_inverted_by_the_native_measurement():
     if not native_available():
         return
     pair = _named("DER", "JER")
-    oracle = {m.candidate: m for m in (measure_one(c, _RECORD, _VALUE) for c in pair)}
-    assert oracle["JER"].decode_ns < oracle["DER"].decode_ns, (
+    named = {candidate.name: candidate for candidate in pair}
+    rounds = 33
+    faster = _rounds_with_the_faster_decode(named["JER"], named["DER"], rounds)
+    assert 2 * faster > rounds, (
         "the Python harness no longer reports JER as the faster decode; §2's caveat and "
-        "this test both need revisiting"
+        f"this test both need revisiting (JER the faster in {faster} of {rounds} measurements)"
     )
 
     table = measured_table(_RECORD, _VALUE, target="host", cal_gen=1, candidates=pair)

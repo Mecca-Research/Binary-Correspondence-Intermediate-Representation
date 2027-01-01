@@ -289,6 +289,23 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — CI: the test of the two decode orders counts many measurements, where it took one**
+  (`bcir/tests/test_asn1_native_bench.py`).
+  - **What was wrong.** CI's Python suite on LLVM 23 and Python 3.15 failed at
+    `test_the_oracle_ordering_is_inverted_by_the_native_measurement`: "the Python harness no longer reports JER as
+    the faster decode". Nothing on that test's path had changed. The test took one measurement of each candidate,
+    the one after the other: the least of five runs of a decode that takes some fifteen microseconds. Where other
+    tests run beside it, a burst of load falls on the one candidate's runs and misses the other's, and the order
+    turns.
+  - **What is built.** The test measures the two back to back in 33 rounds, the one first and then the other
+    first, and holds that the harness reports JER as the faster in most of them.
+  - **Evidence.** On this host with Python 3.15.2 one measurement as it was turned in 1 of 300 on a quiet machine,
+    and in 12 and 14 of 2,000 under load that comes and goes (8 and 16 processes on 4 cores). The least times over
+    32 rounds, tried first, did not turn in 600 trials under such load but once came within 2% of it. Counted in
+    rounds, JER is the faster in at least 29 of 33 in each of 600 trials under such load, and in at least 31
+    without it; a majority takes 17. Asked the other way the count is 0 of 33, so the test still fails when the
+    order is the other. The module passes in the thorough tier on Python 3.13, 3.15 and 3.11.
+
 - **2027-01-01 — IF-5: the test rail matches what is read of an absent component as its DEFAULT is written**
   (`bcir/tests/ecn_codec_rail.py`; `test_cgen_ecn_codec.py`).
   - **What was wrong.** CI's oracle jobs run the thorough tier, and the scratch work's tests had been run in the
