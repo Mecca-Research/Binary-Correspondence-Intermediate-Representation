@@ -213,9 +213,13 @@ class UnicodeRecordInterface:
     def __init__(self, bpe, rows):
         if bpe.unversioned:
             raise ValueError("alignment requires v2")
-        prefix, _, _ = alphabet(rows)
+        prefix, _, atomic = alphabet(rows)
         if tuple(bpe.merges[: len(prefix)]) != tuple(prefix):
             raise ValueError("invalid scalar alignment inventory")
+        # In a prefix-only vocabulary every merge extends a UTF-8 lead
+        # with a continuation byte. None can cross a scalar boundary.
+        # Even one additional learned merge requires the ranked encoder.
+        self._atomic = atomic if len(bpe.merges) == len(prefix) else None
         self.spec = binding(rows)
         self.bpe = bpe
         self.rows = rows
@@ -284,6 +288,16 @@ class UnicodeRecordInterface:
         return hashlib.sha256(self.to_json().encode()).hexdigest()
 
     def encode(self, raw):
+        if self._atomic is None:
+            return self.encode_reference(raw)
+        normalized = nfc_lf(decode_raw_bytes(raw, errors="strict"))
+        self._admit(normalized)
+        ids = [self._atomic[ch] for ch in normalized]
+        self._validate(normalized, ids)
+        return ids
+
+    def encode_reference(self, raw):
+        """Independent byte-merge path, also used for learned vocabularies."""
         text = decode_raw_bytes(raw, errors="strict")
         normalized = nfc_lf(text)
         self._admit(normalized)
