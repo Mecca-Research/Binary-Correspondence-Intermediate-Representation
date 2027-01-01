@@ -30,6 +30,15 @@
 > - *ECN in C.* Landed on 2027-01-01: `cgen_ecn_codec.py` writes the plan of a specification as tables, and
 >   `runtime/c/bcir_ecn_codec.c` encodes and decodes by them. The older generated C (`cgen_ecn.py`, an encoder alone) and R25
 >   still stand on the rail before the codec: the frame header moves next, then R25.
+>   The two rails do not read X.692 alike at every point, and the move has to settle each. Seen in the code: the older
+>   rail holds one object per class for a whole module where 9.5.2 says it of a set; it refuses a dummy that a plain
+>   type governs, which C.1's production has and its rules a) to d) do not name; and its `test-range` counts the values
+>   of a range (the upper bound less the lower one, and one more) where the codec takes the upper bound less the lower
+>   one, which is E.12's word for a range and the only one that X.692 has. Reported by the review of the C, and not yet
+>   held against the older rail: it lets nothing else be set beside any replacement, where the clauses of 23 say so of
+>   `REPLACE STRUCTURE`; and it does not tell a reversal whose unit is 1 from one whose unit is the repetition's.
+>   The C codec does not tell ahead how much scratch memory a specification needs: a caller learns that from the
+>   answer `BCIR_ECN_SCRATCH` and calls again with more.
 >
 > **Where each rule fits (2027-01-01).** [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)
 > places each encoding rule on the boundaries of BCIR's own system, by what a boundary requires and then by octets: ECN

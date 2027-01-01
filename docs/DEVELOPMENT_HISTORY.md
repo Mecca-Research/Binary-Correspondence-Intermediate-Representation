@@ -346,7 +346,9 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     million executions from an empty corpus and from the fixtures' seeds, found nothing. Five fault tables, 1,254
     rows, are each caught.
   - **What stays.** The older generated C (`cgen_ecn.py`, an encoder alone) and R25 still stand on the rail before
-    the codec. The frame header moves next, then R25.
+    the codec. The frame header moves next, then R25. The points where the two rails do not read X.692 alike are at
+    the head of the interface roadmap, `test-range` among them, and so is the scratch memory, whose need the C does
+    not tell ahead.
 - **2027-01-01 — The C fault tables swept, and a test that held on one kind of host only**
   (`bcir/tests/test_c_xer.py`, `test_xdr.py`, `test_transport.py`; `asn1-later.json`).
   - **The sweep.** The 43 tables of the generated C and of the C twins were swept whole, 1,363 rows. Five were not

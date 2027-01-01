@@ -2150,7 +2150,8 @@ digest**. Two rails have it.
 - **In C.** `cgen_ecn_codec.py` writes the plan of a specification as constant tables, and `runtime/c/bcir_ecn_codec.c`
   encodes and decodes by them, with the oracle's octets, values and refusals (`bcir/tests/test_cgen_ecn_codec.py`).
   The runtime is freestanding, allocates nothing and does not call itself: what is at work stands in scratch memory
-  that the caller gives, and too little of it is an answer of its own. Two boundaries are the runtime's: a number has
+  that the caller gives, and too little of it is an answer of its own. How much a specification needs is not told
+  ahead of a call. Two boundaries are the runtime's: a number has
   64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
   most. The generator refuses by name what it does not write as tables: the options of an encoder (§17.7), a random
   order (§22.10.4), open types (§23.10), every built-in set but PER-BASIC-UNALIGNED (§18.2), contents by the rules
