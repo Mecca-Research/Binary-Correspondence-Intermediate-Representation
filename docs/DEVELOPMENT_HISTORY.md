@@ -329,6 +329,30 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     they are re-anchored and were seen caught again. Both front ends say the same of every row of
     `asn1_earlier_rows`, as X.680 has it now and under the form's name. The new sources were fetched from their
     publishers by their pins, and the census of all 271 modules held.
+- **2027-01-01 — IF-19: HACL\*'s full build as a provider**
+  (`bcir/hosted/crypto/evercrypt.py`, `tools/crypto/vectors.py`; `test_crypto_evercrypt.py`, `crypto-evercrypt.json`;
+  CI's `crypto-providers`).
+  - **What it is.** The owner approved the build of HACL\* that IF-19 waited for. The provider `evercrypt` loads the
+    built `libevercrypt.so` through `ctypes` and gives the contract ChaCha20-Poly1305, AES-GCM with keys of 128 and
+    256 bits, X25519, Ed25519, ECDSA and ECDH over P-256, RSA-PSS, HMAC, SHA-2 and SHA-3, with HKDF and X9.63's
+    derivation over them. The caller or `BCIR_HACL_LIBRARY` names the library. There is no default path, and
+    without a library the provider is unavailable. `hacl` stays what CPython builds in.
+  - **What it found.** No vector failed: of 28,393, the provider runs 7,713, of which 7,637 pass and 76 are refused by
+    the declared policy (AES-GCM nonces that are not 96 bits). Reading the library for its preconditions found what its headers do
+    not say or leave to the caller, and the binding answers for each:
+    - before `EverCrypt_AutoConfig2_init` the library takes the CPU for one without features and refuses AES-GCM;
+    - `EverCrypt_AEAD_encrypt_expand` does not look at the length of a ChaCha20-Poly1305 nonce;
+    - `Hacl_HKDF_expand_*` puts the whole of `info` on the stack, so HKDF is the contract's own over HACL\*'s HMAC;
+    - the header of RSA-PSS asks for exponents as long as the modulus, and the code reads as many octets as their
+      bits need;
+    - EverCrypt compares whole tags alone, so a GCM tag cut short is opened by sealing twice;
+    - HACL\* leaves ECDSA's secret number to its caller: it is drawn from the system and checked by the library.
+  - **The pin.** `tools/crypto/vectors.py --fetch-hacl` fetches the C distribution at one commit and refuses it unless
+    the digest over every file is the pinned one. CI builds a copy of it, holds the binding's prototypes to the
+    library's own headers, runs the known answers, and requires the provider in the vector gate.
+  - **What is left.** libcrux's ML-KEM and ML-DSA need an approval of their own.
+  - **Faults.** `crypto-evercrypt.json` (46), against a stand-in that holds every call to what the function reads, so
+    that neither the table nor the unit tests need the library.
 - **2027-01-01 — Where each ASN.1 encoding rule fits, and fields read where they lie**
   (`bcir/asn1/placement.py`, `bcir/asn1/views.py`, `bcir/asn1/layout.py`, `tools/asn1/placement.py`,
   `tools/asn1/cli.py`; `test_asn1_placement.py`, `test_asn1_placement_record.py`, `test_asn1_views.py`; the record

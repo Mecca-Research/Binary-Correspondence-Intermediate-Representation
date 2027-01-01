@@ -1,0 +1,342 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_crypto_evercrypt:test_without_its_library_the_provider_is_unavailable",
+  "bcir.tests.test_crypto_evercrypt:test_the_identity_is_the_librarys_file_and_is_not_cpythons",
+  "bcir.tests.test_crypto_evercrypt:test_aes_gcm_is_declared_only_where_the_library_answers_for_it",
+  "bcir.tests.test_crypto_evercrypt:test_every_call_is_as_its_header_has_it",
+  "bcir.tests.test_crypto_evercrypt:test_a_length_that_the_function_does_not_read_stops_before_the_call",
+  "bcir.tests.test_crypto_evercrypt:test_an_rsa_key_that_the_library_has_no_room_for_stops_before_the_call",
+  "bcir.tests.test_crypto_evercrypt:test_what_the_library_refuses_is_refused",
+  "bcir.tests.test_crypto_evercrypt:test_ecdsas_secret_number_is_drawn_until_it_is_one_and_never_twice",
+  "bcir.tests.test_crypto_evercrypt:test_a_tag_cut_short_is_held_to_the_first_octets_of_the_whole_one",
+  "bcir.tests.test_crypto_evercrypt:test_the_gate_has_the_provider_and_a_missing_library_is_no_pass",
+  "bcir.tests.test_crypto_evercrypt:test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+  "bcir.tests.test_crypto_evercrypt:test_ci_builds_the_pinned_hacl_and_requires_it"
+ ],
+ "faults": [
+  {
+   "label": "EC-1 a library searched for by the system",
+   "old": "    if not os.path.isfile(path):  #",
+   "new": "    if False:  #",
+   "expects": "test_without_its_library_the_provider_is_unavailable",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-2 a library that does not load ends the caller",
+   "old": "    except OSError as exc:\n        raise Unavailable",
+   "new": "    except KeyError as exc:\n        raise Unavailable",
+   "expects": "test_without_its_library_the_provider_is_unavailable",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-3 a library without a function taken",
+   "old": "            raise Unavailable(f\"{path} has no {name}\") from None",
+   "new": "            continue",
+   "expects": "test_without_its_library_the_provider_is_unavailable",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-4 the variable not asked",
+   "old": "library = library or os.environ.get(LIBRARY)",
+   "new": "library = library or \"\"",
+   "expects": "test_without_its_library_the_provider_is_unavailable",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-5 the build is not the file",
+   "old": "hashlib.sha256(fh.read()).hexdigest()\n        lib",
+   "new": "hashlib.sha256(path.encode()).hexdigest()\n        lib",
+   "expects": "test_the_identity_is_the_librarys_file_and_is_not_cpythons",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-6 the name of the other HACL*",
+   "old": "\"evercrypt\", \"libevercrypt through",
+   "new": "\"hacl-star\", \"libevercrypt through",
+   "expects": "test_the_identity_is_the_librarys_file_and_is_not_cpythons",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-7 the CPU is not looked at",
+   "old": "        self._lib.EverCrypt_AutoConfig2_init()",
+   "new": "        pass",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-8 AES-GCM declared whatever the library answers",
+   "old": "            if status != _SUCCESS:\n                self.absent",
+   "new": "            if False:\n                self.absent",
+   "expects": "test_aes_gcm_is_declared_only_where_the_library_answers_for_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-9 one size of AES-GCM asked for both",
+   "old": "self._encrypt_expand(name, bytes(size), bytes(12), b\"\", b\"\")",
+   "new": "self._encrypt_expand(\"aes-128-gcm\", bytes(16), bytes(12), b\"\", b\"\")",
+   "expects": "test_aes_gcm_is_declared_only_where_the_library_answers_for_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-10 a prototype left to ctypes",
+   "old": "        function.restype, function.argtypes = result, parameters\n",
+   "new": "        function.restype = result\n",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-11 a length past 32 bits cut",
+   "old": "    if size is None and len(data) > MOST:",
+   "new": "    if False:",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-12 a length that is not the function's",
+   "old": "    if size is not None and len(data) != size:",
+   "new": "    if size is not None and len(data) > size:",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-13 a nonce of any length for ChaCha20-Poly1305",
+   "old": "12 if name == \"chacha20-poly1305\" else None",
+   "new": "None",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-14 an empty nonce",
+   "old": "        if not nonce:",
+   "new": "        if False:",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-15 a tag of another length",
+   "old": "            _octets(tag, _TAG),",
+   "new": "            _octets(tag),",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-16 an RSA signature of another length",
+   "old": "sig = _octets(signature, (bits + 7) // 8)",
+   "new": "sig = _octets(signature)",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-17 the key length of AES-256 for AES-128",
+   "old": "_octets(key, 16 if name == \"aes-128-gcm\" else 32)",
+   "new": "_octets(key)",
+   "expects": "test_a_length_that_the_function_does_not_read_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-18 the two AES-GCM numbers taken for each other",
+   "old": "\"aes-128-gcm\": 0, \"aes-256-gcm\": 1",
+   "new": "\"aes-128-gcm\": 1, \"aes-256-gcm\": 0",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-19 SHA-384 and SHA-512 taken for each other in RSASSA-PSS",
+   "old": "\"sha384\": 2, \"sha512\": 3",
+   "new": "\"sha384\": 3, \"sha512\": 2",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-20 a hash function for another",
+   "old": "\"sha3-256\": \"Hacl_Hash_SHA3_sha3_256\"",
+   "new": "\"sha3-256\": \"Hacl_Hash_SHA2_hash_256\"",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-21 r and s in each other's place",
+   "old": "verif_p256_sha2(size, text, raw, r, s)",
+   "new": "verif_p256_sha2(size, text, raw, s, r)",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-22 the length of the salt not given",
+   "old": "n, e, params, len(signature)",
+   "new": "n, e, 32, len(signature)",
+   "expects": "test_every_call_is_as_its_header_has_it",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-23 a modulus of any length on the stack",
+   "old": "if not 0 < bits <= RSA_MOST_BITS or",
+   "new": "if not 0 < bits or",
+   "expects": "test_an_rsa_key_that_the_library_has_no_room_for_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-24 a private exponent of any size",
+   "old": "        if not 0 < private.d < private.n:",
+   "new": "        if False:",
+   "expects": "test_an_rsa_key_that_the_library_has_no_room_for_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-25 the length of the private exponent told",
+   "old": "            bits,  # of the private",
+   "new": "            private.d.bit_length(),  # of the private",
+   "expects": "test_an_rsa_key_that_the_library_has_no_room_for_stops_before_the_call",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-26 a point that is not on the curve told as a bad signature",
+   "old": "            if not self._lib.Hacl_P256_validate_public_key(raw):",
+   "new": "            if False:",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-27 a peer's point that the library refuses",
+   "old": "        if not self._lib.Hacl_P256_dh_responder(out, raw, _octets(private, 32)):",
+   "new": "        if self._lib.Hacl_P256_dh_responder(out, raw, _octets(private, 32)) is None:",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-28 a private scalar that the library refuses",
+   "old": "        if not self._lib.Hacl_P256_dh_initiator(out, _octets(private, 32)):",
+   "new": "        if self._lib.Hacl_P256_dh_initiator(out, _octets(private, 32)) is None:",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-29 a signature that the library did not make",
+   "old": "            raise CryptoError(\"provider-error\", \"HACL* gives no signature\")",
+   "new": "            pass",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-30 an RSA signature that does not verify under its own key",
+   "old": "            raise CryptoError(\"invalid-key\", \"the RSA private key is not its public key's\")",
+   "new": "            pass",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-31 a tag that does not verify told as a failure of the provider",
+   "old": "        if status == _AUTH_FAILURE:",
+   "new": "        if False:",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-32 an error of the cipher passed over",
+   "old": "        if status != _SUCCESS:\n            raise CryptoError(\"provider-error\"",
+   "new": "        if False:\n            raise CryptoError(\"provider-error\"",
+   "expects": "test_what_the_library_refuses_is_refused",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-33 the secret number of ECDSA not checked",
+   "old": "            if self._lib.Hacl_P256_validate_private_key(_octets(drawn, 32)):",
+   "new": "            if True:",
+   "expects": "test_ecdsas_secret_number_is_drawn_until_it_is_one_and_never_twice",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-34 one secret number for every ECDSA signature",
+   "old": "        for _ in range(64):\n            drawn = self._random(32)\n",
+   "new": "        for i in range(64):\n            drawn = i.to_bytes(32, \"big\")\n",
+   "expects": "test_ecdsas_secret_number_is_drawn_until_it_is_one_and_never_twice",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-35 a salt that is not drawn",
+   "old": "self._sign_pss(alg, private, message, self._random(salt_length))",
+   "new": "self._sign_pss(alg, private, message, bytes(salt_length))",
+   "expects": "test_ecdsas_secret_number_is_drawn_until_it_is_one_and_never_twice",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-36 a short tag not compared",
+   "old": "        if not tag or not hmac.compare_digest(whole[: len(tag)], tag):",
+   "new": "        if not tag:",
+   "expects": "test_a_tag_cut_short_is_held_to_the_first_octets_of_the_whole_one",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-37 no tag taken for a short one",
+   "old": "        if not tag or not hmac.compare_digest",
+   "new": "        if not hmac.compare_digest",
+   "expects": "test_a_tag_cut_short_is_held_to_the_first_octets_of_the_whole_one",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-38 the last octets of a tag for a short one",
+   "old": "whole[: len(tag)], tag)",
+   "new": "whole[-len(tag) :], tag)",
+   "expects": "test_a_tag_cut_short_is_held_to_the_first_octets_of_the_whole_one",
+   "path": "bcir/hosted/crypto/evercrypt.py"
+  },
+  {
+   "label": "EC-39 the provider left out of the gate",
+   "old": "\"hacl\", \"evercrypt\", \"intree-c\", \"intree-python\")\n",
+   "new": "\"hacl\", \"intree-c\", \"intree-python\")\n",
+   "expects": "test_the_gate_has_the_provider_and_a_missing_library_is_no_pass",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-40 a missing library passes where it is required",
+   "old": "            if name in require:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_gate_has_the_provider_and_a_missing_library_is_no_pass",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-41 HACL* of another digest taken",
+   "old": "    if got != HACL_DIGEST:\n",
+   "new": "    if False:\n",
+   "expects": "test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-42 files beside the pinned ones taken",
+   "old": "    for rel in _walk(root):\n",
+   "new": "    for rel in (r for r in _walk(root) if not r.endswith(\"more.h\")):\n",
+   "expects": "test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-43 a link among the sources followed",
+   "old": "            if os.path.islink(path):\n                raise",
+   "new": "            if False:\n                raise",
+   "expects": "test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-44 sources that are not the pinned ones written over",
+   "old": "        if os.path.exists(out):  #",
+   "new": "        if False:  #",
+   "expects": "test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-45 a configure script that does not run",
+   "old": "        shutil.copy(path, os.path.join(out, rel))",
+   "new": "        shutil.copyfile(path, os.path.join(out, rel))",
+   "expects": "test_hacls_sources_are_refused_unless_they_are_the_pinned_ones",
+   "path": "tools/crypto/vectors.py"
+  },
+  {
+   "label": "EC-46 another commit of HACL* than the cache holds",
+   "old": "HACL = \"f557",
+   "new": "HACL = \"0557",
+   "expects": "test_ci_builds_the_pinned_hacl_and_requires_it",
+   "path": "tools/crypto/vectors.py"
+  }
+ ]
+}

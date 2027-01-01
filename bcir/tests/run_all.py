@@ -525,6 +525,7 @@ _MODULES = [
     "bcir.tests.test_xml10",
     "bcir.tests.test_contract",
     "bcir.tests.test_crypto",
+    "bcir.tests.test_crypto_evercrypt",
     "bcir.tests.test_pkix",
     "bcir.tests.test_cms",
     "bcir.tests.test_cms_recipients",

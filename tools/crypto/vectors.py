@@ -1,7 +1,8 @@
 """IF-19's vector gate: Wycheproof and NIST ACVP vectors on every provider.
 
     python3 tools/crypto/vectors.py --fetch DIR            # both suites, at their pinned commits
-    python3 tools/crypto/vectors.py --run DIR [--require openssl,hacl,intree-c,intree-python]
+    python3 tools/crypto/vectors.py --fetch-hacl DIR       # HACL*'s C distribution, likewise, to build
+    python3 tools/crypto/vectors.py --run DIR [--require openssl,hacl,evercrypt,intree-c,intree-python]
                                     [--json-out FILE]      # exit 0 only on PASS
 
 **The vectors.** Wycheproof (C2SP, Apache-2.0) and the sample vectors NIST's ACVP-Server
@@ -10,9 +11,15 @@ commit (`WYCHEPROOF`, `ACVP`), sparsely, and held to one digest of the files rea
 what `--run` reads is what was reviewed. Neither is vendored.
 
 **The providers**: OpenSSL through pyca/cryptography (`openssl`, hosted), HACL* as CPython
-builds it in (`hacl`), and BCIR's own units, the C rail (`intree-c`) and the oracle's Ed25519
+builds it in (`hacl`), HACL* from a full build (`evercrypt`, hosted: `BCIR_HACL_LIBRARY` names the
+`libevercrypt.so`), and BCIR's own units, the C rail (`intree-c`) and the oracle's Ed25519
 (`intree-python`). A provider that cannot be constructed here is UNAVAILABLE; `--require` names
-the ones whose absence is a failure (the CI job that installs them passes all four, L2).
+the ones whose absence is a failure (the CI job that installs them passes them all, L2).
+
+**HACL*'s distribution** (`--fetch-hacl`) is held as the vectors are: its commit (`HACL`) and one
+digest over every file of it (`HACL_DIGEST`). What it fetches is `DIR/hacl-star`, never vendored; the
+build goes into a copy, since a file more than the pinned ones is refused:
+`cd COPY/dist/gcc-compatible && ./configure && make libevercrypt.so`.
 
 **The verdict** (`bcir.crypto.vectors.outcome`) fails closed: no provider accepts an invalid
 case; no valid case is refused but by a declared policy reason; every accepted output equals
@@ -135,9 +142,24 @@ ACVP_FILES = tuple(
 
 #: SHA-256 over the fetched files (`_digest`).
 DIGEST = "7af80ff80139befd4cbfb177f00653497e413d0d1938a72985824521a14b9967"
-PROVIDERS = ("openssl", "hacl", "intree-c", "intree-python")
+PROVIDERS = ("openssl", "hacl", "evercrypt", "intree-c", "intree-python")
+
+#: HACL*: the C distribution for gcc and clang, and the headers that it includes.
+HACL_REPO = "https://github.com/hacl-star/hacl-star"
+HACL = "f557259007db9933442dde10aa995c1b00bd3446"
+HACL_TREES = ("dist/gcc-compatible", "dist/karamel")
+HACL_FILES = ("LICENSE",)
+#: SHA-256 over every file of them (`_hacl_digest`).
+HACL_DIGEST = "c26761da3525e223743b279e9de2b548752cfbf66f7c3efeeedc65c1ddc44127"
+
 #: Executed vectors (pass + policy) each provider must reach when it runs.
-FLOORS = {"openssl": 8000, "hacl": 1500, "intree-c": 1500, "intree-python": 200}
+FLOORS = {
+    "openssl": 8000,
+    "hacl": 1500,
+    "evercrypt": 7400,  # within its reach on a CPU without AES-GCM
+    "intree-c": 1500,
+    "intree-python": 200,
+}
 MIN_PER_ALGORITHM = 5
 #: The production policy, but that it names every registered algorithm.
 EVERY = KeyPolicy(allowed=frozenset(ALGORITHMS))
@@ -155,7 +177,31 @@ def _digest(d: str) -> str:
     return h.hexdigest()
 
 
-def _fetch_one(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -> bool:
+def _walk(root: str) -> list[str]:
+    """Every file under `root`, by its path there; a link is an `OSError`."""
+    found = []
+    for at, dirs, files in os.walk(root):
+        for name in dirs + files:
+            path = os.path.join(at, name)
+            if os.path.islink(path):
+                raise OSError(f"{path} is a link")
+        found += [
+            os.path.relpath(os.path.join(at, name), root).replace(os.sep, "/") for name in files
+        ]
+    return sorted(found)
+
+
+def _hacl_digest(root: str) -> str:
+    """Of what is there, so that a file more or less is another digest."""
+    h = hashlib.sha256()
+    for rel in _walk(root):
+        with open(os.path.join(root, rel), "rb") as fh:
+            h.update(rel.encode() + b"\0" + hashlib.sha256(fh.read()).digest())
+    return h.hexdigest()
+
+
+def _checkout(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -> str | None:
+    """The checkout of `files` at `pin`, or None where git fails."""
     src = os.path.join(d, "src-" + name)
     os.makedirs(src, exist_ok=True)
 
@@ -171,7 +217,7 @@ def _fetch_one(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -
     if not os.path.isdir(os.path.join(src, ".git")):
         for step in (("init", "-q"), ("config", "gc.auto", "0"), ("remote", "add", "origin", repo)):
             if git(*step):
-                return False
+                return None
     steps = (
         ("sparse-checkout", "set", "--no-cone", *("/" + f for f in files)),
         ("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", pin),
@@ -180,7 +226,11 @@ def _fetch_one(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -
     for step in steps:
         if git(*step):
             print(f"FAIL: git {' '.join(step[:2])} ({name})", file=sys.stderr)
-            return False
+            return None
+    return src
+
+
+def _copy(d: str, name: str, src: str, files) -> bool:
     out = os.path.join(d, name)
     for rel in files:
         path = os.path.join(src, rel)
@@ -191,8 +241,13 @@ def _fetch_one(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -
             )
             return False
         os.makedirs(os.path.dirname(os.path.join(out, rel)), exist_ok=True)
-        shutil.copyfile(path, os.path.join(out, rel))
+        shutil.copy(path, os.path.join(out, rel))  # with its mode: `configure` is run
     return True
+
+
+def _fetch_one(d: str, name: str, repo: str, pin: str, files: tuple[str, ...]) -> bool:
+    src = _checkout(d, name, repo, pin, files)
+    return src is not None and _copy(d, name, src, files)
 
 
 def fetch(d: str) -> int:
@@ -212,6 +267,33 @@ def fetch(d: str) -> int:
     print(f"vectors digest {got}")
     if got != DIGEST:
         print(f"FAIL: the vectors' digest is not the pinned {DIGEST}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def fetch_hacl(d: str) -> int:
+    os.makedirs(d, exist_ok=True)
+    out = os.path.join(d, "hacl-star")
+    try:
+        if _hacl_digest(out) == HACL_DIGEST:
+            print(f"HACL* digest {HACL_DIGEST} (already fetched)")
+            return 0
+        if os.path.exists(out):  # it may be somebody's: it is not removed here
+            print(f"FAIL: {out} is not the pinned HACL*; remove it", file=sys.stderr)
+            return 1
+        src = _checkout(d, "hacl-star", HACL_REPO, HACL, HACL_TREES + HACL_FILES)
+        if src is None:
+            return 1
+        files = [f"{tree}/{rel}" for tree in HACL_TREES for rel in _walk(os.path.join(src, tree))]
+        if not _copy(d, "hacl-star", src, (*files, *HACL_FILES)):
+            return 1
+        got = _hacl_digest(out)
+    except OSError as exc:
+        print(f"FAIL: HACL*: {exc}", file=sys.stderr)
+        return 1
+    print(f"HACL* digest {got}")
+    if got != HACL_DIGEST:
+        print(f"FAIL: HACL*'s digest is not the pinned {HACL_DIGEST}", file=sys.stderr)
         return 1
     return 0
 
@@ -238,6 +320,10 @@ def provider(name: str):
             from bcir.crypto.hacl import HaclCPython
 
             return HaclCPython()
+        if name == "evercrypt":
+            from bcir.hosted.crypto.evercrypt import EverCrypt
+
+            return EverCrypt()
         if name == "intree-c":
             from bcir.crypto.intree import InTreeC
 
@@ -366,6 +452,9 @@ def run(d: str, require: set[str], json_out: str | None = None) -> int:
         )
         print(f"{name}: {p.identity.text()}")
         print("  " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        absent = dict(getattr(p, "absent", {}))  # what it has not on this host, and why
+        for algorithm, why in sorted(absent.items()):
+            print(f"  without {algorithm}: {why}")
         bad = [o for o in outcomes if o.verdict == "fail"]
         for o in bad[:20]:
             print(
@@ -388,6 +477,7 @@ def run(d: str, require: set[str], json_out: str | None = None) -> int:
         report["providers"][name] = {
             "identity": json.loads(p.identity.canonical()),
             "counts": counts,
+            "absent": absent,
             "per_algorithm": dict(sorted(executed.items())),
             "failures": [f"{o.case.source}/{o.case.file}#{o.case.tc}: {o.detail}" for o in bad],
         }
@@ -408,12 +498,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--fetch", metavar="DIR")
+    g.add_argument("--fetch-hacl", metavar="DIR")
     g.add_argument("--run", metavar="DIR")
     ap.add_argument("--require", default="", help="comma-separated providers whose absence fails")
     ap.add_argument("--json-out", metavar="FILE")
     a = ap.parse_args(argv)
     if a.fetch:
         return fetch(a.fetch)
+    if a.fetch_hacl:
+        return fetch_hacl(a.fetch_hacl)
     require = {x for x in a.require.split(",") if x}
     unknown = require - set(PROVIDERS)
     if unknown:

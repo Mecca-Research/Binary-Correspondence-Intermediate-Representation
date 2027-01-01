@@ -943,14 +943,15 @@ jobs:
 
   crypto-providers:
     # IF-19: Wycheproof and NIST ACVP vectors on every provider -- OpenSSL through
-    # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), and BCIR's own
+    # pyca/cryptography, HACL* as CPython 3.15 builds it in (SHA-2, SHA-3 and HMAC), HACL* from a full
+    # build of its C distribution (AEAD, X25519, Ed25519, P-256, RSA-PSS), and BCIR's own
     # SHA-256, HMAC-SHA256 and Ed25519 on both rails -- fetched by commit and held to one digest,
     # then the constant-time gate over every in-tree secret path (valgrind secret taint and a
     # dudect-style t-test). The one job that installs the providers and valgrind, so every
     # provider and the taint run are required here (L2); test_crypto holds this job to it.
     name: Cryptographic providers (IF-19, Wycheproof + ACVP, constant time)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -991,10 +992,38 @@ jobs:
       - name: Fetch Wycheproof and ACVP at their pinned commits (refused unless the digest is the pinned one)
         run: build/crypto-venv/bin/python tools/crypto/vectors.py --fetch build/crypto-vectors
 
+      - name: Restore the pinned HACL*
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/crypto-hacl
+          key: crypto-hacl-f557259007db9933442dde10aa995c1b00bd3446-v1
+
+      - name: Fetch HACL* at its pinned commit (refused unless the digest is the pinned one)
+        run: build/crypto-venv/bin/python tools/crypto/vectors.py --fetch-hacl build/crypto-hacl
+
+      - name: Build HACL* (libevercrypt.so, in a copy; the cache keeps the sources alone)
+        run: |
+          cp -a build/crypto-hacl/hacl-star build/crypto-hacl-build
+          cd build/crypto-hacl-build/dist/gcc-compatible
+          ./configure
+          make -j 2 libevercrypt.so
+
+      - name: The binding against the built library (its prototypes, the known answers, signatures)
+        env:
+          BCIR_HACL_LIBRARY: build/crypto-hacl-build/dist/gcc-compatible/libevercrypt.so
+        run: >-
+          build/crypto-venv/bin/python tools/testing/check_tests.py
+          --require bcir.tests.test_crypto_evercrypt:_LIBRARY
+          bcir.tests.test_crypto_evercrypt:test_the_prototypes_are_the_headers
+          bcir.tests.test_crypto_evercrypt:test_hacl_gives_the_standards_known_answers
+          bcir.tests.test_crypto_evercrypt:test_hacl_signs_and_verifies_every_family
+
       - name: Every vector on every provider, and the in-tree units against the references
+        env:
+          BCIR_HACL_LIBRARY: build/crypto-hacl-build/dist/gcc-compatible/libevercrypt.so
         run: >-
           build/crypto-venv/bin/python tools/crypto/vectors.py --run build/crypto-vectors
-          --require openssl,hacl,intree-c,intree-python --json-out build/crypto-vectors-report.json
+          --require openssl,hacl,evercrypt,intree-c,intree-python --json-out build/crypto-vectors-report.json
 
       - name: Constant time on every in-tree secret path (valgrind taint required, then dudect)
         run: build/crypto-venv/bin/python tools/crypto/constant_time.py --require-valgrind --json-out build/constant-time-report.json
