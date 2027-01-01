@@ -1,4 +1,4 @@
-"""AIS-4 over Lao and Tibetan. Capture exact row-pair evidence and role-filtered predictions."""
+"""AIS-4 over Lao, Tibetan and Hangul. Capture exact row-pair evidence and role-filtered predictions."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from bcir.kbcir.scope import ExecutionScope
 from db import joins, sources
 from slm import greek_transfer as gt, record_profile as rp, transfer
 from unicode import epoch_lookup, generation, join_lookup, lookup, offline_rag as rag
-from unicode.lookup_checks import require
+from unicode.lookup_checks import refuse, require
 from unicode.query_program import fingerprint
 
 
@@ -35,6 +35,96 @@ def _nested(left, right):
     return tuple((i, j) for i, x in left if x is not None for j, y in right if x == y)
 
 
+def _matching_groups(values, left, right):
+    """Independent equality oracle. Each group denotes the full product of two lists."""
+
+    def invert(rows):
+        result = {}
+        for i in rows:
+            if values[i] is not None:
+                result.setdefault(values[i], []).append(i)
+        return result
+
+    a, b = invert(left), invert(right)
+    return sorted((tuple(ids), tuple(b[k])) for k, ids in a.items() if k in b)
+
+
+def _hangul_catalog(snap, columns):
+    """Certify every pair by its posting groups, then compare bounded explicit results."""
+    selected = [i for i, script in enumerate(columns["script"]) if script == "Hang"]
+    points = columns["code_point"]
+    require(len(selected) == 11623, "Hangul selection")
+    # Three shard transitions fall inside the syllable range. Exercise both
+    # sides of each through the normal bounded catalog and GEM operators.
+    width = rp.der.MAX_RECORDS
+    cuts = [i for i in range(width, len(points), width) if 0xAC00 < points[i] <= 0xD7A3]
+    require(len(cuts) == 3, "syllable shard extent")
+    windows = [list(range(i - 4, i + 4)) for i in cuts]
+    results, timings = {}, {}
+    for scope, where in (("thai", ("script=Thai",)), ("all", ())):
+        targets = [i for i, script in enumerate(columns["script"]) if not where or script == "Thai"]
+        require(len(targets) == (86 if where else rp.HANGUL.count), "Hangul join scope")
+        results[scope], timings[scope] = {}, {}
+        for key, values in columns.items():
+            sample = {}
+            left = joins.Side(snap, key, ("script=Hang",))
+            right = joins.Side(snap, key, where)
+            a = _time(sample, "lower_ns", join_lookup.lower, left)
+            b = _time(sample, "lower_ns", join_lookup.lower, right)
+            choice = _time(sample, "ir_count_ns", plan, a, b)
+            count = _time(sample, "catalog_count_ns", joins.cardinality, left, right)
+            expected = _matching_groups(values, selected, targets)
+            require(
+                count == choice.count == sum(len(x) * len(y) for x, y in expected),
+                "wrong Hangul join size",
+            )
+            # Compare the actual runs before expansion. Several keys have
+            # over 200 million pairs but only one nonempty product.
+            numeric = choice.method == "merge"
+            visit_db = joins._merge if numeric else joins._probe
+            visit_ir = equijoin._merge if numeric else equijoin._postings
+            require(
+                sorted(visit_db(left, right)) == sorted(visit_ir(a.runs, b.runs)) == expected,
+                "different matching postings",
+            )
+            if count > joins.MAX_PAIRS:
+                refuse(joins.execute, left, right)
+                refuse(equijoin.execute, a, b)
+            # The entire Thai scope fits. For the full catalog use the three
+            # disjoint boundary windows as an independent nested-loop check.
+            emitted = []
+            for page in [selected] if where else windows:
+                terms = (
+                    "script=Hang",
+                    f"code_point>={points[page[0]]}",
+                    f"code_point<={points[page[-1]]}",
+                )
+                subset = joins.Side(snap, key, terms)
+                operand = join_lookup.lower(subset)
+                x = [(i, values[i]) for i in page]
+                y = [(i, values[i]) for i in targets]
+                oracle = _time(sample, "nested_ns", _nested, x, y)
+                require(
+                    _time(sample, "catalog_ns", joins.execute, subset, right) == oracle
+                    and _time(sample, "gem_ns", equijoin.execute, operand, b) == oracle,
+                    "different emitted Hangul pairs",
+                )
+                emitted.append(
+                    dict(
+                        first=page[0], last=page[-1], count=len(oracle), pairs=_pair_digest(oracle)
+                    )
+                )
+            results[scope][key] = dict(
+                method=choice.method, count=count, groups=_pair_digest(expected), emitted=emitted
+            )
+            timings[scope][key] = sample
+    return dict(generation=snap.digest, columns=columns, joins=results), timings
+
+
+def _pair_digest(rows):
+    return sha256(json.dumps(rows, separators=(",", ":")).encode()).hexdigest()
+
+
 def catalogs(root, target=rp.LAO):
     """Two scopes on one warm catalog. Time operators separately from projection and I/O."""
     snap = generation.publish(root, profile=target.profile)
@@ -45,6 +135,8 @@ def catalogs(root, target=rp.LAO):
     columns = {key: [raw[i][key] for i in range(db.rows_total)] for key in keys}
     results = {}
     timings = {}
+    if target == rp.HANGUL:
+        return _hangul_catalog(snap, columns)
     script, size = {rp.LAO: ("Laoo", 83), rp.TIBETAN: ("Tibt", 207)}[target]
     for scope, where in (("thai", ("script=Thai",)), ("all", ())):
         selected = [i for i, x in enumerate(columns["script"]) if x == script]
@@ -187,6 +279,8 @@ def districts(root, epochs, controls, model, native):
     )
     if "Tibetan" in controls:
         profiles += (("Tibetan", rp.TIBETAN),)
+    if "Hangul" in controls:
+        profiles += (("Hangul", rp.HANGUL),)
     require(set(controls) == {name for name, _ in profiles}, "wrong district inventory")
     for lang, spec in profiles:
         parent = KnowledgeEpoch.decode((epochs / (spec.profile + "-0") / "epoch.der").read_bytes())
@@ -256,9 +350,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("studies", "epochs", "batches", "out", "timings"):
         parser.add_argument(key, type=Path)
-    parser.add_argument("--tibetan", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--tibetan", action="store_true")
+    group.add_argument("--hangul", action="store_true")
     args = parser.parse_args()
-    target, language = (rp.TIBETAN, "Tibetan") if args.tibetan else (rp.LAO, "Lao")
+    if args.hangul:
+        target, language = rp.HANGUL, "Hangul"
+    else:
+        target, language = (rp.TIBETAN, "Tibetan") if args.tibetan else (rp.LAO, "Lao")
     torch.set_num_threads(1)
     native = lookup.native.load_kernels()
     model = gt.verified_reader(args.studies / "bcir-offline-rag-slm67")

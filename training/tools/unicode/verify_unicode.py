@@ -91,6 +91,8 @@ from unicode import (
     tibetan_checks,
     tibetan_notices,
     hangul_storage_checks,
+    hangul_checks,
+    hangul_notices,
     projection_checks,
     rag_checks,
     syriac_notices,
@@ -1219,6 +1221,11 @@ def check_differential(
     }
     compared = normalized = 0
     differences = {}
+    # CPython 3.15 exposes algorithmic Hangul decompositions. Older APIs
+    # expose only the literal UnicodeData field. Require a consistent API
+    # across the entire range and check all four forms on either host.
+    reports_hangul = bool(unicodedata.decomposition("가"))
+    syllables = hangul_checks.syllables()
     for row in rows:
         if tuple(map(int, row.age.split("."))) > host:
             continue
@@ -1227,7 +1234,22 @@ def check_differential(
         decomposition = " ".join(f"{p:04X}" for p in row.decomposition)
         if row.decomposition_type not in ("Can", "None"):
             decomposition = f"<{tags[row.decomposition_type]}> {decomposition}"
-        if row.decomposition:
+        if 0xAC00 <= row.code_point <= 0xD7A3:
+            syllable, lv, tail = next(syllables)
+            require(char == syllable and not decomposition, "Hangul range or stored mapping")
+            sequence = lv + tail
+            if reports_hangul:
+                decomposition = " ".join(f"{ord(part):04X}" for part in sequence)
+            for form in ("NFD", "NFKD", "NFC", "NFKC"):
+                target = sequence if form.endswith("D") else char
+                require(
+                    unicodedata.normalize(form, char)
+                    == unicodedata.normalize(form, sequence)
+                    == target,
+                    f"{row.record_id}: inconsistent algorithmic {form}",
+                )
+                normalized += 1
+        elif row.decomposition:
             sequence = "".join(map(chr, row.decomposition))
             forms = ("NFKD", "NFKC")
             if row.decomposition_type == "Can":
@@ -1241,7 +1263,11 @@ def check_differential(
         rule = next((s for s in row.special if not s.conditions), None)
         fold = next((f.mapping for f in row.folds if f.status in ("C", "F")), (row.code_point,))
         for field, pinned, actual in (
-            ("name", None if row.name == "<control>" else row.name, unicodedata.name(char, None)),
+            (
+                "name",
+                None if row.name == "<control>" else row.resolved_name,
+                unicodedata.name(char, None),
+            ),
             ("category", row.general_category, unicodedata.category(char)),
             ("ccc", row.ccc, unicodedata.combining(char)),
             ("bidi", row.bidi_class, unicodedata.bidirectional(char)),
@@ -3113,6 +3139,8 @@ CHECKS = {
     ),
     "tibetan-notices": tibetan_notices.check,
     "hangul-storage": hangul_storage_checks.check,
+    "hangul": partial(hangul_checks.check, differential=check_differential, order=check_uca_order),
+    "hangul-notices": hangul_notices.check,
     "documents": document_checks.check,
     "langref": check_langref,
 }

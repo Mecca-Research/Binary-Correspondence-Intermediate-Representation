@@ -1,4 +1,4 @@
-"""AIS-3 on the frozen Thai, Lao or Tibetan transfer panel. Keep wall times out of the replay."""
+"""AIS-3 on the frozen Thai, Lao, Tibetan or Hangul transfer panel. Keep wall times out of the replay."""
 
 from __future__ import annotations
 
@@ -114,23 +114,27 @@ def _trial(native, run, reader, cases, model, folder, order, language):
     width = len(requests)
     profile = measure(trace, width)
     cache = ResultCache(width, profile)
-    # Cases 0 and 7 share a lexical Q15 vector in the Tibetan fixture.
-    # Cache rankings by address, but perform delivery separately for each
-    # original question. One is supported and the other must abstain.
+    # Distinct questions can have identical lexical Q15 vectors. They
+    # share a cached ranking but require independent grounding decisions.
+    collisions = {
+        "Tibetan": ((0, 7),),
+        "Hangul": ((0, 2), (6, 10), (3, 11)),
+    }.get(language, ())
     unique = len(set(trace))
-    expected = width - int(language == "Tibetan")
     require(
         trace[:width] == trace[width:]
-        and unique == expected
+        and unique == width - len(collisions)
         and profile.counts["hit"] == (2 * width - unique, 2 * width),
         "unexpected request reuse",
     )
-    if language == "Tibetan":
+    lexical = {row["case"]: i for i, row in enumerate(cases) if row["arm"] == "lexical"}
+    for hit, missed in collisions:
+        i, j = lexical[hit], lexical[missed]
         require(
-            trace[0] == trace[28]
-            and cases[0]["query"] != cases[28]["query"]
-            and cases[0]["status"] == "supported"
-            and cases[28]["status"] == "abstain",
+            trace[i] == trace[j]
+            and cases[i]["query"] != cases[j]["query"]
+            and cases[i]["status"] == "supported"
+            and cases[j]["status"] == "abstain",
             "lexical collision lost question-specific grounding",
         )
     members = reference.members
@@ -320,6 +324,12 @@ def controls(root, studies, native):
 
 
 def _distractors(studies, lang):
+    if lang == "Hangul":
+        places = ("강남", "송파", "마포", "종로", "서초", "용산", "동작", "광진")
+        for relation, other in (("구청장", "부구청장"), ("구청", "주민센터")):
+            for suffix in ("", "구"):
+                yield [((name + suffix, relation), (name + suffix, other)) for name in places]
+        return
     if lang == "Tibetan":
         places = ("སྣེ་གདོང", "སྟག་རྩེ", "ཆུ་ཤུར", "འཕན་པོ", "འདམ་གཞུང", "སྙེ་མོ", "སྟོད་ལུང", "མལ་གྲོ")
         for relation, other in (("རྫོང་དཔོན", "རྫོང་དཔོན་གཞོན་པ"), ("རྫོང་གཞུང", "ཤང་གཞུང")):
@@ -356,14 +366,16 @@ def _distractors(studies, lang):
             yield [((name + suffix, relation), (name + suffix, other)) for name in places]
 
 
-def districts(root, studies, results, native, model, *, lao=False, tibetan=False):
+def districts(root, studies, results, native, model, *, lao=False, tibetan=False, hangul=False):
     """Only wrong relations are present. Even a confident proposal must fail support."""
     output = {}
     panels_by_script = (("Malayalam", rp.MALAYALAM), ("Sinhala", rp.SINHALA), ("Thai", rp.THAI))
-    if lao or tibetan:
+    if lao or tibetan or hangul:
         panels_by_script += (("Lao", rp.LAO),)
-    if tibetan:
+    if tibetan or hangul:
         panels_by_script += (("Tibetan", rp.TIBETAN),)
+    if hangul:
+        panels_by_script += (("Hangul", rp.HANGUL),)
     for lang, spec in panels_by_script:
         tokenizer = digest((results / spec.profile / "transfer" / "scalar.json").read_bytes())
         panels = []
@@ -443,8 +455,11 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--lao", action="store_true")
     group.add_argument("--tibetan", action="store_true")
+    group.add_argument("--hangul", action="store_true")
     args = parser.parse_args()
-    if args.tibetan:
+    if args.hangul:
+        target, language = rp.HANGUL, "Hangul"
+    elif args.tibetan:
         target, language = rp.TIBETAN, "Tibetan"
     else:
         target, language = (rp.LAO, "Lao") if args.lao else (rp.THAI, "Thai")
@@ -457,7 +472,14 @@ def main():
         root = Path(tmp)
         legacy = controls(root, args.studies, native)
         distractors = districts(
-            root, args.studies, args.results, native, model, lao=args.lao, tibetan=args.tibetan
+            root,
+            args.studies,
+            args.results,
+            native,
+            model,
+            lao=args.lao,
+            tibetan=args.tibetan,
+            hangul=args.hangul,
         )
         for spec in rp.REPERTOIRES[: rp.REPERTOIRES.index(target) + 1]:
             rows, samples = serving(

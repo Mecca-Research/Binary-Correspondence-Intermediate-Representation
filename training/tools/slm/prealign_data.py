@@ -129,6 +129,36 @@ TARGETS = "4f91d021daa2c2f19c1d1bc1c64bf87d656177514d8576cb6fab987defb5c12b"
 TOKENIZER = "fcd34b3e50ebd49e7197e1daedff53d0fc87aa5d7ec281380263b269935ddeba"
 
 
+def _hangul_pairs(ids, rows, source, distractors, latin):
+    """Balance LV and LVT syllables. Reserve five initial consonants for evaluation."""
+
+    def split(initials, count, other, lower):
+        pairs = []
+        for i in range(count):
+            lead = initials[i % len(initials)]
+            # Use distinct medial vowels on a second pass through the same leads.
+            vowel = (i * 5) % 21
+            tail = 0 if i % 2 == 0 else 1 + (i * 11) % 27
+            a = chr(0xAC00 + (lead * 21 + vowel) * 28 + tail)
+            # Hangul has no Mn signs in the catalog. The second negative
+            # script is also Lo, so category alone cannot solve the task.
+            for b in (a, chr(0x1100 + lead), other[i], lower[i]):
+                pairs.append(
+                    Pair(
+                        (ids[a], ids[b]),
+                        label(rows[ord(a)], rows[ord(b)]),
+                        distance(source.collator, a, b),
+                        source.security.confusable(a, b),
+                    )
+                )
+        return tuple(pairs)
+
+    leads = sorted(range(19), key=lambda i: sha256_text(chr(0x1100 + i)))
+    fit = split(leads[:14], 20, distractors[:20], latin[:20])
+    held = split(leads[14:], 6, distractors[20:26], latin[20:26])
+    return _checked_pairs(fit, held)
+
+
 def rtl_pairs(rows, source, script):
     """Direct SLM-7 control for uncased scripts. Split scalars before pairing."""
     _, _, ids = rp.alphabet(rows)
@@ -144,6 +174,9 @@ def rtl_pairs(rows, source, script):
             ),
             key=sha256_text,
         )
+
+    if script == "Hang":
+        return _hangul_pairs(ids, rows, source, sample("Tibt", "Lo"), sample("Latn", "Ll"))
 
     letters = sample(script, "Lo")
     # Tamil (3 Mn), Kannada (8 Mn) and Sinhala (6 Mn) need Mc to supply ten
@@ -171,6 +204,10 @@ def rtl_pairs(rows, source, script):
 
     fit = split(letters[:20], marks[:8], latin[:20])
     held = split(letters[20:26], marks[8:10], latin[20:26])
+    return _checked_pairs(fit, held)
+
+
+def _checked_pairs(fit, held):
     if {i for p in fit for i in p.ids} & {i for p in held for i in p.ids}:
         raise ValueError("held-out scalar contamination")
     if any([p.route for p in part] != [1, 1, 0, 0] * n for part, n in ((fit, 20), (held, 6))):
@@ -276,6 +313,11 @@ RTL_PINS = {
         "a385c6e6a87bc0b13847720aa57dbbd9e9a647b4ecec620a0198970ddfa79b5b",
         "3a17b036f467404283ca3dfbb55363afc32c5829fe2394f5239cb11a8c86a864",
         "3eadd0538b8c4fb68f176b14bf29ca067f15522d8737c22cc7ce0166e6223b95",
+    ),
+    "Hang": Pins(
+        "802197ed65f159bf7e38185e224a04cccc3cff8585d5e45f1f3cab8ccc08a730",
+        "5646403aa1bddef269d181875f5980aa00050b4c2e7fc9ccd04a9feec6e2823b",
+        "2f75104daeb79efe4f786dee9ea9287c33800a39d9fce5453aa2a4d6768dc6a0",
     ),
 }
 

@@ -13,9 +13,10 @@ SPEC = pins.HANGUL_STORAGE
 
 def _legacy(values):
     """Recover each earlier DER image by stable identity, never by row prefix."""
-    require(len(pins.REPERTOIRES) == 23, "unexpected language control set")
-    refuse(pins.pinned, SPEC.generation)
-    for spec in pins.REPERTOIRES:
+    controls = pins.REPERTOIRES[: pins.REPERTOIRES.index(SPEC)]
+    require(len(controls) == 23, "unexpected language control set")
+    require(pins.pinned(SPEC.generation) == SPEC, "wrong Hangul generation")
+    for spec in controls:
         blocks = g.records.REPERTOIRES[spec.profile]
         old = [row for row in values if g.records.BLOCKS[row["block"]] in blocks]
         require(

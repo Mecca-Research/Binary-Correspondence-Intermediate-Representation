@@ -43,7 +43,8 @@
 > [UC-9 Lao with AIS-4](tools/slm/UC9_LAO.md) adds 83 records and
 > checks both join paths. [Tibetan with AIS-5](tools/slm/UC9_TIBETAN.md)
 > checks fused text against 23 controls. [Hangul storage](UNICODE_LANGREF.md#1422-uc-9-hangul-storage)
-> qualifies five tables. Complete Hangul and system optimization trials before UC-10 and UC-11.
+> qualifies five tables. [Hangul](tools/slm/UC9_HANGUL.md) checks the twenty-fourth profile.
+> Run system optimization trials before UC-10 and UC-11.
 > UC-10's Han tables raise the row count about a hundredfold. That meets the
 > catalog's declared ceilings and `DATABASE_ROADMAP.md`'s reopening condition for
 > approximate nearest neighbours (about 50,000 rows), a decision UC-10 measures
@@ -1055,10 +1056,12 @@ The new root holds 18,291 records in five bounded tables. Six single-table
 and seventeen two-page generations retain their exact DER bytes and primary
 keys. Global row ordinals apply only inside their generation.
 
-**Next is UC-9 Hangul.** Check algorithmic decomposition and composition
-for all 11,172 modern syllables, Jamo compatibility and segmentation,
-collation and cited retrieval. Keep normalization and segmentation
-independent of the storage layout. Recheck the 23 earlier profiles.
+**[Hangul](UNICODE_LANGREF.md#1423-uc-9-hangul) complete.** All 11,172
+modern syllables and 451 Jamo use the same generation. The
+[study](tools/slm/UC9_HANGUL.md) checks canonical retrieval, pinned
+training splits and scalar parity across 24 profiles. Measure the
+[system baseline](../docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md#4-model-selection-and-the-next-handoff)
+before UC-10.
 
 *Gate:* the same battery over the larger admitted set; the manifest-size
 measurement recorded in the slice's PR (class `wall`, indicative). *RED:* the

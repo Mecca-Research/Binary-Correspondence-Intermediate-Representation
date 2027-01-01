@@ -46,6 +46,7 @@ from bcir.hosted.training.unicode_profiles import (
     THAI,
     LAO,
     TIBETAN,
+    HANGUL,
     REPERTOIRES,
     pinned,
 )  # noqa: E402
@@ -67,7 +68,8 @@ def records(root, digest=GENERATION):
     data = der.load_records(
         root / key / "data/records.der",
         records_sha256=spec.records,
-        paged=spec.count > der.MAX_RECORDS,
+        paged=der.MAX_RECORDS < spec.count <= 2 * der.MAX_RECORDS,
+        sharded=spec.count > 2 * der.MAX_RECORDS,
     )
     rows = {v["codePoint"]: wire.row_of(v) for v in data}
     if len(rows) != spec.count:

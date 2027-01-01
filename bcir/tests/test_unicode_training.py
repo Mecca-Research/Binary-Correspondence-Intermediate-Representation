@@ -14,7 +14,7 @@ from bcir.hosted.training import (
     token_source_from_corpus,
 )
 from bcir.hosted.training.contracts import canonical_json
-from bcir.hosted.training.unicode_normalize import packaged
+from bcir.hosted.training.unicode_normalize import hangul_syllable_name, packaged
 
 _PIN = "NFC+LF@17.0.0:10d1b427d12456d115819fa517b9371471c59f75934946c6c9fbf527bf4840e4"
 _RAW = "\U000105d2\u0307\r\ne\u0301"
@@ -32,6 +32,13 @@ def _refuse(fn, *args, **kwargs):
 def _fixture():
     doc = RawDocument("doc", _RAW, "fixture", "CC0", "a" * 64)
     return prepare_corpus([doc], DataPreparationSpec(("CC0",), validation_permyriad=0))
+
+
+def test_algorithmic_hangul_names():
+    for syllable, suffix in (("가", "GA"), ("갉", "GALG"), ("아", "A"), ("힣", "HIH")):
+        assert hangul_syllable_name(ord(syllable)) == "HANGUL SYLLABLE " + suffix
+    for outside in (0xABFF, 0xD7A4, 0x1100, 0x3131):
+        assert hangul_syllable_name(outside) is None
 
 
 def test_pinned_training_bytes():
@@ -177,6 +184,7 @@ def test_packaged_segmentation():
 
 
 if __name__ == "__main__":
+    test_algorithmic_hangul_names()
     test_pinned_training_bytes()
     test_v1_remains_unversioned_and_mixed_pins_refuse()
     test_pinned_controls_and_whitespace()

@@ -106,7 +106,7 @@ LAO_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaan
 LAO_ADDITIONS = {"Lao": 83}
 TIBETAN_PROFILE = "latin-greek-cyrillic-armenian-georgian-hebrew-arabic-syriac-thaana-nko-devanagari-bengali-gurmukhi-gujarati-odia-tamil-telugu-kannada-malayalam-sinhala-thai-lao-tibetan-v1"
 TIBETAN_ADDITIONS = {"Tibetan": 211}
-# Storage qualification only. No language or model profile is selected by default.
+# Keep the qualified five-table catalog and all earlier generation identities.
 HANGUL_STORAGE_PROFILE = "hangul-storage-v1"
 HANGUL_STORAGE_ADDITIONS = {
     "Hangul Jamo": 256,
@@ -226,6 +226,15 @@ class CharacterRecord(NamedTuple):
     case_title: int
     folds: tuple[casing.Fold, ...]
     special: tuple[casing.SpecialCase, ...]
+
+    @property
+    def resolved_name(self) -> str | None:
+        """Resolve Hangul range names without changing the UnicodeData field."""
+        if self.name is not None:
+            return self.name
+        from bcir.hosted.training.unicode_normalize import hangul_syllable_name
+
+        return hangul_syllable_name(self.code_point)
 
     @property
     def record_id(self) -> str:

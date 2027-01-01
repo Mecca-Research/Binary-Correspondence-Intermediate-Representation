@@ -356,6 +356,20 @@ TIBETAN = (
 TIBETAN_DIGITS = str.maketrans("0123456789", "༠༡༢༣༤༥༦༧༨༩")
 
 
+# Canonically equivalent source and question spellings. Keep the original
+# syllables in the capture and explicit conjoining Jamo in the prompt.
+HANGUL = (
+    ("서울", "\u1109\u1165\u110b\u116e\u11af"),
+    ("부산", "\u1107\u116e\u1109\u1161\u11ab"),
+    ("인천", "\u110b\u1175\u11ab\u110e\u1165\u11ab"),
+    ("대전", "\u1103\u1162\u110c\u1165\u11ab"),
+    ("광주", "\u1100\u116a\u11bc\u110c\u116e"),
+    ("울산", "\u110b\u116e\u11af\u1109\u1161\u11ab"),
+    ("수원", "\u1109\u116e\u110b\u116f\u11ab"),
+    ("대구", "\u1103\u1162\u1100\u116e"),
+)
+
+
 def _suffix(language, i):
     label = f"{i:02}"
     if language == "Tibetan":
@@ -462,6 +476,9 @@ def _fields(language, i):
     if language == "Lao":
         name, prompt = LAO[i // 2]
         return name + suffix, prompt + suffix, "ເມືອງ", "ແຂວງ", ("ແດດ", "ຝົນ")
+    if language == "Hangul":
+        name, prompt = HANGUL[i // 2]
+        return name + suffix, prompt + suffix, "노선", "구역", ("해", "달")
     if language == "Tibetan":
         name, prompt = TIBETAN[i // 2]
         return name + suffix, prompt + suffix, "གྲོང་ཁྱེར", "རྫོང", ("ཉི་མ", "ཆར་པ")
