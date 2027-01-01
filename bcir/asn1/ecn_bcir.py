@@ -23,9 +23,10 @@ encoding with those bits zero. Three algorithms, the three such fields most prot
 - `octets-sum-to-zero`, the octet that makes all octets of what it covers sum to zero modulo 256
   (the tables of ACPI and SMBIOS; `docs/kernel/BCIR_ACPI_AML_ROADMAP.md` 2.2).
 
-ECN on this rail encodes and does not decode, so the decoder's half -- ACN's
-`post-decoding-validator` -- is `checksum_holds`: the field's octets against the checksum of the
-encoding with them zeroed.
+The rail that writes only (`ecn_user`) encodes and does not decode, so the decoder's half there
+-- ACN's `post-decoding-validator` -- is `checksum_holds`: the field's octets against the checksum
+of the encoding with them zeroed. X.692's codec (`ecn_codec.py`, and `runtime/c/bcir_ecn_codec.c`
+from its tables) reads the field itself and refuses a sum that does not hold.
 """
 
 from __future__ import annotations

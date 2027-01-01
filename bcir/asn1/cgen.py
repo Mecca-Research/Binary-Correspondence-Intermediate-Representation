@@ -113,8 +113,10 @@ The rules:
   variable-length vector, everything else fixed-width big-endian. `its_security.V111_RULE`
   is V1.1.1's.
 
-An encoding X.692 defines rather than names -- an ECN encoding object set -- is compiled by
-this module's ECN backend, `cgen_ecn.py`, over `runtime/c/bcir_ecn.c`.
+An encoding X.692 defines rather than names is compiled by this module's two ECN backends:
+`cgen_ecn_codec.py` writes the plan of a specification as tables for `runtime/c/bcir_ecn_codec.c`,
+which encodes and decodes; the one before it, `cgen_ecn.py` over `runtime/c/bcir_ecn.c`, compiles
+an encoding object set of the rail that writes only.
 """
 
 from __future__ import annotations

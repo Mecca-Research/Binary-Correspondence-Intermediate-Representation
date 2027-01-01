@@ -43,7 +43,7 @@
    revisions is permanent work (§9).
 4. **Where the ASN.1 work fits.** ACPI's tables are fixed little-endian binary layouts with an
    8-bit sum-to-zero checksum. Described as X.692 ECN modules, the table loader is generated and
-   certified by the codec rails that already exist (`cgen_ecn.py`, IF-5), not hand-written struct
+   certified by the codec rails that already exist (`cgen_ecn_codec.py`, IF-5), not hand-written struct
    parsing, where table bugs usually live (§2).
 5. **The first target** is QEMU's Q35 machine with OVMF built with `SMM_REQUIRE`, which emulates
    SMM, with uACPI (MIT) and ACPICA's `acpiexec` as differential references (§6, §7).
@@ -88,7 +88,7 @@ Each table the program reads gets an X.692 encoding-definition module in `bcir/a
 fixed-format, pre-ASN.1 layout. One module per table: the common header, RSDP, XSDT, FADT, MADT,
 MCFG, HPET (the event-timer blueprint already pins its 56 bytes), SPCR, DMAR/IVRS, SRAT/SLIT/HMAT,
 WSMT and PRMT. The rails then generate what a hand-written loader would otherwise repeat:
-- the C decoder through `cgen_ecn.py` over `runtime/c/bcir_ecn.c` (IF-5's ECN slice), which runs
+- the C decoder through `cgen_ecn_codec.py` over `runtime/c/bcir_ecn_codec.c` (IF-5's ECN slice), which runs
   freestanding in the kernel and compiles under the verified C subset (the interface roadmap's
   ratchet check);
 - the oracle's decoder, held in octet parity with the C twin;
