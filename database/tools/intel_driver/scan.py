@@ -6,6 +6,7 @@ address. Only row IDs and transient equality classes are packed here.
 """
 
 import ctypes as ct
+import json
 import os
 import subprocess
 import sys
@@ -46,24 +47,38 @@ _Entry = ct.CFUNCTYPE(
 )
 
 
+def runtime_unit():
+    """Read the same standalone hosted library as the canonical CMake build."""
+    runtime = Path(__file__).resolve().parents[3] / "runtime"
+    manifest = json.loads((runtime / "manifest.json").read_text(encoding="utf-8"))
+    unit = manifest["libraries"]["bcir_intel_q15"]
+    if unit["class"] != "hosted_tool" or unit.get("libraries") or unit.get("link"):
+        raise ValueError("expected a standalone hosted Q15 library")
+    return [runtime / "c" / name for name in unit["sources"]], manifest
+
+
 def build(directory, *, compiler="cc", scalar=False):
     """For development or packaging only. Use a private output directory."""
     if sys.platform != "linux":
         raise OSError("the optional native build currently targets Linux")
     output = Path(directory) / ("scalar.so" if scalar else "q15.so")
-    flags = ["-DINTEL_SCALAR_ONLY"] if scalar else []
+    from bcir.toolchain import unit_options
+
+    sources, manifest = runtime_unit()
+    flags = unit_options([p.name for p in sources], compiler, manifest)
+    if scalar:
+        flags.append("-DINTEL_SCALAR_ONLY")
     subprocess.run(
         [
             compiler,
             "-std=c11",
-            "-O3",
+            *flags,
             "-fPIC",
             "-shared",
             "-Wall",
             "-Wextra",
             "-Werror",
-            *flags,
-            str(Path(__file__).with_name("q15.c")),
+            *sources,
             "-o",
             str(output),
         ],

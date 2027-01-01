@@ -166,6 +166,11 @@
       "link": ["m", "pthread"],
       "options": ["-ffp-contract=off", "-fno-math-errno", "-O3"]
     },
+    "bcir_intel_q15": {
+      "class": "hosted_tool",
+      "sources": ["bcir_intel_q15.c"],
+      "options": ["-O3"]
+    },
     "bcir_decoder_pack": {
       "class": "hosted_tool",
       "sources": ["bcir_decoder_pack.c"],

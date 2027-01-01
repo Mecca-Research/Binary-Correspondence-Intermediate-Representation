@@ -37,6 +37,9 @@ the workload's existing worker limits when a probe is unavailable.
 
 ## Evidence
 
+The hosted CMake library `bcir_intel_q15` lives in `runtime/c`.
+The test adapter reads that library's sources and compile options from
+`runtime/manifest.json` to build a shared object for ctypes.
 Use the normal assembled tools import path. Without a kernel,
 evidence.evaluate uses the grouped Python execution and existing distance
 definition. To evaluate the native implementation on Linux, build in
