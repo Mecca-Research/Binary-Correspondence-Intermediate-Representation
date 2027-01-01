@@ -91,7 +91,9 @@ WORKLOADS = {
 #: Each workload tape's pin, by `_workload_tape`'s name: S1AP's one tape, and ITS's one per codec
 #: (each codec signs its own encoding, `bcir.compare.its`).
 WORKLOAD_TAPES = {
-    "s1ap": (179825, "3dd5307444c8ef0f568c61154320ea3194b83cf56d877ca236b205944886b4d4"),
+    # Regenerated after IF-3 changed in #838. The IF-9 record of 2026-12-20
+    # describes the earlier 179825-octet input. Keep its timings historical.
+    "s1ap": (182356, "d9a70d4e2b954cefb38e1efa69d34f257d458015c62e47e81c32948dafe60b3d"),
     "its.bcir-coer": (193754, "5f4278a0b55ff4faf96d6d7e40060bc8ff32c2a8db3e2a377c56ecd0be829eef"),
     "its.its-v111": (199254, "0b0574c5375dc814de96d310888c22ae29ae3fe8566d61952df7d684b6710028"),
     "certs": (120422, "1f4458426c5b9b484c63a1dcd552d089623586df126c11255218958cde6f1c08"),
