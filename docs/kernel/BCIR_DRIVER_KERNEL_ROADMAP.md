@@ -594,10 +594,10 @@ cryptographic standards and networking over hosted transports
 ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](../BCIR_INTERFACE_PHASE_ROADMAP.md), master roadmap §3.4).
 After it, the
 **foundation phase** runs, also by the owner's direction: mature the hybrid database (the
-retrieval rail's S-ladder, [`training/DATABASE_ROADMAP.md`](../../training/DATABASE_ROADMAP.md)),
-build the Unicode infrastructure ([`training/UNICODE_ROADMAP.md`](../../training/UNICODE_ROADMAP.md))
+retrieval rail's S-ladder, [`training/DATABASE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/DATABASE_ROADMAP.md)),
+build the Unicode infrastructure ([`training/UNICODE_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_ROADMAP.md))
 and stand up the small-language-model laboratory with its initial lessons
-([`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md)). Those are corpus-side programs under
+([`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)). Those are corpus-side programs under
 the one-way corpus law (`AGENTS.md`); the deep-learning and modeling work then grows alongside the
 drivers below, each driver supplying traces and workload profiles (§4.7).
 

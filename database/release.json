@@ -1,0 +1,104 @@
+{
+  "generation": "a1a79305c214b9dd09c8b4c4adc7619921706cee7becd1f2f878dbf1f2e9efc0",
+  "packs": {
+    "aliases": {
+      "download": 23387,
+      "files": 5,
+      "installed": 111197,
+      "sha256": "dfc1349d5eeef29a07e17252b0a7d773ada8f6130177a8cd1ec395c65e622acc"
+    },
+    "blocks": {
+      "download": 6524,
+      "files": 3,
+      "installed": 14211,
+      "sha256": "a9de91b6d1ad009ec79f812051e806b5a0af16e309eb409ebd0587cf99fdaf64"
+    },
+    "case": {
+      "download": 22640,
+      "files": 4,
+      "installed": 107359,
+      "sha256": "e5e4271fb1fab33c8797b883f6d2d51e60db5d46ab41964a9f32be34ea4a4d5d"
+    },
+    "catalog": {
+      "download": 2182312,
+      "files": 89,
+      "installed": 23522656,
+      "sha256": "4a46174df2f9e29c9c1aaaed47a3ceb7477115549490797e95a729952d5fee57"
+    },
+    "characters": {
+      "download": 346432,
+      "files": 8,
+      "installed": 2339269,
+      "sha256": "95267e5985682f8055d417b2125f6dac49067a10897d16e1e7d5251ebdcd58e3"
+    },
+    "collation": {
+      "download": 1461760,
+      "files": 19,
+      "installed": 7074644,
+      "sha256": "4df608d67ffe74a807b208f187a56eea4ba9174d572b37de5acaa63e67ec5a6e"
+    },
+    "comparisons": {
+      "download": 18025574,
+      "files": 16,
+      "installed": 19531834,
+      "sha256": "22eb2b87a138a22d277a32c095345c2ed9c688fc61365c9f9e76d59cadf0f0b0"
+    },
+    "core": {
+      "download": 210587,
+      "files": 6,
+      "installed": 1137361,
+      "sha256": "63ea0eb842500752e723aba5d23c2e4967d571c9957b0840a595d63488c49350"
+    },
+    "idna": {
+      "download": 230366,
+      "files": 7,
+      "installed": 1607000,
+      "sha256": "a60d42fc1bdebb519f53b00152be41584683270c24d69e6b05e8dd5364cc5b00"
+    },
+    "model": {
+      "download": 2364560,
+      "files": 7,
+      "installed": 4141186,
+      "sha256": "ef4e463aef6a086efde37c3ea1eb16dc8361829d76ab54dfb77746f14d3e1dca"
+    },
+    "normalization": {
+      "download": 632327,
+      "files": 27,
+      "installed": 4217068,
+      "sha256": "63ec5964095899de770096fe06fc97c2970626cc4eeabf18d1649882b42ab26c"
+    },
+    "proplist": {
+      "download": 30693,
+      "files": 3,
+      "installed": 148020,
+      "sha256": "c55ca87a2b40f5069545754c8d72be9224399d4b66d71281fb65ea1931d0833b"
+    },
+    "rtl": {
+      "download": 1776973,
+      "files": 46,
+      "installed": 15095001,
+      "sha256": "066a0d8fd92dc4c459858d1881520890308fc051199e7f95b11f8a8f41b089f0"
+    },
+    "scripts": {
+      "download": 52003,
+      "files": 4,
+      "installed": 215940,
+      "sha256": "0baa8e6298a32f3f95bd759c26a7f208796b0ed18200a54260f2a84fafd11f35"
+    },
+    "security": {
+      "download": 405001,
+      "files": 10,
+      "installed": 2185419,
+      "sha256": "44128c04f66971f1072378e3877be4d7242f93feeab56b7214be983945cbe5db"
+    },
+    "segment": {
+      "download": 94953,
+      "files": 7,
+      "installed": 773351,
+      "sha256": "3c30780398fc7aae6f407454686e41c29e7b25726b6770c14fe497a154642f86"
+    }
+  },
+  "profile": "hangul-storage-v1",
+  "schema": 1,
+  "unicode": "17.0.0"
+}

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The train rail's corpus witness (TRAIN-RAIL): every tracked Markdown file of `docs/` and
-`training/` is in what the rail trained on, or this says which is not.
+`database/` is in what the rail trained on, or this says which is not.
 
 The one-way corpus law (AGENTS.md section 2, docs/research/BCIR_TRAINING_ACCELERATION_ROADMAP.md
 section 5) lets the IR's build read the training corpus as data, through the corpus recipe
 tools/models/configs/bcir-corpus-860k.json. `train.corpus.unselected` is the law's exact row: the
 tracked `*.md` files under the two corpus roots that the recipe's selection does not reach. Before
-the rail, the lab recipe read `docs/` alone and every file of `training/` was outside the IR's
+the rail, the lab recipe read `docs/` alone and every file of `database/` was outside the IR's
 training data; the row counts them, and the rail holds it at zero.
 
     train_rail.py check [--recipe RECIPE] [--corpus-json OUT/corpus.json]
@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 # The two corpus roots the law names, in the order the recipe lists them.
-ROOTS = ("docs", "training")
+ROOTS = ("docs", "database")
 DEFAULT_RECIPE = ROOT / "tools" / "models" / "configs" / "bcir-corpus-860k.json"
 _LIMIT = 1 << 20  # a corpus.json is a file manifest, not a corpus
 

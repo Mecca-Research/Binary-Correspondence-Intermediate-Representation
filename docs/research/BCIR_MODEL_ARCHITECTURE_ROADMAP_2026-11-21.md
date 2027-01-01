@@ -16,7 +16,7 @@
 > - Native training acceleration ladder:
 >   [BCIR_TRAINING_ACCELERATION_ROADMAP.md](BCIR_TRAINING_ACCELERATION_ROADMAP.md)
 > - Small-language-model laboratory and byte-native pipeline:
->   [`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md)
+>   [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)
 > - Bare-metal C LittleBit / LittleBit-2 sub-1-bit compression study (`COMP-1`):
 >   [BCIR_LITTLEBIT_SUB1BIT_STUDY_2026-11-22.md](BCIR_LITTLEBIT_SUB1BIT_STUDY_2026-11-22.md)
 
@@ -304,7 +304,7 @@ degradation.
 **Motivation:** Every study in `Modular-AI` trained directly on raw UTF-8 bytes (260-token vocab).
 In `BCIR-50M-Study`, training `wide50m` at `T = 64` raw bytes gave the 50.5M model only ~12 English
 words per sequence while spending 50.5M parameter multiplications on every single ASCII character!
-Meanwhile, [`training/SLM_ROADMAP.md`](../../training/SLM_ROADMAP.md) §3.6 (`SLM-7b`) already
+Meanwhile, [`training/SLM_ROADMAP.md`](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md) §3.6 (`SLM-7b`) already
 identifies grapheme/byte-native patching as the alternative to BPE.
 
 **Architecture (3-stage hierarchical decoder, 100% deterministic C11):**

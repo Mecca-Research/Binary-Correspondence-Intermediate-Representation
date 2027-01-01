@@ -1,6 +1,6 @@
 # Compiling Unicode 17 for BCIR through UC-8b
 
-The [Unicode contract](../../training/UNICODE_LANGREF.md) and the
+The [Unicode contract](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/UNICODE_LANGREF.md) and the
 [merged implementation in #846](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/846)
 define the output. Use the native path for repeated work over an admitted
 generation. Use the existing Python path as the control and for publication.
@@ -35,7 +35,7 @@ The RED run recompiles each mutant and reads only previously generated data.
 
 - [#836](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/836)
   supplies the BCIR C subset, its native compiler, and the hosted C++23
-  conventions. [The driver](../../training/tools/unicode/native_build.py)
+  conventions. [The driver](../../database/tools/unicode/native_build.py)
   compiles the page selector and pair hash with `compile_unit` and records
   the K_BCIR plans. CMake builds `bcir-cc` from the manifest unless
   `--bcir-cc` names an existing trusted build. The driver checks all six
@@ -128,7 +128,7 @@ The [compiler sweep](uc8-native-grid.csv) contains 476 rows. The
 [component runs](uc8-native-components.csv) add 14. Each row includes
 the sample count through its seven timing columns, calls per sample,
 median and interquartile range in nanoseconds. The
-[benchmark](../../training/tools/unicode/bench_native.py) checks complete
+[benchmark](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/bench_native.py) checks complete
 outputs before timing. These are warm, single-process measurements on a
 shared AMD EPYC 9V74 vCPU with GCC/G++ 14.2 and CPython 3.12.16.
 Compilation, table admission and model steps are outside the timed loops.
@@ -226,7 +226,7 @@ training-step speedup to the port.
 ## Interface and hardware follow-ups
 
 [PR #838](https://github.com/Mecca-Research/Binary-Correspondence-Intermediate-Representation/pull/838)
-is an independent interface branch. The [optional check](../../training/tools/unicode/check_interface.py)
+is an independent interface branch. The [optional check](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/unicode/check_interface.py)
 passes this branch's ASN.1 module to that checkout's code generator. At
 `7924f25dabf330bb809890fff98b1d98321f95d3` its generated IF-5b codec
 decoded 2,285 records and reproduced the same DER bytes from both strict
@@ -249,7 +249,7 @@ python3 training/tools/unicode/check_interface.py --tree ../if838 --records buil
 ## SLM-1 handoff after merge
 
 Follow the [joint build order](../BCIR_UNICODE_DATABASE_SLM_ROADMAP.md)
-and [architecture recipes](../../training/SLM_ROADMAP.md#7-evaluation).
+and [architecture recipes](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md#7-evaluation).
 Freeze v5 and the segmentation receipt. Replay the Python control, then
 change only the input backend. Prove raw-to-normalized spans and token
 alignment before feature ablations. Compare H1 for general text and state

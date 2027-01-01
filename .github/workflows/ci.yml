@@ -22,10 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The former monolithic "oracle + training" job is split into three jobs that run in
-  # PARALLEL (oracle | c-runtime | training-llvm) — the check-runtime / decoder-fuzz / training
-  # work no longer sits sequentially behind the ~80s Python suite, so the critical path drops
-  # from their sum to their max. Each job restores the same cached toolchain (clang/lld/llvm).
   oracle:
     name: BCIR oracle ${{ matrix.shard }}/2 (Python conformance + parity + fuzz)
     runs-on: ubuntu-24.04
@@ -391,7 +387,7 @@ jobs:
 
   # The C rail's ADVERSARIAL half, split out of c-runtime so it runs on its own runner rather
   # than queueing behind the byte-identity gates. Same reasoning (and same measurement) as the
-  # earlier oracle | c-runtime | training-llvm split above: c-runtime was a ~9-minute serial
+  # earlier oracle | c-runtime split above: c-runtime was a ~9-minute serial
   # chain on a 4-core machine, and its sanitizer/static-analysis/fuzz half is independent of
   # its parity/model half -- neither reads the other's outputs. The two halves are balanced to
   # ~3 minutes each, so the C critical path is now their max instead of their sum.
@@ -525,74 +521,13 @@ jobs:
       - name: Native AI C/Python parity and bounded measurement
         run: python -m bcir.tests.test_native_ai
 
-      # The training rail's database layer, on BOTH hosts of this matrix. It used to run
-      # only in the ubuntu-only LLVM training corpus job, so the catalog, the planner,
-      # the predicate path, incremental rebuilds and generations were exercised against
-      # exactly one operating system's opinions about files, paths and byte order. This
-      # is the job whose purpose is host adaptation, so it is where that claim belongs.
-      # `--require-native` because the kernel is already built by the step above: a
-      # requirement flag this job did not dare pass would be a requirement in name only.
-      - name: Training database layer (catalog, planner, predicate, generations)
-        run: python training/tools/verify_database.py --require-native
-
-      - name: Unicode sources, block catalog and LangRef (offline)
-        run: python training/tools/unicode/verify_unicode.py
-
-      # The training LangRef is normative and `training/tools/` is its conformance
-      # oracle, which is only a useful arrangement while something checks that the two
-      # still agree. Nobody does that by reading, and both halves keep working while
-      # they disagree -- the reader is the only thing that breaks (L15). Cheap, no
-      # toolchain, so it runs beside the gate whose vocabulary it reconciles.
-      - name: Training LangRef reconciled against the code it describes
-        run: python training/tools/verify_langref.py
+      - name: Empty checkout and offline database contracts
+        run: python -m unittest discover -s database/tests
 
       - name: Clang statement-expression/bitfield differential
         run: |
           clang --version
           python -c "from bcir.tests.test_c_cfront import test_stmtexpr_dual_rail; test_stmtexpr_dual_rail()"
-
-      - name: Install Ninja (pinned wheel; makes the generator choice deterministic)
-        # The generator dominates the gate below, so which one is available must not be left to
-        # whatever the runner image happens to ship. The pip wheel is ~300 KB and installs in a
-        # couple of seconds. Version-pinned like the other pip installs in this workflow.
-        # `|| true`: a failed install is not a test failure -- the gate below just falls back to
-        # the serial default generator, which is exactly the behaviour before this step existed.
-        shell: bash
-        run: python -m pip install --disable-pip-version-check --no-input ninja==1.13.0 || true
-
-      - name: LLVM training aggregate CMake gate
-        shell: bash
-        # 16 independent gates, each a short bash/python process. THE GENERATOR DOMINATES, and
-        # getting it wrong is measurable: with the Visual Studio generator CMake gives every custom
-        # target its own .vcxproj and `-j` becomes MSBuild `/m`, which spawns a build node per
-        # project. Measured on windows-latest: 124s serial, **290s** with `-j 4` under MSBuild --
-        # the parallel flag more than doubled the time. Ninja has no per-target project overhead,
-        # so it is preferred and the SERIAL default generator is the fallback, never a parallel
-        # MSBuild.
-        #
-        # The probe is an actual `-G Ninja` configure rather than `command -v ninja`, because the
-        # question that matters is whether CMAKE can use Ninja, not whether a binary sits on PATH.
-        # The fallback MUST wipe the build directory: a failed configure can still leave a
-        # CMakeCache.txt pinning CMAKE_GENERATOR:INTERNAL=Ninja, and re-configuring that directory
-        # without -G does not reset it -- CMake silently RETAINS the cached generator (verified),
-        # so the fallback would quietly rebuild with the very generator that just failed. Passing
-        # an explicit conflicting -G instead hard-errors ("Does not match the generator used
-        # previously"). Removing the directory is the only clean recovery.
-        #
-        # LLVM_TRAINING_USES_TERMINAL=OFF is what lets Ninja actually parallelize: USES_TERMINAL
-        # puts a target in the console pool, which has depth 1. It is a no-op for the VS generator,
-        # which is why turning it off alone did nothing on Windows. The CMake default stays ON for
-        # a developer who wants live streaming output.
-        run: |
-          if cmake -S training/llvm -B build/training/llvm -G Ninja -DLLVM_TRAINING_USES_TERMINAL=OFF; then
-            echo "generator: Ninja (parallel, -j 4)"
-            cmake --build build/training/llvm --target training-llvm-check -j 4
-          else
-            echo "generator: default, SERIAL (CMake could not configure with Ninja)"
-            rm -rf build/training/llvm
-            cmake -S training/llvm -B build/training/llvm
-            cmake --build build/training/llvm --target training-llvm-check
-          fi
 
       - name: Tests leave tracked sources unchanged
         run: git diff --exit-code
@@ -685,13 +620,6 @@ jobs:
       - name: Bounded hardware RL train, search, static-memory, and StreamPack gate
         run: python tools/models/run_hardware_rl_gate.py --output-dir build/hardware-rl-gate
 
-      # This job installs torch, so a skipped hosted stage here would be a
-      # defect rather than the expected local condition: --require-torch turns
-      # it into a failure. The corpus's own SFTExample and PreferenceExample
-      # contracts are what BCIR's SFT and DPO stages are fed.
-      - name: Training corpus ML components against the hosted stages
-        run: python training/tools/verify_ml_components.py --require-torch
-
       - name: Upload deterministic hosted-model parity report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -708,375 +636,6 @@ jobs:
 
       - name: Tests leave tracked sources unchanged
         run: git diff --exit-code
-
-  training-llvm:
-    name: LLVM training corpus
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Harden apt (timeouts + retries; drop slow ESM/Pro sources) — stops update hangs
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/*ubuntu-pro* /etc/apt/sources.list.d/*esm* /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/*azure* 2>/dev/null || true
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Languages "none";\n' \
-            | sudo tee /etc/apt/apt.conf.d/99ci-fast >/dev/null
-
-      - name: Install LLVM toolchain (llvm-as/opt/llc/clang for the corpus checks)
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: clang lld llvm llvm-dev libclang-rt-18-dev
-          version: train-${{ runner.arch }}-v2
-
-      - name: LLVM training examples and invalid-example tripwire
-        run: |
-          if command -v llvm-as >/dev/null && command -v opt >/dev/null; then
-            bash training/llvm/tools/verify-examples.sh
-          else
-            echo "llvm-as and opt not both present; skipping training/llvm standalone example validation"
-          fi
-
-      - name: LLVM training example and artifact manifest drift
-        run: bash training/llvm/tools/verify-manifest.sh
-
-      - name: LLVM training exercise solutions and prompt templates
-        run: training/llvm/tools/run-if-tools.sh "LLVM exercise verifier" llvm-as opt -- bash training/llvm/tools/verify-exercises.sh
-
-      - name: LLVM training declarative exercise manifests
-        run: python3 training/llvm/tools/verify-exercise-manifests.py
-
-      - name: LLVM training autograder self-tests
-        run: |
-          python3 -m unittest discover -s training/llvm/autograder/tests -p 'test_*.py'
-          python3 training/llvm/tools/grade-exercises.py --self-test --format json --output build/training-llvm-reference-scores.json
-
-      - name: LLVM training deterministic dataset export
-        run: python3 training/llvm/tools/verify-dataset-export.py
-
-      - name: LLVM training controlled variant determinism
-        run: python3 -m unittest training/llvm/autograder/tests/test_generate_exercise_variants.py
-
-      - name: LLVM training adversarial fixtures
-        run: training/llvm/tools/run-if-tools.sh "LLVM adversarial verifier" llvm-as opt -- bash training/llvm/tools/verify-adversarial-fixtures.sh
-
-      - name: LLVM training binary-analysis CSV schemas
-        run: training/llvm/tools/verify-csv-schema.sh
-
-      - name: LLVM training binary-analysis evidence manifest
-        run: python3 training/llvm/tools/verify-binary-analysis-evidence.py
-
-      - name: LLVM training deterministic binary-analysis evidence drift
-        run: python3 training/llvm/tools/generate-binary-analysis-fixtures.py --check --require-tools
-
-      - name: LLVM training invalid fixtures
-        run: |
-          if command -v llvm-as >/dev/null && command -v opt >/dev/null; then
-            bash training/llvm/tools/verify-invalid-fixtures.sh
-          else
-            echo "llvm-as and opt not both present; skipping training/llvm invalid fixture validation"
-          fi
-
-      - name: LLVM training opt-diff golden fixtures
-        run: |
-          if command -v opt >/dev/null; then
-            bash training/llvm/tools/verify-opt-diff.sh
-          else
-            echo "opt not present; skipping training/llvm opt-diff golden validation"
-          fi
-
-      - name: LLVM training opaque pointer syntax
-        run: bash training/llvm/tools/verify-opaque-pointers.sh
-
-      - name: Configure training-only CMake quality targets
-        run: cmake -S training/llvm -B build/training/llvm -G Ninja
-
-      - name: LLVM training lit tests
-        run: |
-          if command -v llvm-lit >/dev/null; then
-            llvm-lit -sv training/llvm/tests
-          elif command -v lit >/dev/null; then
-            lit -sv training/llvm/tests
-          else
-            echo "llvm-lit/lit not present; skipping training/llvm lit tests"
-          fi
-
-      - name: LLVM training MLIR examples (reduced coverage allowed)
-        run: bash training/llvm/tools/verify-mlir-examples.sh
-
-      - name: LLVM training BCIR mapping fixtures
-        run: bash training/llvm/tools/verify-bcir-mapping.sh
-
-      # The 22-bcir-approach chapters quote scores, lane widths and policy weights
-      # that BCIR itself produces, so nothing there is quoted by hand: this
-      # regenerates every table from bcir/ and compares byte for byte, holds the
-      # twelve cost axes identical across the oracle, the MLIR attribute and
-      # PARITY.md, and refuses any opt pass name the installed toolchain lacks.
-      - name: LLVM training BCIR-approach chapters (regenerated from bcir/)
-        run: python3 training/llvm/tools/verify-bcir-approach.py
-
-      # Chapter 20 states Clang lowering rules as facts (aggregate layout, bit-field
-      # erasure, per-target argument classification). This compiles the checked-in
-      # sources and asserts those claims structurally, so a Clang release that changes
-      # a rule fails here instead of leaving the prose quietly wrong.
-      # --require-baseline is what gives SEMVER.md's declared floor an owner. This job
-      # installs Ubuntu's default LLVM, which IS the baseline major, so a missing
-      # llvm-as-18 here is a defect rather than the expected local condition. Without the
-      # flag the baseline check is allowed to find nothing and say nothing, which is how
-      # the corpus came to declare LLVM 15 while no CI job had an llvm-as-15 to test it.
-      - name: LLVM training Clang frontend lowering claims (owns the declared baseline)
-        run: python3 training/llvm/tools/verify-frontend-lowering.py --require-tools --require-baseline
-
-      # Chapters 18/08 and 18/09 teach production MLIR by citing mlir/ directly. This
-      # re-checks every cited path, CMake idiom, and API -- and that the pre-LLVM-23
-      # spellings stay gone. Needs no MLIR toolchain.
-      - name: LLVM training MLIR rail citations
-        run: python3 training/llvm/tools/verify-mlir-rail-references.py
-
-      # The corpus spans two LLVM releases, so it snapshots each one's language surface
-      # (instructions, attributes, intrinsics) from that toolchain's own generated
-      # definitions and requires every item that moved between them to be either taught by
-      # a chapter or declared out of scope with a reason. This job installs llvm-dev for
-      # LLVM 18, so it OWNS the 18 snapshot: --require-surface 18 turns "no 18 headers"
-      # from a skip into a failure here, where the headers are supposed to be.
-      - name: LLVM training LangRef surface delta (owns the LLVM 18 snapshot)
-        run: python3 training/llvm/tools/verify-langref-delta.py --require-surface 18
-
-      # Chapter 24 teaches MLIR's framework -- regions, interfaces, pass anchoring,
-      # bytecode -- and every claim in it is behavioural, so the gate runs mlir-opt rather
-      # than asserting. This job installs no MLIR tools, so it reports an honest skip and
-      # names the owner; the LLVM 23 job below runs it with --require-tools.
-      - name: LLVM training MLIR infrastructure claims (skips without mlir-opt)
-        run: python3 training/llvm/tools/verify-mlir-infrastructure.py
-
-      # The dispositions half of the dialect registry needs no toolchain at all: it reads
-      # the checked-in snapshot, so a dialect losing its disposition fails HERE rather
-      # than waiting for the one job that installs MLIR. Only the drift check is skipped.
-      - name: LLVM training MLIR dialect dispositions (snapshot only)
-        run: python3 training/llvm/tools/verify-mlir-coverage.py
-
-      # Statistical kernels against hand-computable values, plus each benchmark
-      # fixture's pinned verdict -- including the refusals.
-      - name: LLVM training benchmark analysis self-test
-        run: python3 training/llvm/tools/verify-benchmark-analysis.py
-
-      # Builds the out-of-tree New PM plugin and runs it through opt, including the
-      # negative cases. Skips cleanly (exit 0, with the reason printed) when the LLVM
-      # development headers are absent, or when opt and llvm-config disagree on the
-      # LLVM major -- a plugin is only loadable by an opt from its own major.
-      - name: LLVM training out-of-tree pass plugin
-        run: bash training/llvm/tools/build-pass-plugin.sh
-
-      # Informational, never a gate: records whether this runner can read hardware
-      # counters. Shared runners generally cannot, and the record says so with the
-      # errno rather than reporting zeros as measurements.
-      - name: LLVM training hardware counter capability record
-        run: python3 training/llvm/tools/probe-hardware-counters.py
-
-      # Corpus-level, not LLVM-specific: builds Tier-2 retrieval chunks and
-      # Tier-3 distillation records for every subject folder, twice, and checks
-      # anti-vacuity, provenance, gate-backing, split leakage and determinism.
-      # Needs no toolchain -- it reads checked-in artifacts only.
-      - name: Training corpus record tiers (chunks + distillation)
-        run: python3 training/tools/verify_corpus_records.py
-
-      # This runner has a C compiler, so the native rail's absence would be a
-      # defect here rather than the expected local condition it is on a host
-      # without one: --require-native turns that skip into a failure, and the
-      # job that provides the toolchain is the one that owns the requirement.
-      - name: Training corpus embedding sets (vectors + native differential)
-        run: python3 training/tools/verify_embeddings.py --require-native
-
-      - name: Training corpus retrieval evaluation (judged queries + concept memory)
-        run: python3 training/tools/verify_retrieval.py
-
-      # The database layer: the kernel cache, lazy derived columns, the row
-      # locator, the eligibility mask and the planner. This runner has the C
-      # compiler those halves need, so --require-native turns a skip here into a
-      # failure -- the job that provides the toolchain owns the requirement.
-      - name: Training corpus database layer (catalog + planner + predicate)
-        run: python3 training/tools/verify_database.py --require-native
-
-      - name: Unicode sources, block catalog and LangRef (offline)
-        run: python3 training/tools/unicode/verify_unicode.py
-
-      - name: Compile native Unicode and compare C/C++ against the pinned Python oracle
-        run: python3 training/tools/unicode/verify_native.py
-
-      # BCIR's hosted training contracts are tensor-framework free, so this
-      # runner has them by checking out the repository: absence would be a
-      # broken tree, not an expected local condition.
-      - name: Training corpus feeds BCIR's training stack (corpus, tokenizer, examples)
-        run: python3 training/tools/verify_training_export.py --require-bcir
-
-      # The grading and dataset machinery is shared by every subject, so what is
-      # gated is that it STAYS shared: no subject identifier in its code, one
-      # definition of each predicate that used to have three, and a synthetic
-      # subject graded end to end through the real kernel.
-      - name: Training corpus shared grading rail (subject-neutral, single-definition)
-        run: python3 training/tools/verify_grading.py
-
-      # The corpus's inventory of BCIR's ML components is a claim about another
-      # part of the repository, so it is resolved AND exercised: every symbol
-      # must exist, and every component that claims to run must actually run.
-      # No torch on this runner, so the hosted stages are an honest skip here;
-      # the hosted-model job owns them.
-      - name: Training corpus ML component inventory (resolve + exercise)
-        run: python3 training/tools/verify_ml_components.py
-
-      - name: LLVM training llc smoke
-        run: |
-          if command -v llc >/dev/null; then
-            bash training/llvm/tools/smoke-llc.sh
-          else
-            echo "llc not present; skipping training/llvm llc smoke validation"
-          fi
-
-      - name: LLVM training deterministic LTO matrix
-        run: |
-          for lto in none thin full; do
-            bash training/llvm/tools/run-lto-matrix.sh \
-              --lto "$lto" \
-              --output "build/lto-matrix-$lto" \
-              --require-supported
-            python3 -m json.tool "build/lto-matrix-$lto/report.json" >/dev/null
-          done
-
-      - name: Optional BOLT smoke fixture
-        run: bash training/llvm/tools/smoke-bolt.sh
-
-  # Phase 1.1: the corpus is verified against the LATEST LLVM release, not only the one
-  # Ubuntu ships. `training-llvm` above installs Ubuntu's default (18) and OWNS the floor:
-  # the frontend snapshots are stamped `Produced by clang 18`, so that job is where
-  # byte-identity is enforced. This job installs 23 from apt.llvm.org and re-runs the
-  # corpus gates listed below -- the standalone examples, the exercises, the
-  # invalid/adversarial fixtures, the opt-diff goldens, llc smoke, the MLIR examples, and
-  # the BCIR chapters -- so a release that changes a documented rule fails here instead of
-  # leaving the corpus quietly wrong about the current LLVM.
-  #
-  # "the gates listed", not "every toolchain-consuming gate": TWO are deliberately absent
-  # and naming them is part of the claim. `build-pass-plugin.sh` builds a New PM plugin
-  # against the LLVM development CMake package, and `run-lto-matrix.sh` drives thin/full
-  # LTO and needs a matching `lld`. Both are genuinely different tests at 23, and neither
-  # could be validated before landing -- the authoring environment's extracted toolchain
-  # has an incomplete CMake package, and this job installs no `lld-23`. An unvalidated CI
-  # step is how a red push happens. `training-llvm` runs both at 18; adding them here is a
-  # follow-up for someone who can watch them fail first.
-  #
-  # Deliberately NOT a matrix cell of `training-llvm`: most of that job (autograder
-  # self-tests, dataset export, corpus record tiers, embeddings, retrieval) reads
-  # checked-in artifacts and has no LLVM in it at all, so a matrix would double work no
-  # toolchain can change. Only the toolchain-dependent half is repeated here.
-  #
-  # Two gates behave DIFFERENTLY here than at 18, and that is the point:
-  #   - verify-frontend-lowering.py takes its "different major" path: it reports each
-  #     snapshot's delta against clang 23 instead of enforcing byte-identity, which is how
-  #     lowering movement between releases becomes visible without being a failure.
-  #   - verify-bcir-approach.py finds mlir-opt here, so the IRDL corpus round-trip runs
-  #     instead of naming itself skipped -- this job is the owner of that skip.
-  training-llvm-latest:
-    name: LLVM training corpus (LLVM 23)
-    runs-on: ubuntu-24.04
-    env:
-      # Every corpus script resolves ${base}${LLVM_SUFFIX} first (tools/verify-examples.sh),
-      # so this is all that is needed to point the whole corpus at the 23 toolchain.
-      LLVM_SUFFIX: "-23"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Add the apt.llvm.org signed repo + harden apt (LLVM 23)
-        # One script for both jobs (`tools/ci/add_llvm_apt_repo.sh`): fetch and *verify*
-        # apt.llvm.org's signing key, add the repo, drop the ESM/Pro and Microsoft/azure
-        # sources that hard-fail apt-get update with 403, then update so the install
-        # action can resolve llvm-23 names. The copies this replaced discarded the key
-        # fetch's exit status through a pipe -- see the script's header.
-        run: bash tools/ci/add_llvm_apt_repo.sh 23
-
-      - name: Install the LLVM 23 corpus toolchain (cached installed-tree)
-        uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
-        with:
-          packages: clang-23 llvm-23 llvm-23-dev llvm-23-tools libmlir-23-dev mlir-23-tools cmake ninja-build
-          version: train23-${{ runner.arch }}-v1
-
-      - name: Confirm the toolchain really is 23
-        # Anti-vacuity, and the whole job depends on it: if the apt.llvm.org install silently
-        # failed or fell back, every gate below would resolve unversioned tools to Ubuntu's
-        # 18 and report a cheerful pass while proving nothing about LLVM 23. A job named for
-        # a release must fail when it is not running that release.
-        run: |
-          set -euo pipefail
-          for tool in llvm-as-23 opt-23 llc-23 clang-23 mlir-opt-23; do
-            command -v "$tool" >/dev/null || { echo "::error::$tool is absent; the LLVM 23 install did not take"; exit 1; }
-          done
-          got=$(llvm-as-23 --version | sed -nE 's/.*LLVM version ([0-9]+)\..*/\1/p' | head -1)
-          [ "$got" = "23" ] || { echo "::error::llvm-as-23 reports LLVM major '$got', not 23"; exit 1; }
-          echo "LLVM_SUFFIX=$LLVM_SUFFIX resolves to: $(command -v "llvm-as${LLVM_SUFFIX}")"
-          clang-23 --version | head -1
-
-      # --require-gated makes this job the OWNER of every `; REQUIRES: llvm >= N` example:
-      # a gated example that skips here is a failure, because there is no later job to
-      # verify it. Without it a directive naming a major nobody has (a future release, or
-      # a typo) skipped on every job and every one exited 0.
-      - name: LLVM training examples and invalid-example tripwire (LLVM 23, owns gated examples)
-        run: bash training/llvm/tools/verify-examples.sh --require-gated
-
-      - name: LLVM training exercise solutions and prompt templates (LLVM 23)
-        run: bash training/llvm/tools/verify-exercises.sh
-
-      - name: LLVM training invalid fixtures (LLVM 23)
-        run: bash training/llvm/tools/verify-invalid-fixtures.sh
-
-      - name: LLVM training adversarial fixtures (LLVM 23)
-        run: bash training/llvm/tools/verify-adversarial-fixtures.sh
-
-      - name: LLVM training opt-diff golden fixtures (LLVM 23)
-        run: bash training/llvm/tools/verify-opt-diff.sh
-
-      - name: LLVM training opaque pointer syntax (LLVM 23)
-        run: bash training/llvm/tools/verify-opaque-pointers.sh
-
-      - name: LLVM training llc smoke (LLVM 23)
-        run: bash training/llvm/tools/smoke-llc.sh
-
-      - name: LLVM training MLIR examples (LLVM 23, full coverage required)
-        run: bash training/llvm/tools/verify-mlir-examples.sh --require-tools
-
-      - name: LLVM training BCIR mapping fixtures (LLVM 23)
-        run: bash training/llvm/tools/verify-bcir-mapping.sh
-
-      # mlir-opt is present here, so this takes the path the training job cannot: the IRDL
-      # corpus round-trip runs for real rather than naming itself skipped.
-      - name: LLVM training BCIR-approach chapters + IRDL round-trip (LLVM 23)
-        run: python3 training/llvm/tools/verify-bcir-approach.py
-
-      # The snapshots record clang 18, so at 23 this reports each file's delta rather than
-      # enforcing byte-identity. Enforcement stays in `training-llvm`, which runs clang 18.
-      - name: LLVM training Clang frontend lowering claims (LLVM 23 delta report)
-        run: python3 training/llvm/tools/verify-frontend-lowering.py --require-tools
-
-      # The other half of the surface-delta gate: this job installs llvm-23-dev, so it owns
-      # the LLVM 23 snapshot and refuses to skip that drift check.
-      - name: LLVM training LangRef surface delta (owns the LLVM 23 snapshot)
-        run: python3 training/llvm/tools/verify-langref-delta.py --require-surface 23
-
-      # This job installs mlir-23-tools, so it OWNS chapter 24's behaviour checks:
-      # --require-tools turns a missing mlir-opt from a skip into a failure here.
-      - name: LLVM training MLIR infrastructure claims (owns the mlir-opt checks)
-        run: python3 training/llvm/tools/verify-mlir-infrastructure.py --require-tools
-
-      # This job installs the MLIR tools, so it OWNS the half of the dialect registry that
-      # needs them: the snapshot must still describe dialects this build actually has.
-      - name: LLVM training MLIR dialect coverage (owns the drift check)
-        run: python3 training/llvm/tools/verify-mlir-coverage.py --require-tools
-
-      # DELIBERATELY NOT REPEATED HERE: build-pass-plugin.sh. It builds a sample New PM
-      # plugin against the LLVM development CMake package, and a plugin is loadable only by
-      # an `opt` of its own major, so the 23 build is a genuinely different thing to test.
-      # It is left out because it could not be validated before landing -- the toolchain
-      # available to this repository's authoring environment is an extracted tree whose CMake
-      # package is incomplete, so a local run fails for a reason CI would not reproduce.
-      # `training-llvm` still builds the plugin at 18. Adding the 23 build is a follow-up
-      # that should be landed by someone who can watch it fail first.
 
   # Native aarch64 (ARM) coverage: the first real driver target is a Raspberry Pi 5, so the
   # portable core must be proven on ARM, not only x86. Catches arch regressions the x86 jobs
@@ -1134,17 +693,6 @@ jobs:
 
       - name: Python<->MLIR differential parity on ARM (smaller campaign)
         run: python3 -m bcir.kbcir.differential -n 3000 --seed 1
-
-      # The database layer on a second architecture. The packed artifacts declare a
-      # byte order and the readers carry a swap branch for hosts that do not share it;
-      # aarch64 runs little-endian here, so this does not execute that branch, but it
-      # does put the whole layer on different silicon, a different page size and a
-      # different libc than every other run of it.
-      - name: Training database layer on ARM
-        run: python3 training/tools/verify_database.py --require-native
-
-      - name: Unicode block catalog on ARM (offline)
-        run: python3 training/tools/unicode/verify_unicode.py
 
   c-runtime-arm64:
     name: BCIR C runtime (aarch64 / ARM)
@@ -1213,7 +761,7 @@ jobs:
           packages: clang valgrind
           version: qual-${{ runner.arch }}-v1
 
-      - name: Train the corpus model through the train rail (docs/ + training/ as data; BPE, native C trainer, BCIRQ8; 200 steps)
+      - name: Train the corpus model through the train rail (docs/ + database/ as data; BPE, native C trainer, BCIRQ8; 200 steps)
         # TRAIN-RAIL: the one script CTest runs as `train-corpus` and BCIR Make as `train.corpus`,
         # on the corpus recipe (tools/models/configs/bcir-corpus-860k.json, the one-way corpus law
         # of AGENTS.md section 2). It ends by reading the corpus witness: every tracked Markdown
@@ -1318,13 +866,6 @@ jobs:
         # compiled/python law comparison must actually run - an absent binary
         # fails the step instead of skipping every compiled case.
         run: python3 tools/security/run_malformed_differential.py --require-compiled
-
-      - name: Grade training MLIR conversion and LLVM translation tiers (required tools)
-        env:
-          LLVM_SUFFIX: "-${{ matrix.llvm }}"
-        run: |
-          bash training/llvm/tools/verify-mlir-examples.sh --require-tools
-          python3 training/llvm/tools/grade-exercises.py --self-test --format json --output build/mlir-rail-training-scores.json
 
   cmake-build:
     name: BCIR CMake build (${{ matrix.compiler }}; manifest + build parity)

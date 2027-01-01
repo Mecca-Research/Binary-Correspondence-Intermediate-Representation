@@ -60,7 +60,7 @@ TRAIN_READS = (
     f"{C_DIR}/bcir_decoder_train.h",
     f"{C_DIR}/bcir_decoder_train.c",
 )
-TRAIN_TREES = ("bcir", "docs", "training")
+TRAIN_TREES = ("bcir", "docs", "database")
 TRAIN_STEPS = 40
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 

@@ -42,9 +42,9 @@ Snapdragon, a GPU, a native kernel or this new qualification program.
 
 ### 1.1 What the database foundation actually is
 
-The training rail already has a [database layer](../../training/tools/db/): catalog generation,
+The training rail already has a [database layer](../../database/tools/db): catalog generation,
 parts/content identities, predicate/plan selection, retrieval and relational/analytical tools.
-Its [database gate](../../training/tools/verify_database.py) checks both answer equivalence
+Its [database gate](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/verify_database.py) checks both answer equivalence
 and whether pruning, late materialization, derived-column reuse and kernel caching actually
 remove the claimed work. This is useful methodology and an available workload source.
 
