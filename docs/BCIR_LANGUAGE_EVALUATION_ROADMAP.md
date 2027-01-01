@@ -126,3 +126,34 @@ and ranking changes separately for floating-point heads. Dispatch only on
 validated capabilities and shapes. Use this evidence to choose memory
 layout, scheduling, batching and feature probes for later drivers. Reopen
 the language comparison after any change that affects model outputs.
+
+## Semantic grounding before fusion
+
+Keep the six original arms frozen. Compare new decisions with the paired
+D observations and report the exact Unicode path independently. A script
+profile supports names in a controlled relation without certifying reading
+in the languages written with that script.
+
+* The optional [reader](../database/tools/slm/semantic_reader.py) learns
+  separate role, evidence (including null) and contradiction attention.
+  A domain adapter supplies literal slots and lexical features. Measure
+  head ablations and disclose this extra structure in every comparison.
+* Contrast reversed participants, negated questions, absent subjects and
+  incompatible assertions. Compare balanced rehearsal with a blocked
+  presentation of the same training examples. Measure the worst later
+  loss from each course endpoint on the same held families.
+* The [release policy](../database/tools/slm/grounding.py) applies only
+  to an explicitly single-valued relation. Require a complete parsed
+  assertion, the original captured byte span, matching subject and
+  relation, and a fresh protected lookup. The verifier can only veto.
+  Missing or conflicting support must never license a negative answer.
+* Require the original course thresholds for every seed, plus at least
+  85% recall separately on affirmative and negative answers and a tested
+  null class for reading. Check raw proposals as well as verified output.
+  Keep results on previously measured families separate from first-use
+  challenges. Report evidence retention separately from weight retention.
+
+The companion Modular AI study lives under
+`BCIR Model Training/Unicode Language Processing/bcir-semantic-grounding`.
+Only public lessons, commitments, checkpoints and aggregates belong there.
+No trained reader, lesson files or held questions are required for BCIR.
