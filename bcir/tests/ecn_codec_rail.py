@@ -206,11 +206,12 @@ def _as_read(given: list[Tree], read: tuple[Tree, ...], shape: Shape) -> list[Tr
 
 
 def _read_as(given: Tree, read: Tree, shape: Shape, default=MISSING) -> bool:
-    """Whether a value that is given is read so. What nobody gives is read as nothing, or as its DEFAULT."""
+    """Whether a value that is given is read so. What nobody gives is read as nothing, or as its DEFAULT: as that is
+    written, so that a component which the DEFAULT itself leaves to a DEFAULT of its own is read as nothing."""
     if given.form == "NOTHING":
-        if default is MISSING:
+        if default is MISSING or read.form == "NOTHING":
             return read.form == "NOTHING"
-        return written(shape.tree(default, True)) == written(read)
+        return _read_as(shape.tree(default), read, shape)
     if given.form != read.form or given.count != read.count:
         return False
     if read.form not in ("LIST", "PARTS", "CHOSEN"):

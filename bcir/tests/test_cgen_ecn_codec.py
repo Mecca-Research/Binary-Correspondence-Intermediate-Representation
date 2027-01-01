@@ -1159,6 +1159,33 @@ def test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_eleme
     assert counts == {("e", "OK"): len(pairs), ("d", "OK"): len(pairs)}, counts
 
 
+def test_a_default_that_leaves_a_component_to_its_own_default_is_matched_in_a_set_in_order():
+    """A component that is absent is read as its DEFAULT as that is written: where the DEFAULT leaves a component of
+    its own to a DEFAULT, that one is read as nothing. By that the rail matches the elements of a set in order with
+    what is read of them. It once took the DEFAULT in full, found no element for what was read, and went past the end
+    of a list. Random types found it in the thorough tier alone, one seed in two hundred."""
+    if _CC is None:
+        return
+    types = (
+        "Load ::= SET OF SEQUENCE { c SEQUENCE { x BOOLEAN, y INTEGER (0..3) DEFAULT 1 } DEFAULT { x TRUE }, "
+        "d SET OF OCTET STRING (SIZE (1)) }"
+    )
+    values = [
+        [{"c": {"x": False, "y": 3}, "d": [b"a"]}, {"d": [b"b", b"c", b"d"]}],
+        [{"d": [b"z"]}, {"c": {"x": True}, "d": [b"y", b"x"]}, {"c": {"x": True, "y": 1}, "d": []}],
+    ]
+    kind = _harbour(types).module.types["Load"]
+    for by in PER:
+        pair = _Pair(f"{by}: {types}", specification(f"Dock #ENCODINGS ::= {by}", types))
+        sent = functools.partial(_as_sent, kind, canonical="CANONICAL" in by)
+        questions = _asked(0, pair, values, None, 0, marks=True, sent=sent)
+        counts = _hold([pair], questions + _told(questions))
+        assert counts == {("e", "OK"): 4, ("d", "OK"): 8, ("a", "OK"): 4, ("g", "OK"): 4}, (
+            by,
+            counts,
+        )
+
+
 def test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare():
     """With an octet behind its encoding the space of such a NULL has six bits that belong to nothing. #OUTER adds
     fewer bits than its unit has (X.692 25.3.4): the six and the two that are left of the last unit are a whole

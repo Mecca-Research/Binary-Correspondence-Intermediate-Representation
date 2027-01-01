@@ -289,6 +289,21 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-5: the test rail matches what is read of an absent component as its DEFAULT is written**
+  (`bcir/tests/ecn_codec_rail.py`; `test_cgen_ecn_codec.py`).
+  - **What was wrong.** CI's oracle jobs run the thorough tier, and the scratch work's tests had been run in the
+    quick one. In the thorough tier the test of random types stopped with an error of the rail itself, for one
+    seed in two hundred under CANONICAL-PER. The rail puts the elements of a set in order beside what is read of
+    them, and matched a component that nobody gave with its DEFAULT in full. The oracle reads such a component as
+    its DEFAULT as that is written: a component which the DEFAULT itself leaves to a DEFAULT of its own is read as
+    nothing. So no element matched what was read, and the rail went past the end of a list.
+  - **What is built.** The rail matches as the oracle reads. A test of the quick tier has the case: a set in order
+    whose elements have `c SEQUENCE { x BOOLEAN, y INTEGER (0..3) DEFAULT 1 } DEFAULT { x TRUE }`.
+  - **Evidence.** The codec was not at fault: with the rail repaired the C's answers for that seed are the
+    oracle's by each set of PER, with plenty of scratch memory and with the amount told. The changed modules in
+    the thorough tier: 197 passed and this one failed before; the codec's two modules pass whole after. The new
+    test stops with the same error on the rail as it was.
+
 - **2027-01-01 — IF-5: the analyzer's two findings in the codec's C, and a second gate that I had not run**
   (`runtime/c/bcir_ecn_codec.c`).
   - **What was wrong.** CI's static analysis was red on the head that has the packed encoding rules. `clang
