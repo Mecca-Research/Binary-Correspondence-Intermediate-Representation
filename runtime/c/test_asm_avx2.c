@@ -2244,6 +2244,100 @@ static int test_haswell_v4_tropical_q8kv_ndtmem(bcir_tensor_pool *pool2) {
         free(sbuf); free(rl_sc); free(dh1); free(dh2); free(dw1); free(dw2);
     }
 
+    /* 8. KERN_14 regression: preserve representable FP64 posterior tails (d = -43)
+     * across subsequent Markov transitions in both forward and backward passes. */
+    {
+        const size_t B = 1u, T = 2u, H = 1u, S = 2u, dh = 1u;
+        const float q[2] = { -50.0f, 50.0f };
+        const float k[2] = { -43.0f, 50.0f };
+        const float v[2] = { 1.0f, 2.0f };
+        const float rpre[2] = { 0.0f, 0.0f };
+        const float trans[4] = { 0.0f, -100.0f, -100.0f, 0.0f };
+        const float u[2] = { 0.0f, 1.0f };
+        const float qn[1] = { 0.0f };
+        const float p0[1] = { 0.0f };
+        const float br[1] = { 0.0f };
+        float y[2] = { 0.0f, 0.0f };
+        bcir_asm_avx2_mpk_scan_fwd_pool(
+            NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, y, NULL);
+        /* Step 0 puts alp[1] = exp(-43) (~2.115e-19); step 1 transition keeps log_pi[1] ~ -43
+         * so k[1]=50 drives alp[1] -> 1/(1+exp(-7)) ~ 0.99909 and y[1] ~ 1.4996 (never 0!). */
+        if (!isfinite(y[1]) || fabs((double)y[1] - 1.4996) > 5e-3) {
+            fprintf(stderr, "FAIL mpk_v4 posterior tail preservation: y[1]=%.8g (expected ~1.4996)\n",
+                    (double)y[1]);
+            return 0;
+        }
+        /* Verify analytical backward dL/dk[0] against central finite difference on y[1] */
+        size_t ws_n = bcir_asm_avx2_mpk_scan_ws_doubles(B, T, H, S, dh);
+        double *ws = (double *)malloc(ws_n * sizeof(double));
+        if (!ws) return 0;
+        const float dy[2] = { 0.0f, 1.0f };
+        float dq[2], dk[2], dv[2], drpre[2], dtrans[4], du[2], dqn[1], dp0[1], dbr[1];
+        bcir_asm_avx2_mpk_scan_bwd_pool(
+            NULL, B, T, H, S, dh, q, k, v, rpre, trans, u, qn, p0, br, dy,
+            dq, dk, dv, drpre, dtrans, du, dqn, dp0, dbr, ws);
+        float k_p[2] = { k[0] + 1e-2f, k[1] }, k_m[2] = { k[0] - 1e-2f, k[1] };
+        float y_p[2] = { 0.0f, 0.0f }, y_m[2] = { 0.0f, 0.0f };
+        bcir_asm_avx2_mpk_scan_fwd_pool(
+            NULL, B, T, H, S, dh, q, k_p, v, rpre, trans, u, qn, p0, br, y_p, NULL);
+        bcir_asm_avx2_mpk_scan_fwd_pool(
+            NULL, B, T, H, S, dh, q, k_m, v, rpre, trans, u, qn, p0, br, y_m, NULL);
+        double fd_dk0 = ((double)y_p[1] - (double)y_m[1]) / 2e-2;
+        if (!isfinite(dk[0]) || fabs((double)dk[0] - fd_dk0) > 1e-3 * (fabs(fd_dk0) + 1.0)) {
+            fprintf(stderr, "FAIL mpk_v4 posterior tail bwd dk[0]=%.8g fd=%.8g\n",
+                    (double)dk[0], fd_dk0);
+            free(ws);
+            return 0;
+        }
+        free(ws);
+    }
+
+    /* 9. KERN_16 v4 regression: catastrophic cancellation in Q.K must never falsely prune
+     * an active interior block in either forward or backward. */
+    {
+        const size_t B = 1u, T = 24u, H = 1u, HKV = 1u, dh = 16u;
+        const float scale = 0.6931471805599453f; /* scale * log2(e) == 1.0f */
+        float *q    = (float *)calloc(T * dh, sizeof(float));
+        float *k    = (float *)calloc(T * dh, sizeof(float));
+        float *v    = (float *)calloc(T * dh, sizeof(float));
+        float *dout = (float *)calloc(T * dh, sizeof(float));
+        float *o    = (float *)calloc(T * dh, sizeof(float));
+        float *lse  = (float *)calloc(T, sizeof(float));
+        float *dq   = (float *)calloc(T * dh, sizeof(float));
+        float *dk   = (float *)calloc(T * dh, sizeof(float));
+        float *dv   = (float *)calloc(T * dh, sizeof(float));
+        if (!q || !k || !v || !dout || !o || !lse || !dq || !dk || !dv) return 0;
+
+        for (t = 0u; t < T; ++t) {
+            for (c = 0u; c < dh; ++c) q[t * dh + c] = 1.0f;
+        }
+        for (t = 0u; t < 16u; ++t) {
+            k[t * dh + 8u]  =  1.0e10f;
+            k[t * dh + 9u]  = -128.0f;
+            k[t * dh + 10u] = -1.0e10f;
+            k[t * dh + 12u] =  128.0f;
+            for (c = 0u; c < dh; ++c) v[t * dh + c] = 1.0f;
+        }
+        for (c = 0u; c < dh; ++c) dout[23u * dh + c] = 1.0f;
+
+        uint64_t ft = 0u, fp = 0u, bt = 0u, bp = 0u;
+        bcir_asm_avx2_flash_gqa_prune_stats(NULL, NULL, NULL, NULL, 1);
+        bcir_asm_avx2_flash_gqa_fwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o, lse);
+        bcir_asm_avx2_flash_gqa_bwd_pool(NULL, B, T, H, HKV, dh, scale, q, k, v, o, lse, dout, dq, dk, dv);
+        bcir_asm_avx2_flash_gqa_prune_stats(&ft, &fp, &bt, &bp, 1);
+
+        double sum_dv0 = 0.0;
+        for (t = 0u; t < 16u; ++t) sum_dv0 += (double)dv[t * dh];
+        if (fp != 0u || bp != 0u || fabs((double)o[23u * dh] - 1.0) > 1e-4 ||
+            fabs(sum_dv0 - 1.0) > 1e-4) {
+            fprintf(stderr, "FAIL flash_v4 cancellation guard: o[23]=%.6g sum_dv0=%.6g fp=%llu bp=%llu\n",
+                    (double)o[23u * dh], sum_dv0, (unsigned long long)fp, (unsigned long long)bp);
+            return 0;
+        }
+        free(q); free(k); free(v); free(dout); free(o); free(lse);
+        free(dq); free(dk); free(dv);
+    }
+
     return 1;
 }
 

@@ -4238,7 +4238,7 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                 if (wq[j] > qmx) { qmx2 = qmx; qmx = wq[j]; win_q = j; }
                 else if (wq[j] > qmx2) { qmx2 = wq[j]; }
             }
-            if (S == 1u || (mx - mx2) >= 42.0) {
+            if (S == 1u || (mx - mx2) >= 750.0) {
                 min_lalp = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double la_j = lp[j] - mx;
@@ -4246,11 +4246,22 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                     if (la_j < min_lalp) min_lalp = la_j;
                     alp[j] = (j == win_a) ? 1.0 : 0.0;
                 }
+            } else if ((mx - mx2) >= 42.0) {
+                /* za == 1.0 and log(za) == 0.0 to 0 ULP in FP64 for S <= 64,
+                 * but non-winner posteriors remain representable down to -750.0
+                 * and must be preserved for mpk_log_prior_step() on step t+1. */
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = lp[j] - mx;
+                    log_alp[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] = (j == win_a) ? 1.0 : ((la_j > -750.0) ? exp(la_j) : 0.0);
+                }
             } else {
                 double za = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double d = lp[j] - mx;
-                    alp[j] = (d > -42.0) ? exp(d) : 0.0;
+                    alp[j] = (d > -750.0) ? exp(d) : 0.0;
                     za += alp[j];
                 }
                 double lza = log(za), inv_za = 1.0 / za;
@@ -4262,13 +4273,18 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                     alp[j] *= inv_za;
                 }
             }
-            if (S == 1u || (qmx - qmx2) >= 42.0) {
+            if (S == 1u || (qmx - qmx2) >= 750.0) {
                 for (j = 0u; j < S; ++j) wq[j] = (j == win_q) ? 1.0 : 0.0;
+            } else if ((qmx - qmx2) >= 42.0) {
+                for (j = 0u; j < S; ++j) {
+                    double d = wq[j] - qmx;
+                    wq[j] = (j == win_q) ? 1.0 : ((d > -750.0) ? exp(d) : 0.0);
+                }
             } else {
                 double zq = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double d = wq[j] - qmx;
-                    wq[j] = (d > -42.0) ? exp(d) : 0.0;
+                    wq[j] = (d > -750.0) ? exp(d) : 0.0;
                     zq += wq[j];
                 }
                 double inv_zq = 1.0 / zq;
@@ -4539,7 +4555,7 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                 if (wq[j] > qmx) { qmx2 = qmx; qmx = wq[j]; win_q = j; }
                 else if (wq[j] > qmx2) { qmx2 = wq[j]; }
             }
-            if (S == 1u || (mx - mx2) >= 42.0) {
+            if (S == 1u || (mx - mx2) >= 750.0) {
                 min_lalp = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double la_j = lp[j] - mx;
@@ -4547,11 +4563,19 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     if (la_j < min_lalp) min_lalp = la_j;
                     alp[j] = (j == win_a) ? 1.0 : 0.0;
                 }
+            } else if ((mx - mx2) >= 42.0) {
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = lp[j] - mx;
+                    lalp_cur[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] = (j == win_a) ? 1.0 : ((la_j > -750.0) ? exp(la_j) : 0.0);
+                }
             } else {
                 double za = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double d = lp[j] - mx;
-                    alp[j] = (d > -42.0) ? exp(d) : 0.0;
+                    alp[j] = (d > -750.0) ? exp(d) : 0.0;
                     za += alp[j];
                 }
                 double lza = log(za), inv_za = 1.0 / za;
@@ -4563,13 +4587,18 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     alp[j] *= inv_za;
                 }
             }
-            if (S == 1u || (qmx - qmx2) >= 42.0) {
+            if (S == 1u || (qmx - qmx2) >= 750.0) {
                 for (j = 0u; j < S; ++j) wqt[j] = (j == win_q) ? 1.0 : 0.0;
+            } else if ((qmx - qmx2) >= 42.0) {
+                for (j = 0u; j < S; ++j) {
+                    double d = wq[j] - qmx;
+                    wqt[j] = (j == win_q) ? 1.0 : ((d > -750.0) ? exp(d) : 0.0);
+                }
             } else {
                 double zq = 0.0;
                 for (j = 0u; j < S; ++j) {
                     double d = wq[j] - qmx;
-                    wqt[j] = (d > -42.0) ? exp(d) : 0.0;
+                    wqt[j] = (d > -750.0) ? exp(d) : 0.0;
                     zq += wqt[j];
                 }
                 double inv_zq = 1.0 / zq;
@@ -4650,7 +4679,7 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
 
                 for (j = 0u; j < S; ++j) {
                     double la = lalp_t[j];
-                    alp_t[j] = (la == 0.0) ? 1.0 : ((la > -42.0) ? exp(la) : 0.0);
+                    alp_t[j] = (la == 0.0) ? 1.0 : ((la > -750.0) ? exp(la) : 0.0);
                     Pb[j] = P_prev[j] + Q;
                 }
 #ifdef BCIR_ASM_X86_LINUX
@@ -4753,7 +4782,7 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                         double s = 0.0;
                         for (j = 0u; j < S; ++j) {
                             double diff = (lalp_prev[i] + log_A[i * S + j]) - lpi_t[j];
-                            double w_ij = (diff == 0.0) ? 1.0 : ((diff > -42.0) ? exp(diff) : 0.0);
+                            double w_ij = (diff == 0.0) ? 1.0 : ((diff > -750.0) ? exp(diff) : 0.0);
                             if (w_ij != 0.0) {
                                 double contrib = w_ij * delta[j];
                                 dlog_A[i * S + j] += contrib;
@@ -5156,7 +5185,8 @@ static inline float flash_hmax256_ps(__m256 v) {
     return _mm_cvtss_f32(lo);
 }
 
-/* Channelwise [min, max] envelope over `nrows` strided vectors (optional scale). */
+/* Channelwise [min, max] envelope over `nrows` strided vectors (optional scale).
+ * Propagates any NaN/Inf via (v - v) into both bounds so non-finite rows can never be pruned. */
 __attribute__((target("avx2,fma")))
 static inline void flash_box_envelope_avx2(const float *base, size_t stride,
                                            size_t nrows, size_t dh, float mul,
@@ -5167,36 +5197,44 @@ static inline void flash_box_envelope_avx2(const float *base, size_t stride,
         __m256 v0 = _mm256_loadu_ps(base + d);
         if (mul != 1.0f) v0 = _mm256_mul_ps(v0, vmul);
         __m256 vlo = v0, vhi = v0;
+        __m256 vchk = _mm256_sub_ps(v0, v0);
         for (r = 1u; r < nrows; ++r) {
             __m256 vr = _mm256_loadu_ps(base + r * stride + d);
             if (mul != 1.0f) vr = _mm256_mul_ps(vr, vmul);
             vlo = _mm256_min_ps(vlo, vr);
             vhi = _mm256_max_ps(vhi, vr);
+            vchk = _mm256_add_ps(vchk, _mm256_sub_ps(vr, vr));
         }
-        _mm256_store_ps(vmin_out + d, vlo);
-        _mm256_store_ps(vmax_out + d, vhi);
+        _mm256_store_ps(vmin_out + d, _mm256_add_ps(vlo, vchk));
+        _mm256_store_ps(vmax_out + d, _mm256_add_ps(vhi, vchk));
     }
     for (; d < dh; ++d) {
         float v0 = base[d] * mul;
         float lo = v0, hi = v0;
+        float chk = v0 - v0;
         for (r = 1u; r < nrows; ++r) {
             float vr = base[r * stride + d] * mul;
             if (vr < lo) lo = vr;
             if (vr > hi) hi = vr;
+            chk += vr - vr;
         }
-        vmin_out[d] = lo;
-        vmax_out[d] = hi;
+        vmin_out[d] = lo + chk;
+        vmax_out[d] = hi + chk;
     }
 }
 
-/* Exact 4-corner Tropical (max,+) bilinear upper bound on max_{r,j} (Q_r . K_j):
- * sum_d max(q_min[d]*k_min[d], q_min[d]*k_max[d], q_max[d]*k_min[d], q_max[d]*k_max[d]).
- * Runs in ~16 cycles for dh=64 and certifies 0-bit exact pruning when U - m_min <= -86.6f. */
+/* Rounding-certified 4-corner Tropical (max,+) bilinear upper bound on max_{r,j} fl_fma(Q_r . K_j):
+ * accumulates 4-corner FP32 upper products in FP64 (eliminating SIMD reduction-order drift)
+ * and adds Higham's sequential-FMA error margin (dh + 4) * 7.0e-8 * sum_d |Q|_max[d]*|K|_max[d]
+ * (> 1.17 * (dh + 4) * 2^-24) so catastrophic cancellation can never falsely prune a tile. */
 __attribute__((target("avx2,fma")))
-static inline float flash_tropical_upper_avx2(const float *q_min, const float *q_max,
-                                              const float *k_min, const float *k_max,
-                                              size_t dh) {
-    __m256 acc = _mm256_setzero_ps();
+static inline double flash_tropical_upper_avx2(const float *q_min, const float *q_max,
+                                               const float *k_min, const float *k_max,
+                                               size_t dh) {
+    const __m256 vabs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+    __m256d acc_lo = _mm256_setzero_pd();
+    __m256d acc_hi = _mm256_setzero_pd();
+    __m256 abs_v = _mm256_setzero_ps();
     size_t d = 0u;
     for (; d + 8u <= dh; d += 8u) {
         __m256 qlo = _mm256_load_ps(q_min + d);
@@ -5205,19 +5243,28 @@ static inline float flash_tropical_upper_avx2(const float *q_min, const float *q
         __m256 khi = _mm256_load_ps(k_max + d);
         __m256 c0 = _mm256_max_ps(_mm256_mul_ps(qlo, klo), _mm256_mul_ps(qlo, khi));
         __m256 c1 = _mm256_max_ps(_mm256_mul_ps(qhi, klo), _mm256_mul_ps(qhi, khi));
-        acc = _mm256_add_ps(acc, _mm256_max_ps(c0, c1));
+        __m256 cm = _mm256_max_ps(c0, c1);
+        acc_lo = _mm256_add_pd(acc_lo, _mm256_cvtps_pd(_mm256_castps256_ps128(cm)));
+        acc_hi = _mm256_add_pd(acc_hi, _mm256_cvtps_pd(_mm256_extractf128_ps(cm, 1)));
+        __m256 qa = _mm256_max_ps(_mm256_and_ps(qlo, vabs_mask), _mm256_and_ps(qhi, vabs_mask));
+        __m256 ka = _mm256_max_ps(_mm256_and_ps(klo, vabs_mask), _mm256_and_ps(khi, vabs_mask));
+        abs_v = _mm256_fmadd_ps(qa, ka, abs_v);
     }
-    float u = flash_hsum256_ps(acc);
+    double u = hsum256_pd(_mm256_add_pd(acc_lo, acc_hi));
+    double abs_sum = (double)flash_hsum256_ps(abs_v);
     for (; d < dh; ++d) {
-        float a = q_min[d] * k_min[d];
-        float b = q_min[d] * k_max[d];
-        float c = q_max[d] * k_min[d];
-        float e = q_max[d] * k_max[d];
-        float m0 = (a > b) ? a : b;
-        float m1 = (c > e) ? c : e;
+        double q0 = (double)q_min[d], q1 = (double)q_max[d];
+        double k0 = (double)k_min[d], k1 = (double)k_max[d];
+        double a = q0 * k0, b = q0 * k1, c = q1 * k0, e = q1 * k1;
+        double m0 = (a > b) ? a : b;
+        double m1 = (c > e) ? c : e;
         u += (m0 > m1) ? m0 : m1;
+        double qa = (fabs(q0) > fabs(q1)) ? fabs(q0) : fabs(q1);
+        double ka = (fabs(k0) > fabs(k1)) ? fabs(k0) : fabs(k1);
+        abs_sum += qa * ka;
     }
-    return u;
+    if (!isfinite(u) || !isfinite(abs_sum)) return INFINITY;
+    return u + (double)(dh + 4u) * 7.0e-8 * abs_sum;
 }
 
 __attribute__((target("avx2,fma")))
@@ -5331,11 +5378,13 @@ static void flash_gqa_fwd_avx2_kvhead(
                 if (full_interior && prepack_all_k) {
                     float m_min = m_cur[0];
                     for (r = 1u; r < mr; ++r) {
-                        if (m_cur[r] < m_min) m_min = m_cur[r];
+                        if (isnan(m_cur[r]) || m_cur[r] < m_min) m_min = m_cur[r];
                     }
-                    float u_blk = flash_tropical_upper_avx2(
+                    double u_blk = flash_tropical_upper_avx2(
                         q_min, q_max, k_min[jb_idx], k_max[jb_idx], dh);
-                    if (u_blk - m_min <= -86.6f) {
+                    double m_d = (double)m_min;
+                    if (isfinite(u_blk) && isfinite(m_d) &&
+                        (u_blk - m_d) + 2.0e-7 * (fabs(u_blk) + fabs(m_d)) <= -86.6) {
                         ++loc_pruned;
                         continue;
                     }
@@ -5513,7 +5562,7 @@ static void flash_gqa_bwd_avx2_kvhead(
                 float lmin = lseb[i] * BCIR_LOG2E_F;
                 for (r = 0u; r < mr; ++r) {
                     float l2 = lseb[i + r] * BCIR_LOG2E_F;
-                    if (l2 < lmin) lmin = l2;
+                    if (isnan(l2) || l2 < lmin) lmin = l2;
                     D_s[qt][r] = kv_dot_f32_avx2(ob + (i + r) * q_row_stride,
                                                  dob + (i + r) * q_row_stride, dh);
                 }
@@ -5539,9 +5588,11 @@ static void flash_gqa_bwd_avx2_kvhead(
 
                     /* Exact 4-corner Tropical (max,+) certificate skips ALL 5 GEMMs + exp2! */
                     if (full_interior) {
-                        float u_blk = flash_tropical_upper_avx2(
+                        double u_blk = flash_tropical_upper_avx2(
                             q_min_s[qt], q_max_s[qt], k_min, k_max, dh);
-                        if (u_blk - lse2_min_s[qt] <= -86.6f) {
+                        double lse_d = (double)lse2_min_s[qt];
+                        if (isfinite(u_blk) && isfinite(lse_d) &&
+                            (u_blk - lse_d) + 2.0e-7 * (fabs(u_blk) + fabs(lse_d)) <= -86.6) {
                             ++loc_pruned;
                             continue;
                         }

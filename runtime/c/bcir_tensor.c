@@ -1423,7 +1423,7 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
   }
 #if defined(BCIR_POOL_ATOMIC)
   __atomic_store_n(&p->pending,p->threads-1,__ATOMIC_RELAXED);
-  if (p->head) __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
+  __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
   __atomic_store_n(&p->generation,__atomic_load_n(&p->generation,__ATOMIC_RELAXED)+1,__ATOMIC_SEQ_CST);
   if (__atomic_load_n(&p->waiters,__ATOMIC_SEQ_CST)!=0u) {
     POOL_LOCK(p);
