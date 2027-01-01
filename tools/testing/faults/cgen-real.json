@@ -1,0 +1,229 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_forms:_CC",
+  "bcir.tests.test_asn1_cgen_forms:test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+  "bcir.tests.test_asn1_cgen_forms:test_a_float_has_the_least_mantissa_that_its_type_has"
+ ],
+ "faults": [
+  {
+   "label": "CR1 a mantissa of base 2 that is even read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (p[i] == 0u || !(p[n - 1u] & 1u)) return P_E_MALFORMED;\n    if (n - i > 7u)",
+   "new": "    if (p[i] == 0u) return P_E_MALFORMED;\n    if (n - i > 7u)"
+  },
+  {
+   "label": "CR2 a mantissa of base 2 behind an octet of zeros read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (p[i] == 0u || !(p[n - 1u] & 1u)) return P_E_MALFORMED;\n    if (n - i > 7u)",
+   "new": "    if (!(p[n - 1u] & 1u)) return P_E_MALFORMED;\n    if (n - i > 7u)"
+  },
+  {
+   "label": "CR3 an exponent of base 2 in more octets than it needs read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (x->e >= -128 && x->e <= 127) return P_E_MALFORMED;\n",
+   "new": ""
+  },
+  {
+   "label": "CR4 a number of base 8 or 16 read by the canonical rules",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (p[0] & 0x3Cu) return P_E_MALFORMED; /* another base than 2, or an F */\n",
+   "new": ""
+  },
+  {
+   "label": "CR5 a number of base 2 that no binary64 holds read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (x->bits > 53 || x->e < -1074 || x->e + x->bits > 1024) return P_E_LIMIT;\n",
+   "new": ""
+  },
+  {
+   "label": "CR6 a zero before the digits of base 10 read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if (x->digits == 0u || x->digit[0] == '0' || p[i - 1u] == '0') return",
+   "new": "if (x->digits == 0u || p[i - 1u] == '0') return"
+  },
+  {
+   "label": "CR7 a zero after the digits of base 10 read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if (x->digits == 0u || x->digit[0] == '0' || p[i - 1u] == '0') return",
+   "new": "if (x->digits == 0u || x->digit[0] == '0') return"
+  },
+  {
+   "label": "CR8 a zero before the exponent of base 10 read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (i == n || p[i] == '0' || !P_digits(p + i, n - i)) return P_E_MALFORMED;\n",
+   "new": "  if (i == n || !P_digits(p + i, n - i)) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "CR9 the exponent 0 of base 10 without its sign refused",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n - i == 2u && p[i] == '+' && p[i + 1u] == '0') return P_OK;\n",
+   "new": ""
+  },
+  {
+   "label": "CR10 an exponent of base 10 past what the oracle holds read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (x->e > 100000000000000000) return P_E_LIMIT;\n  if (below)",
+   "new": "  if (below)"
+  },
+  {
+   "label": "CR11 a special value that the constraint leaves out read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (x.base == 0u) return k->held & x.which ? P_OK : P_E_MALFORMED;\n",
+   "new": "  if (x.base == 0u) return P_OK;\n"
+  },
+  {
+   "label": "CR12 a number of the other base read",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (!(k->bases[x.minus] & (x.base == 2u ? 1u : 2u))) return P_E_MALFORMED;\n",
+   "new": "  if (!k->bases[x.minus]) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "CR13 the least mantissa not held",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (k->low[x.minus] != NULL) first = P_number_times(&x, k->low[x.minus], 1);\n",
+   "new": ""
+  },
+  {
+   "label": "CR14 the greatest mantissa not held",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (k->high[x.minus] != NULL) last = P_number_times(&x, k->high[x.minus], 0);\n",
+   "new": ""
+  },
+  {
+   "label": "CR15 the greatest exponent not held",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (x.e - k->ehi > first) first = x.e - k->ehi;\n",
+   "new": ""
+  },
+  {
+   "label": "CR16 the least exponent not held",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (x.e - k->elo < last) last = x.e - k->elo;\n",
+   "new": ""
+  },
+  {
+   "label": "CR17 a mantissa told from a bound by its length alone",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return up ? k + (c < 0) : k - (c > 0);\n",
+   "new": "  (void)c;\n  return k;\n"
+  },
+  {
+   "label": "CR18 a bound told from a mantissa by its first 64 bits",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(top < b->top ? -1 : 1) : b->more ? -1 : 0;\n",
+   "new": "(top < b->top ? -1 : 1) : 0;\n"
+  },
+  {
+   "label": "CR19 a bound told from a mantissa by the digits that both have",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c == 0 && strspn(b->digits + x->digits, \"0\") != (size_t)k) c = -1;\n",
+   "new": ""
+  },
+  {
+   "label": "CR20 BER's numbers without a COMMA",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i == n || (p[i] != '.' && p[i] != ',')) return P_E_MALFORMED;\n",
+   "new": "    if (i == n || p[i] != '.') return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "CR21 BER's numbers without the spaces before them",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  while (i < n && p[i] == ' ') i++;\n",
+   "new": ""
+  },
+  {
+   "label": "CR22 BER's minus zero of base 10 without its sign",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    *len = minus ? 1u : 0u;\n",
+   "new": "    *len = 0u;\n"
+  },
+  {
+   "label": "CR23 BER's digits after the FULL STOP one place too high",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  e = (below ? -e : e) + (int64_t)whole - (int64_t)last;\n",
+   "new": "  e = (below ? -e : e) + (int64_t)all - (int64_t)last;\n"
+  },
+  {
+   "label": "CR24 BER's numbers of base 2 kept as they came",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  *len = P_real_put(v, to);\n  return P_OK;\n}\n\"\"\"\n",
+   "new": "  *out = p;\n  return P_OK;\n}\n\"\"\"\n"
+  },
+  {
+   "label": "CR25 the constraint of a REAL's contents octets not held in DER",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            held = \"\" if k.seen is None else",
+   "new": "            held = \"\" if True else"
+  },
+  {
+   "label": "CR26 the contents octets that DER writes not held to be a REAL's",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "                f\"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\\n\"\n",
+   "new": "                f\"  (void){self._number(k, lv)};\\n\"\n"
+  },
+  {
+   "label": "CR27 the contents octets that COER writes not held to be a REAL's",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\\n\"\n",
+   "new": "                f\"  (void){self._number(k, lv)};\\n\"\n"
+  },
+  {
+   "label": "CR28 the contents octets that PER writes not held to be a REAL's",
+   "expects": "test_a_real_that_no_ieee_format_holds_is_its_contents_octets",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            held = f\"  if ({self._number(k, lv)} != P_OK) return P_E_VALUE;\\n\"\n",
+   "new": "            held = f\"  (void){self._number(k, lv)};\\n\"\n"
+  },
+  {
+   "label": "CR29 a float held to the mantissa of one spelling",
+   "expects": "test_a_float_has_the_least_mantissa_that_its_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  while ((int64_t)(m << k) < least) k++;\n",
+   "new": "  (void)least;\n"
+  },
+  {
+   "label": "CR30 the exponent of a float held before its mantissa is there",
+   "expects": "test_a_float_has_the_least_mantissa_that_its_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  while ((int64_t)(m << k) < least) k++;\n  return e - k >= elo &&",
+   "new": "  if (e - k < elo) return 0;\n  while ((int64_t)(m << k) < least) k++;\n  return"
+  },
+  {
+   "label": "CR31 the bounds of a mantissa below 0 the wrong way round",
+   "expects": "test_a_float_has_the_least_mantissa_that_its_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  const int64_t least = neg ? -mhi : mlo, most = neg ? -mlo : mhi;",
+   "new": "  const int64_t least = neg ? -mlo : mlo, most = neg ? -mhi : mhi;"
+  }
+ ]
+}

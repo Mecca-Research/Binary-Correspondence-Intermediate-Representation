@@ -1,8 +1,8 @@
 /*===- test_xer.c - differential driver for the X.693 XER lexical C twin ----===
  *
- * Reads one operation per line from stdin and prints the C twin's answer, so
- * bcir/tests/test_c_xer.py can drive the SAME campaign through both rails and compare.
- * The driver owns the line parsing and stdio; bcir_xer.c stays freestanding.
+ * Reads one operation per line from stdin and prints the C twin's answer, which
+ * bcir/tests/test_c_xer.py compares with the Python rail's. The driver has the line parsing
+ * and stdio; bcir_xer.c stays freestanding.
  *
  * Every buffer argument is passed as hex, so a case may hold any octet sequence at all --
  * including the invalid UTF-8 and truncated escapes that are the point of the exercise.
@@ -12,10 +12,14 @@
  *   utf8 <hex> <pos>                decode one UTF-8 scalar at <pos>
  *   escape <hex>                    xmlcstring-escape the UTF-8 in <hex>
  *   unescape <allow_numeric> <hex>  the inverse
+ *   walk <hex>                      every tag of a document and every text beside one
  *
  * Output is "OK ..." or "ERR <status>"; a scan that finds an excluded construct prints
  * "ERR 3 <reason>" so the excluded-construct classification is compared too, not just the
- * fact of a refusal.
+ * fact of a refusal. A walk prints a word for each part, by the octet at which it begins:
+ * "<kind>:<begins>:<name_off>:<name_len>:<end>" for a tag, "t:<begins>:<hex>" for a text with
+ * its characters, "t:<begins>:!<status>" for one that is no text of a string, and last
+ * "!<begins>:<status>:<reason>" where no tag is, or "." at the end of the document.
  *===----------------------------------------------------------------------===*/
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +27,7 @@
 
 #include "bcir_xer.h"
 
-#define MAX_LINE (1 << 16)
+#define MAX_LINE (1 << 18)
 #define MAX_BYTES (MAX_LINE / 2)
 
 static int hex_nibble(int c) {
@@ -58,6 +62,37 @@ static void print_hex(const unsigned char *data, size_t len) {
   for (at = 0; at < len; at++) printf("%02x", data[at]);
 }
 
+static void walk(const unsigned char *data, size_t len, unsigned char *output, size_t cap) {
+  size_t pos = 0;
+  while (pos < len) {
+    bcir_xer_status st;
+    if (data[pos] == '<') {
+      bcir_xer_tag tag;
+      st = bcir_xer_scan_tag((const char *)data, len, pos, &tag);
+      if (st != BCIR_XER_OK) {
+        printf(" !%lu:%d:%d\n", (unsigned long)pos, (int)st, (int)tag.excluded);
+        return;
+      }
+      printf(" %d:%lu:%lu:%lu:%lu", (int)tag.kind, (unsigned long)pos,
+             (unsigned long)tag.name_off, (unsigned long)tag.name_len, (unsigned long)tag.end);
+      pos = tag.end;
+    } else {
+      size_t stop = pos;
+      size_t written = 0;
+      while (stop < len && data[stop] != '<') stop++;
+      st = bcir_xer_unescape((const char *)data + pos, stop - pos, 1, output, cap, &written);
+      printf(" t:%lu:", (unsigned long)pos);
+      if (st != BCIR_XER_OK) {
+        printf("!%d", (int)st);
+      } else {
+        print_hex(output, written);
+      }
+      pos = stop;
+    }
+  }
+  printf(" .\n");
+}
+
 int main(void) {
   static char line[MAX_LINE];
   static unsigned char input[MAX_BYTES];
@@ -65,7 +100,7 @@ int main(void) {
 
   while (fgets(line, (int)sizeof(line), stdin) != NULL) {
     char op[32];
-    char hex[MAX_LINE];
+    static char hex[MAX_LINE];
     long extra = 0;
     long len;
 
@@ -108,6 +143,17 @@ int main(void) {
                  (unsigned long)tag.name_len, (unsigned long)tag.end);
         }
       }
+      continue;
+    }
+
+    if (strcmp(op, "walk") == 0) {
+      len = sscanf(line, "%31s %s", op, hex) == 2 ? unhex(hex, input, sizeof(input)) : -1;
+      if (len < 0) {
+        printf("ERR 6\n");
+        continue;
+      }
+      printf("OK");
+      walk(input, (size_t)len, output, sizeof(output));
       continue;
     }
 

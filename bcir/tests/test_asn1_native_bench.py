@@ -77,29 +77,31 @@ def test_the_oracle_ordering_is_inverted_by_the_native_measurement():
     concludes the opposite, by a wide margin. Same values, same encodings, opposite answer
     — which is precisely why J6 refuses to let an oracle table decide a timing objective.
 
+    The candidate is `JER`, read as BASIC-JER. The oracle's decode of the canonical profile
+    also re-encodes the value to prove the document canonical, and the C reader leaves that
+    proof to it, so the two rails do the same work on `JER` alone.
+
     If this test ever fails because the two rails AGREE, that is worth investigating rather
     than relaxing: it would most likely mean the Python DER decoder had been replaced by a
     native one, at which point §2's caveat needs rewriting rather than the test.
     """
     if not native_available():
         return
-    oracle = {
-        m.candidate: m
-        for m in (measure_one(c, _RECORD, _VALUE) for c in _named("DER", "JER-BCIR-CANONICAL"))
-    }
-    assert oracle["JER-BCIR-CANONICAL"].decode_ns < oracle["DER"].decode_ns, (
+    pair = _named("DER", "JER")
+    oracle = {m.candidate: m for m in (measure_one(c, _RECORD, _VALUE) for c in pair)}
+    assert oracle["JER"].decode_ns < oracle["DER"].decode_ns, (
         "the Python harness no longer reports JER as the faster decode; §2's caveat and "
         "this test both need revisiting"
     )
 
-    table = measured_table(_RECORD, _VALUE, target="host", cal_gen=1)
+    table = measured_table(_RECORD, _VALUE, target="host", cal_gen=1, candidates=pair)
     rows = {row.candidate: row for row in table.rows}
-    assert rows["DER"].decode.median < rows["JER-BCIR-CANONICAL"].decode.median, (
+    assert rows["DER"].decode.median < rows["JER"].decode.median, (
         "the native measurement agrees with the oracle; that would be a real change in "
         "the C rail, not a flaky benchmark"
     )
     # And the two are separable, so this is not a coin flip between overlapping intervals.
-    assert not rows["DER"].decode.overlaps(rows["JER-BCIR-CANONICAL"].decode)
+    assert not rows["DER"].decode.overlaps(rows["JER"].decode)
 
 
 def test_a_measured_table_lets_a_timing_objective_be_decided_at_last():
@@ -141,9 +143,9 @@ def test_per_and_oer_are_both_refused_by_law_not_by_a_missing_decoder():
     """The correction. This test asserted the opposite when it was written.
 
     OER's entry read "no C OER decoder exists yet", which called a law an ordinary gap.
-    X.696 §6.2 states the same rule as X.691 §7.2 — *"without knowledge of the type of the
-    value encoded, it is not possible to determine the structure of the encoding"* — so
-    neither has a schema-free structural pass to time.
+    X.696 §6.2 states the same rule as X.691 §7.2 — whoever does not know the type of a
+    value cannot tell where anything in its octets begins or ends — so neither has a
+    schema-free structural pass to time.
 
     `runtime/c/bcir_oer.c` now decodes OER natively, and writing it is what exposed the
     mislabel: the decoder is schema-**directed**, while every row in this table is a
@@ -310,7 +312,7 @@ def test_only_the_x690_family_can_be_encoded_without_a_schema():
 
     X.690 is self-describing in *both* directions: a TLV tree carries its own tags and
     lengths, so `encode_der` takes a value and no type and a re-emit is the whole operation.
-    Every other candidate needs the type — X.697 §22.2 puts member identifiers in a JER
+    Every other candidate needs the type — X.697 §27.3.2 puts member identifiers in a JER
     document and identifiers live only in the schema.
     """
     free = {name for name, op in ENCODE_OPS.items() if op.schema_free}
@@ -662,9 +664,11 @@ def test_the_directed_field_tables_read_the_constraint_the_plan_records():
         "0400000100000000"  # ssp: optional, length-prefixed (14.2)
         "0000010000000000"  # n: unconstrained, variable-size signed (10.4 e)
     )
+    # `ssp` carries its SIZE whole -- `lb` 1 and, under CONSTRAINED, `ub` 31 -- beside 11.9.3.3's
+    # constrained-length bound in the `fixed` slot, so the decoder holds the SIZE on every form.
     assert (
         per_fields_for(plan)
-        == "0:2:0:255:0:0,0:2:-300:300:0:0,3:0:0:0:32:0,4:0:1:0:31:1,0:0:0:0:0:0"
+        == "0:2:0:255:0:0,0:2:-300:300:0:0,3:0:0:0:32:0,4:2:1:31:31:1,0:0:0:0:0:0"
     )
     if not native_available():
         return

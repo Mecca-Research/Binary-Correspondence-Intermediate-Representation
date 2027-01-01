@@ -176,26 +176,84 @@ const char kModB[] =
     "Opened ::= SEQUENCE { v ANY DEFAULT NULL : NULL }\n"
     "END\n";
 const char kModC[] = "C DEFINITIONS ::= BEGIN\nT ::= CHOICE { a INTEGER, b INTEGER }\nEND\n";
+// Templates of each kind that one module writes and another uses (X.683), under names past any string's inline buffer:
+// actuals of each kind, some handed on, a list that leads back to itself and a type that does so by way of a template;
+// and a module that uses them wrongly.
+const char kModLibrary[] =
+    "Library-Of-The-Templates DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+    "EXPORTS A-Pair-Of-A-Type {}, a-number-of-a-kind {}, Some-Numbers-Of-A-Kind {}, A-CLASS-OF-A-KIND {},\n"
+    "  an-object-of-a-class {}, Some-Objects-Of-A-Class {}, A-List-Of-A-Type {}, A-NUMBERED-CLASS;\n"
+    "A-Number-Of-The-Library ::= INTEGER (0..7)\n"
+    "A-Pair-Of-A-Type { A-Type-For-The-Pair, INTEGER : a-number-for-the-pair } ::= SEQUENCE {\n"
+    "  first-component-of-the-pair A-Type-For-The-Pair,\n"
+    "  second-component-of-the-pair INTEGER (0..a-number-for-the-pair) DEFAULT a-number-for-the-pair,\n"
+    "  third-component-of-the-pair [7] SEQUENCE { COMPONENTS OF A-Record-Of-A-Type { A-Type-For-The-Pair } } OPTIONAL }\n"
+    "A-Record-Of-A-Type { A-Type-For-The-Record } ::= SEQUENCE {\n"
+    "  component-of-the-record A-Type-For-The-Record, number-of-the-record [1] A-Number-Of-The-Library }\n"
+    "A-List-Of-A-Type { A-Type-For-The-List } ::= SEQUENCE {\n"
+    "  first-of-the-list A-Type-For-The-List, rest-of-the-list A-List-Of-A-Type { A-Type-For-The-List } OPTIONAL }\n"
+    "a-number-of-a-kind { INTEGER : a-number-for-the-kind } REAL ::= { mantissa a-number-for-the-kind, base 10, exponent 0 }\n"
+    "Some-Numbers-Of-A-Kind { INTEGER : Numbers-For-The-Kind } INTEGER ::= { 1 | 2 | Numbers-For-The-Kind }\n"
+    "A-CLASS-OF-A-KIND { A-Type-For-The-Class } ::= CLASS {\n"
+    "  &identifier-of-the-class A-Type-For-The-Class UNIQUE, &Type-Of-The-Class OPTIONAL }\n"
+    "A-NUMBERED-CLASS ::= A-CLASS-OF-A-KIND { A-Number-Of-The-Library }\n"
+    "an-object-of-a-class { A-Type-For-The-Object, A-Number-Of-The-Library : number-for-the-object } A-NUMBERED-CLASS ::= {\n"
+    "  &identifier-of-the-class number-for-the-object, &Type-Of-The-Class A-Type-For-The-Object }\n"
+    "Some-Objects-Of-A-Class { A-NUMBERED-CLASS : an-object-for-the-set, A-NUMBERED-CLASS : Objects-For-The-Set }\n"
+    "  A-NUMBERED-CLASS ::= { an-object-for-the-set | Objects-For-The-Set, ... }\n"
+    "END\n";
+const char kModUsers[] =
+    "Users-Of-The-Templates DEFINITIONS IMPLICIT TAGS ::= BEGIN\n"
+    "IMPORTS A-Pair-Of-A-Type {}, a-number-of-a-kind {}, Some-Numbers-Of-A-Kind {}, A-CLASS-OF-A-KIND {},\n"
+    "  an-object-of-a-class {}, Some-Objects-Of-A-Class {}, A-List-Of-A-Type {}, A-NUMBERED-CLASS\n"
+    "  FROM Library-Of-The-Templates;\n"
+    "A-Number-Of-The-Library ::= BOOLEAN\n"
+    "A-Choice-Of-The-Users ::= CHOICE { a-number-of-the-users INTEGER, a-truth-of-the-users [1] A-Number-Of-The-Library }\n"
+    "A-Pair-Of-The-Users ::= A-Pair-Of-A-Type { [5] A-Choice-Of-The-Users, 255 }\n"
+    "A-List-Of-The-Users ::= A-List-Of-A-Type { SEQUENCE { a-component-that-is-named-here INTEGER } }\n"
+    "Some-Numbers-Of-The-Users ::= Some-Numbers-Of-A-Kind { { 4..6 | 9 } }\n"
+    "Objects-Of-The-Users A-NUMBERED-CLASS ::= { an-object-of-a-class { NULL, 3 } | an-object-of-a-class { A-Pair-Of-The-Users, 4 } }\n"
+    "A-Table-Of-The-Users ::= SEQUENCE {\n"
+    "  identifier-in-the-table A-NUMBERED-CLASS.&identifier-of-the-class\n"
+    "    ({Some-Objects-Of-A-Class { an-object-of-a-class { A-Number-Of-The-Library, 2 }, { Objects-Of-The-Users } }}),\n"
+    "  number-in-the-table REAL DEFAULT a-number-of-a-kind { 12 },\n"
+    "  back-in-the-table [2] A-Pair-Of-A-Type { A-Table-Of-The-Users, 1 } OPTIONAL }\n"
+    "END\n";
+const char kModMisuser[] =
+    "Misuser-Of-The-Templates DEFINITIONS ::= BEGIN\n"
+    "IMPORTS A-Pair-Of-A-Type {} FROM Library-Of-The-Templates;\n"
+    "A-Pair-Of-The-Misuser ::= A-Pair-Of-A-Type { BOOLEAN, BOOLEAN }\n"
+    "END\n";
+const char kTemplatesCensus[] =
+    "M \"w/Library-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 1, \"digest\": "
+    "\"4f50fa21bf585a62eb4f3b01c6735f1960503a694bb61fcceb2318ccb97816f4\"}\n"
+    "M \"w/Users-Of-The-Templates\" {\"status\": \"compiled\", \"types\": 6, \"digest\": "
+    "\"8ca29b8d33bceb9948bfdf58953e42aa17112812cf4062db2ab7f188473c30e1\"}\n"
+    "M \"w/Misuser-Of-The-Templates\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": "
+    "\"A-Pair-Of-The-Misuser[A-Pair-Of-A-Type]: the actual for a-number-for-the-pair must be a value (X.683 9.6)\"}\n";
+
 // What `census([A, B, C])` gives -- each row the oracle's, each inventory line its `type_inventory` (the parity test
 // holds the same modules to the oracle).
 const char kWorkedCensus[] =
     "M \"w/A\" {\"status\": \"compiled\", \"types\": 3, \"digest\": "
-    "\"0a09fd1954005b71bf91f33948400592647dd83e41cf33c2363d2d77a931f9c5\"}\n"
-    "I Holder = Sequence[-](id:Primitive:OBJECT IDENTIFIER#50ccd6fe1b6428a1:CONTEXT:0:I:|"
-    "val:OpenType:ALG&Type#2460eb640542314d:CONTEXT:1:E:)\n"
-    "I Kind = Primitive[-]U10{a=0,b=5|...|c=6}\n"
-    "I Pair = Sequence[-]+(left:Primitive:INTEGER#29decd4ceb66e0de:CONTEXT:0:I:|"
-    "right:Primitive:OCTET STRING#2c7e3299b9c4d106:CONTEXT:1:I:O|kind:Primitive:ENUMERATED#78544b70deba78a9:"
-    "CONTEXT:2:I:D=5|[[3]]:Sequence:Pair.group#9c14ed030fba417b:-:OXG=more)\n"
+    "\"c66e0a60969ce39a9bf581baee415c2458e7110079e51a1f5a8cdeeef138eca0\"}\n"
+    "N 31\n"
+    "I Holder = Sequence[-](id:Primitive:OBJECT IDENTIFIER#dc3ffb29b62f5543:CONTEXT:0:I:|val:OpenType:"
+    "ALG&Type#d746445af3bfe0ab:CONTEXT:1:E:)\n"
+    "I Kind = Primitive[-]U10{a=0,b=5|...|c=1}\n"
+    "I Pair = Sequence[-]+(left:Primitive:INTEGER#29decd4ceb66e0de:CONTEXT:0:I:|right:Primitive:OCTET "
+    "STRING#2c7e3299b9c4d106:CONTEXT:1:I:O|kind:Primitive:ENUMERATED#184ed547113ba050:CONTEXT:2:I:D=5|[[3]]:Sequence:"
+    "Pair.group#9c14ed030fba417b:-:OXG=more)\n"
     "M \"w/B\" {\"status\": \"compiled\", \"types\": 3, \"digest\": "
-    "\"ac13c4aa13f0c54da5ee37b28c2dd5ff1f8952fdb5218ef9a54a15f075a9a3e6\"}\n"
-    "I Boxed = Sequence[-](item:Sequence:Pair#a5db87b48b256fb7:CONTEXT:7:I:|"
-    "tail:SequenceOf:SEQUENCE OF TYPE#46ea0421eed5155a:-:)\n"
-    "I Choice = Choice[-](pair:Sequence:Pair#a5db87b48b256fb7:CONTEXT:0:I:|holder:Sequence:Holder#64549ee6931563ab:"
+    "\"a1bb86d5da0f21eff6e1fc93e135d553568ba1ffcb659e8962cdc6fdd72a6549\"}\n"
+    "N 21\n"
+    "I Boxed = Sequence[-](item:Sequence:Pair#86ed6d005cd4da6f:CONTEXT:0:E:|tail:SequenceOf:SEQUENCE OF "
+    "TYPE#7b4621d977eec98c:CONTEXT:1:I:)\n"
+    "I Choice = Choice[-](pair:Sequence:Pair#1b4872c11977ed17:CONTEXT:0:I:|holder:Sequence:Holder#ff60ca92d82df8ec:"
     "CONTEXT:1:I:|raw:OpenType:ANY#573b0801a8b64d60:CONTEXT:2:E:)\n"
     "I Opened = Sequence[-](v:OpenType:ANY#573b0801a8b64d60:-:D=b'\\x05\\x00')\n"
-    "M \"w/C\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"T: alternatives share tag ['INTEGER']; "
-    "X.680 29.3 requires distinct tags\"}\n";
+    "M \"w/C\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"T: 'a' and 'b' share the tag INTEGER ("
+    "X.680 29.3)\"}\n";
 
 Case worked() {
   Case c;
@@ -205,6 +263,15 @@ Case worked() {
     c.texts.push_back(t);
   }
   c.flags = BCIR_AL_INVENTORY;
+  return c;
+}
+Case templates() {
+  Case c;
+  for (const char *t : {kModLibrary, kModUsers, kModMisuser}) {
+    c.sources.push_back("w");
+    c.names.push_back(std::string(t, std::strcspn(t, " ")));
+    c.texts.push_back(t);
+  }
   return c;
 }
 std::string run_census(const Case &c, bcir_af_status *status = nullptr, const bcir_host_allocator *al = nullptr) {
@@ -225,6 +292,9 @@ void test_the_oracles_census() {
   rows.flags = 0;
   std::string plain = run_census(rows);
   CHECK(plain.find("\nI ") == std::string::npos && plain.find("M \"w/C\"") != std::string::npos);
+  got = run_census(templates());
+  CHECK(got == kTemplatesCensus);
+  if (got != kTemplatesCensus) std::printf("got:\n%s\n", got.c_str());
   Case one;  // a module importing what no module of the census carries
   one.sources = {"s"};
   one.names = {"M"};
@@ -232,6 +302,13 @@ void test_the_oracles_census() {
   CHECK(run_census(one) ==
         "M \"s/M\" {\"status\": \"refused\", \"stage\": \"import\", \"message\": \"imports Nowhere, which no corpus "
         "source carries\"}\n");
+  one.flags = BCIR_AL_ABSENT;  // read without it: refused where a type needs what it has, and compiled where none does
+  one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= SEQUENCE { x X }\nEND\n"};
+  CHECK(run_census(one) ==
+        "M \"s/M\" {\"status\": \"refused\", \"stage\": \"lower\", \"message\": \"module M: 'X' is imported from "
+        "Nowhere, which is not available\"}\n");
+  one.texts = {"M DEFINITIONS ::= BEGIN\nIMPORTS X FROM Nowhere;\nT ::= NULL\nEND\n"};
+  CHECK(run_census(one).find("M \"s/M\" {\"status\": \"compiled\", \"types\": 1, ") == 0);
   Case bad;  // a syntax refusal is the parse stage's, at the oracle's position
   bad.sources = {"s"};
   bad.names = {"M"};
@@ -248,7 +325,7 @@ void test_the_oracles_census() {
         "ModuleNode(name=\"M\",oid=null,tag_default=\"EXPLICIT\",extensibility_implied=false,imports=[],exports=null,"
         "assignments=[TypeAssignment(name=\"T\",type=Constrained(inner=Builtin(name=\"INTEGER\",named=[],"
         "extensible=false,extension_named=[]),constraints=[ValueRange(lower=0,upper=7,lower_open=false,"
-        "upper_open=false)]))])");
+        "upper_open=false)]),value_set=false)],iri=null,instructions=[],exported_templates=[])");
   CHECK(bcir_asn1_ast_key("M", 1, "k", nullptr, out.data(), out.size(), &len) == BCIR_AF_ERR_SYNTAX);
   CHECK(std::string(out.data(), len) == "k:1:2: expected 'DEFINITIONS', found ''");
 }
@@ -261,7 +338,7 @@ void test_the_refusals_of_its_own() {
   CHECK(bcir_asn1_census(nullptr, 1, nullptr, 0, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   CHECK(bcir_asn1_census(&m, 1, nullptr, 3, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 0, nullptr, nullptr, 8, &len) == BCIR_AF_ERR_ARG);
-  CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 2u, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);  // a flag unknown
+  CHECK(bcir_asn1_census(&m, 1, nullptr, 0, 4u, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);  // a flag unknown
   bcir_asn1_module holes{nullptr, 1, "M", 1, "x", 1};
   CHECK(bcir_asn1_census(&holes, 1, nullptr, 0, 0, nullptr, out, sizeof out, &len) == BCIR_AF_ERR_ARG);
   bcir_host_allocator broken{nullptr, nullptr, nullptr, nullptr};
@@ -315,8 +392,7 @@ void test_depth() {
     run_census(c, &s);
     return s;
   };
-  // the oracle's census lowers a chain of 197 and no more (Python's stack, on 3.11 and 3.15 alike): this ABI lowers
-  // past it
+  // the oracle's census lowers a chain of 160 and few more (Python's stack, on 3.11 to 3.15): this ABI lowers past it
   CHECK(one(chain(248)) == BCIR_AF_OK);
   CHECK(one(chain(2000)) == BCIR_AF_ERR_DEPTH);  // past this ABI's own bound, refused, not a stack overflow
   std::string deep = "M DEFINITIONS ::= BEGIN\nT ::= ";  // past the parser's bound
@@ -355,6 +431,58 @@ void count_free(void *ctx, void *q) {
     std::free(q);
   }
 }
+// What X.683 8 asks of a template is found by going through it a set number of times: however many dummies it has, however
+// long a chain of templates it begins, and however many lead back to one another by way of one that has an end. The memory
+// is counted, which every reading of the notation takes some of.
+struct Weighing {
+  std::size_t used = 0;
+};
+void *weigh_alloc(void *ctx, std::size_t n) {
+  static_cast<Weighing *>(ctx)->used += n;
+  return static_cast<Weighing *>(ctx)->used > (std::size_t{1} << 30) ? nullptr : std::malloc(n ? n : 1);
+}
+void *weigh_realloc(void *ctx, void *q, std::size_t n) {
+  static_cast<Weighing *>(ctx)->used += n;
+  return static_cast<Weighing *>(ctx)->used > (std::size_t{1} << 30) ? nullptr : std::realloc(q, n ? n : 1);
+}
+void weigh_free(void *, void *q) { std::free(q); }
+std::string governed(int count) {  // P {G0 : v0, G1 : v1, ...} ::= SEQUENCE { a0 [0] G0 DEFAULT v0, ... }
+  std::string types, params, parts;
+  for (int k = 0; k < count; ++k) {
+    std::string n = std::to_string(k), comma = k ? ", " : "";
+    types += "G" + n + " ::= INTEGER (0.." + n + ")\n";
+    params += comma + "G" + n + " : v" + n;
+    parts += comma + "a" + n + " [" + n + "] G" + n + " DEFAULT v" + n;
+  }
+  return "M DEFINITIONS ::= BEGIN\n" + types + "P {" + params + "} ::= SEQUENCE { " + parts + " }\nEND\n";
+}
+std::string templates_in_a_row(int count, bool back) {  // T0 {X} ::= SEQUENCE { x X, t T1 {X} } ..., the last to the first
+  std::string t = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n";
+  for (int k = 0; k < count; ++k)
+    t += "T" + std::to_string(k) + " {X} ::= SEQUENCE { x X, t T" + std::to_string(k + 1) + " {X} }\n";
+  return t + "T" + std::to_string(count) + (back ? " {X} ::= CHOICE { x X, t T0 {X} }" : " {X} ::= SEQUENCE { x X }") +
+         "\nEND\n";
+}
+void test_templates_cost_in_proportion() {
+  auto weight = [](const std::string &text) {
+    Weighing w;
+    bcir_host_allocator al{&w, weigh_alloc, weigh_realloc, weigh_free};
+    Case c;
+    c.sources = {"s"};
+    c.names = {"M"};
+    c.texts = {text};
+    bcir_af_status s;
+    run_census(c, &s, &al);
+    CHECK(s == BCIR_AF_OK);
+    return w.used;
+  };
+  for (auto make : {+[](int n) { return governed(n); }, +[](int n) { return templates_in_a_row(n, false); },
+                    +[](int n) { return templates_in_a_row(n, true); }}) {
+    const std::size_t few = weight(make(500)), many = weight(make(2000));
+    CHECK(many < 6 * few);
+    if (many >= 6 * few) std::printf("  %zu octets for 500 and %zu for 2000\n", few, many);
+  }
+}
 // A census wide enough that its arena is refilled many times, so a refused allocation lands in every phase -- the
 // parse, the lowering, the instances, the inventory and the DER of an open type's value.
 Case wide() {
@@ -376,17 +504,22 @@ void test_the_wide_census_compiles() {
   std::string all = run_census(wide());
   CHECK(all.find("M \"w/W\" {\"status\": \"compiled\", \"types\": 160,") != std::string::npos);
 }
-void refused_in_turn(const Case &c) {
-  std::string all = run_census(c);
+std::vector<bcir_asn1_module> modules_of(const Case &c) {
   std::vector<bcir_asn1_module> mods;
   for (std::size_t k = 0; k < c.texts.size(); ++k)
-    mods.push_back({c.sources[k].data(), 1, c.names[k].data(), 1, c.texts[k].data(), c.texts[k].size()});
+    mods.push_back({c.sources[k].data(), c.sources[k].size(), c.names[k].data(), c.names[k].size(), c.texts[k].data(),
+                    c.texts[k].size()});
+  return mods;
+}
+void refused_in_turn(const Case &c) {
+  std::string all = run_census(c);
+  std::vector<bcir_asn1_module> mods = modules_of(c);
   Counting probe;  // one call, its buffer large enough: the allocations of one run
   bcir_host_allocator al{&probe, count_alloc, count_realloc, count_free};
   std::vector<char> room(all.size() + 1);
   std::size_t used = 0;
-  CHECK(bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, BCIR_AL_INVENTORY, &al, room.data(), room.size(),
-                         &used) == BCIR_AF_OK);
+  CHECK(bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, c.flags, &al, room.data(), room.size(), &used) ==
+        BCIR_AF_OK);
   CHECK(probe.live == 0 && probe.attempts > 0 && used == all.size());
   for (std::size_t fail = 1; fail <= probe.attempts; ++fail) {
     Counting f;
@@ -394,8 +527,8 @@ void refused_in_turn(const Case &c) {
     bcir_host_allocator fa{&f, count_alloc, count_realloc, count_free};
     std::vector<char> o(all.size() + 1, 'z');
     std::size_t l = 77;
-    bcir_af_status got = bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, BCIR_AL_INVENTORY, &fa, o.data(),
-                                          o.size(), &l);
+    bcir_af_status got =
+        bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, c.flags, &fa, o.data(), o.size(), &l);
     CHECK(got == BCIR_AF_ERR_NOMEM);
     if (got != BCIR_AF_ERR_NOMEM) std::printf("  refusing allocation %zu of %zu: status %d\n", fail, probe.attempts, got);
     CHECK(f.live == 0 && l == 77 && o[0] == 'z');
@@ -403,34 +536,35 @@ void refused_in_turn(const Case &c) {
 }
 void test_every_allocation_refused_in_turn() {
   refused_in_turn(worked());
+  refused_in_turn(templates());
   refused_in_turn(wide());
 }
 
 void test_no_allocation_outside_the_callers() {
   Counting c;
   bcir_host_allocator al{&c, count_alloc, count_realloc, count_free};
-  Case w = worked();
-  std::vector<bcir_asn1_module> mods;
-  for (std::size_t k = 0; k < w.texts.size(); ++k)
-    mods.push_back({w.sources[k].data(), 1, w.names[k].data(), 1, w.texts[k].data(), w.texts[k].size()});
-  std::string all = run_census(w);
-  std::string key_text(kModA);
-  for (const bcir_host_allocator *a : {static_cast<const bcir_host_allocator *>(nullptr),
-                                       static_cast<const bcir_host_allocator *>(&al)}) {
-    std::vector<char> out(all.size() + 4096);
-    std::size_t len = 0;
-    static Watched watched;
-    std::pmr::memory_resource *was = std::pmr::set_default_resource(&watched);
-    g_global_news = 0;
-    g_watching = true;
-    bcir_af_status s = bcir_asn1_census(mods.data(), mods.size(), "w", 1, BCIR_AL_INVENTORY, a, out.data(),
-                                        out.size(), &len);
-    bcir_af_status k = bcir_asn1_ast_key(key_text.data(), key_text.size(), "a", a, out.data(), out.size(), &len);
-    g_watching = false;
-    std::pmr::set_default_resource(was);
-    CHECK(s == BCIR_AF_OK && k == BCIR_AF_OK);
-    CHECK(g_global_news == 0);
-    if (g_global_news) std::printf("  %zu global allocations\n", g_global_news);
+  for (const Case &w : {worked(), templates()}) {
+    std::vector<bcir_asn1_module> mods = modules_of(w);
+    std::string all = run_census(w);
+    for (const bcir_host_allocator *a : {static_cast<const bcir_host_allocator *>(nullptr),
+                                         static_cast<const bcir_host_allocator *>(&al)}) {
+      std::vector<char> out(all.size() + 32768);
+      std::size_t len = 0;
+      static Watched watched;
+      std::pmr::memory_resource *was = std::pmr::set_default_resource(&watched);
+      g_global_news = 0;
+      g_watching = true;
+      bcir_af_status s =
+          bcir_asn1_census(mods.data(), mods.size(), "w", 1, w.flags, a, out.data(), out.size(), &len);
+      bcir_af_status k = BCIR_AF_OK;
+      for (const bcir_asn1_module &m : mods)
+        if (k == BCIR_AF_OK) k = bcir_asn1_ast_key(m.text, m.text_len, "a", a, out.data(), out.size(), &len);
+      g_watching = false;
+      std::pmr::set_default_resource(was);
+      CHECK(s == BCIR_AF_OK && k == BCIR_AF_OK);
+      CHECK(g_global_news == 0);
+      if (g_global_news) std::printf("  %zu global allocations\n", g_global_news);
+    }
   }
   CHECK(c.live == 0);
 }
@@ -455,6 +589,7 @@ int main(int argc, char **argv) {
   test_the_refusals_of_its_own();
   test_depth();
   test_determinism();
+  test_templates_cost_in_proportion();
   test_the_wide_census_compiles();
   test_every_allocation_refused_in_turn();
   test_no_allocation_outside_the_callers();

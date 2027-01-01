@@ -87,5 +87,7 @@ int main(int argc, char **argv) {
   print_tree(g_buf, len);
   printf("validate %s\n", bcir_asn1_status_name(bcir_asn1_validate(g_buf, len, MAX_DEPTH)));
   printf("der %s\n", bcir_asn1_status_name(bcir_asn1_validate_der(g_buf, len, MAX_DEPTH)));
+  printf("typed %s\n",
+         bcir_asn1_status_name(bcir_asn1_validate_der_typed(g_buf, len, MAX_DEPTH)));
   return 0;
 }

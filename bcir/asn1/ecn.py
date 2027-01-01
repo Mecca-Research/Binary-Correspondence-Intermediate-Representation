@@ -6,16 +6,14 @@ encoding objects realize them, and encoding object sets are applied to ASN.1 typ
 determine their wire form. That is why the roadmap calls it the destination — an encoding
 object set *is* a plan, and applying one *is* realization.
 
-This module is **part one of two**, and the split is not arbitrary. §9.5.3 and §18.2 give
+This module is **part one of three**, and the split is not arbitrary. §9.5.3 and §18.2 give
 ECN seven **built-in** encoding object sets (the BER and PER variants), and §18.2.3 says
 each is "a complete set of encoding objects which can be applied to any encoding structure
 … to specify the corresponding BER or PER encodings". That half is required no matter what
 — it is what lets an ECN specification name an encoding this repo already implements. The
-*user-defined* half (the defined syntax of clauses 20–23, `#TRANSFORM`, `#OUTER`) is the
-part the roadmap's own reduction gate may cut, and that gate is decided by measurement over
-{DER, CANONICAL-PER-ALIGNED, CANONICAL-PER-UNALIGNED, COER, **CJER**} — a set that cannot
-be measured yet, because JER is not built. So this module builds what both branches of the
-gate require, and leaves the gated half to be built when the gate can actually be decided.
+*user-defined* half (clauses 20–23, `#TRANSFORM`, `#OUTER`) is in `ecn_user.py`, and
+`ecn_syntax.py` reads its defined syntax from module text. The two are there for what none of
+DER, the two variants of CANONICAL-PER, COER and BCIR's canonical JER can write (LangRef §17.4).
 
 THE MODEL, in the order clause 9 introduces it:
 

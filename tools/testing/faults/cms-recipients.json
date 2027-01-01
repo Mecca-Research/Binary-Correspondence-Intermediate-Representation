@@ -1,0 +1,582 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cms_recipients:_PYCA",
+  "bcir.tests.test_cms_recipients:test_messages_that_others_made_open",
+  "bcir.tests.test_cms_recipients:test_each_recipient_opens_each_content_encryption",
+  "bcir.tests.test_cms_recipients:test_every_failure_to_open_is_one_refusal",
+  "bcir.tests.test_cms_recipients:test_key_transport_by_pkcs1_is_behind_the_key_policy",
+  "bcir.tests.test_cms_recipients:test_a_key_in_pkcs1_that_does_not_open_is_used_like_any_other",
+  "bcir.tests.test_cms_recipients:test_the_parameters_of_rsa_key_transport_are_held",
+  "bcir.tests.test_cms_recipients:test_a_sender_may_be_named_by_its_certificate",
+  "bcir.tests.test_cms_recipients:test_a_key_of_the_message_is_read_in_both_spellings",
+  "bcir.tests.test_cms_recipients:test_a_key_agreement_is_one_of_those_that_are_implemented",
+  "bcir.tests.test_cms_recipients:test_one_sender_key_serves_several_recipients",
+  "bcir.tests.test_cms_recipients:test_recipients_of_other_kinds_and_versions_are_passed_over",
+  "bcir.tests.test_cms_recipients:test_the_versions_of_the_syntax_are_held",
+  "bcir.tests.test_cms_recipients:test_an_envelope_has_its_content_and_what_deciphers_it",
+  "bcir.tests.test_cms_recipients:test_a_key_is_for_what_its_certificate_says",
+  "bcir.tests.test_cms_recipients:test_a_tag_is_as_long_as_the_parameters_say",
+  "bcir.tests.test_cms_recipients:test_the_type_of_the_content_is_authenticated",
+  "bcir.tests.test_cms_recipients:test_every_secret_of_a_message_is_drawn_anew",
+  "bcir.tests.test_cms_recipients:test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else"
+ ],
+ "faults": [
+  {
+   "label": "RCP-1 a failure to open told apart from another",
+   "old": "return CmsError(\"decrypt\", \"the message does not open",
+   "new": "return CmsError(\"syntax\", \"the message does not open",
+   "expects": "test_a_key_agreement_is_one_of_those_that_are_implemented",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-2 a KEK recipient taken for another",
+   "old": "named = bytes(ri[\"kekid\"][\"keyIdentifier\"]) == recipient.key_id",
+   "new": "named = True",
+   "expects": "test_every_failure_to_open_is_one_refusal",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-3 a key-transport recipient taken for another",
+   "old": "return issuer.matches(cert.issuer) and int(value[\"serialNumber\"]) == cert.serial",
+   "new": "return True",
+   "expects": "test_each_recipient_opens_each_content_encryption",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-4 an envelope opened without the recipient's private key",
+   "old": "        if kind != \"kekri\" and recipient.private_key is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_failure_to_open_is_one_refusal",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-5 a malformed RecipientInfo passed over",
+   "old": "            if kind is not None and version_of(child) in (None, *_VERSIONS[kind]):\n",
+   "new": "            if False:\n",
+   "expects": "test_recipients_of_other_kinds_and_versions_are_passed_over",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-6 a RecipientInfo of a later version ends the message",
+   "old": "            if kind is not None and version_of(child) in (None, *_VERSIONS[kind]):\n",
+   "new": "            if kind is not None:\n",
+   "expects": "test_recipients_of_other_kinds_and_versions_are_passed_over",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-7 a RecipientInfo of a later kind ends the message",
+   "old": "            if kind is not None and version_of(child) in (None, *_VERSIONS[kind]):\n",
+   "new": "            if kind is None or version_of(child) in (None, *_VERSIONS[kind]):\n",
+   "expects": "test_recipients_of_other_kinds_and_versions_are_passed_over",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-8 a recipient named by its key identifier in an agreement is not found",
+   "old": "    if kind == \"rKeyId\":\n",
+   "new": "    if False:\n",
+   "expects": "test_one_sender_key_serves_several_recipients",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-9 a RecipientInfo of another version than its kind's read",
+   "old": " or int(ri[\"version\"]) not in _VERSIONS[kind]:\n",
+   "new": ":\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-10 a KeyTransRecipientInfo's version not held to how it names",
+   "old": "    if int(ri[\"version\"]) != (0 if ri[\"rid\"][0] == \"issuerAndSerialNumber\" else 2):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-11 the first recipient of an agreement alone is looked at",
+   "old": "for k in keys if _names(k[\"rid\"], cert)), None)",
+   "new": "for k in keys[:1] if _names(k[\"rid\"], cert)), None)",
+   "expects": "test_one_sender_key_serves_several_recipients",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-12 an algorithm that is not at hand ends the search",
+   "old": "            if exc.code not in (\"unsupported\", \"originator\"):\n                raise\n",
+   "new": "            raise\n",
+   "expects": "test_key_transport_by_pkcs1_is_behind_the_key_policy",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-13 a syntax error of a RecipientInfo passed over for the next",
+   "old": "            if exc.code not in (\"unsupported\", \"originator\"):\n",
+   "new": "            if False:\n",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-14 why the message cannot be opened is not told",
+   "old": "    raise missed or CmsError(\"recipient\", ",
+   "new": "    raise CmsError(\"recipient\", ",
+   "expects": "test_key_transport_by_pkcs1_is_behind_the_key_policy",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-15 a key wrap with parameters read",
+   "old": "    if name is None or alg.parameters is not None:\n",
+   "new": "    if name is None:\n",
+   "expects": "test_a_key_agreement_is_one_of_those_that_are_implemented",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-16 RSAES-OAEP with a label opened without it",
+   "old": "        raise CmsError(\"unsupported\", \"RSAES-OAEP with a label\")\n",
+   "new": "        pass\n",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-17 RSAES-OAEP's mask over another digest passed over",
+   "old": "    if digest is None or masked != digest:\n",
+   "new": "    if digest is None:\n",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-18 another source than a label taken for one in RSAES-OAEP",
+   "old": "if oid(label[\"algorithm\"]) != _LABEL or ",
+   "new": "if ",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-19 any function taken for MGF1",
+   "old": "if oid(mask[\"algorithm\"]) == x509.MGF1 and mask",
+   "new": "if mask",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-20 rsaEncryption with any parameters in a recipient",
+   "old": "        if alg.parameters not in (None, x509.NULL):\n            raise CmsError(\"syntax\", \"rsaEncryption",
+   "new": "        if False:\n            raise CmsError(\"syntax\", \"rsaEncryption",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-21 a key in RSAES-PKCS1-v1_5 opened so that its failure tells",
+   "old": "return provider.rsa_unwrap(name, recipient.private_key, wrapped, size)",
+   "new": "return provider._rsa_decrypt(ALGORITHMS[name], recipient.private_key, wrapped, b\"\")",
+   "expects": "test_a_key_in_pkcs1_that_does_not_open_is_used_like_any_other",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-22 a derived key's length told in octets",
+   "old": "\"suppPubInfo\": (8 * size).to_bytes(4, \"big\"),",
+   "new": "\"suppPubInfo\": size.to_bytes(4, \"big\"),",
+   "expects": "test_messages_that_others_made_open",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-23 the keying material of the sender left out",
+   "old": "    if ukm is not None:\n        shared[\"entityUInfo\"] = ukm\n",
+   "new": "",
+   "expects": "test_messages_that_others_made_open",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-24 HKDF without the keying material as its salt",
+   "old": "provider.hkdf(kdf, secret, ukm or b\"\", info, size)",
+   "new": "provider.hkdf(kdf, secret, b\"\", info, size)",
+   "expects": "test_messages_that_others_made_open",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-25 a key derived for another wrap",
+   "old": "\"keyInfo\": {\"algorithm\": oid_of(ALGORITHMS[wrap].oid)},",
+   "new": "\"keyInfo\": {\"algorithm\": oid_of(ALGORITHMS[\"aes-128-kw\"].oid)},",
+   "expects": "test_messages_that_others_made_open",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-26 the cofactor schemes not known",
+   "old": "for scheme in (11, 14)",
+   "new": "for scheme in (11,)",
+   "expects": "test_a_key_agreement_is_one_of_those_that_are_implemented",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-27 the cofactor schemes taken with X25519",
+   "old": "if o.startswith(\"1.3.132.1.11.\")",
+   "new": "if True",
+   "expects": "test_a_key_agreement_is_one_of_those_that_are_implemented",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-28 a sender's own key taken with X25519",
+   "old": "    if name == \"x25519\":\n        raise CmsError(\n            \"syntax\",\n            \"with X25519 the sender",
+   "new": "    if False:\n        raise CmsError(\n            \"syntax\",\n            \"with X25519 the sender",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-29 a sender's key on another curve agreed with",
+   "old": "        if cert.key is not None and cert.key.curve == ALGORITHMS[name].curve\n",
+   "new": "        if cert.key is not None\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-30 a sender's certificate that is not for key agreement",
+   "old": "        if cert.key_usage is None or \"keyAgreement\" in cert.key_usage\n",
+   "new": "",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-31 any number of senders tried",
+   "old": "    return found[:MAX_CANDIDATES]\n",
+   "new": "    return found\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-32 the first of the certificates that may be the sender's tried alone",
+   "old": "    return found[:MAX_CANDIDATES]\n",
+   "new": "    return found[:1]\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-33 a sender's key of a fraction of an octet read",
+   "old": "    if bits.unused:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-34 a sender's key without parameters refused",
+   "old": "curves = (None, x509.NULL, x509.named_curve(curve))",
+   "new": "curves = (x509.NULL, x509.named_curve(curve))",
+   "expects": "test_each_recipient_opens_each_content_encryption",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-35 a sender's key with NULL for its parameters refused",
+   "old": "curves = (None, x509.NULL, x509.named_curve(curve))",
+   "new": "curves = (None, x509.named_curve(curve))",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-36 a sender's key that names its curve refused",
+   "old": "curves = (None, x509.NULL, x509.named_curve(curve))",
+   "new": "curves = (None, x509.NULL)",
+   "expects": "test_messages_that_others_made_open",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-37 a sender's key that names another curve read",
+   "old": "fits = alg.oid == x509.EC_PUBLIC_KEY and alg.parameters in curves",
+   "new": "fits = alg.oid == x509.EC_PUBLIC_KEY",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-38 a sender's key within an OCTET STRING refused",
+   "old": "    if len(octets) == size + 2 and octets.startswith(bytes((4, size))):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-39 a compressed point told as one of a wrong length",
+   "old": "    if name != \"x25519\" and len(octets) in (1 + size // 2, 3 + size // 2):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-40 an X25519 key with parameters read",
+   "old": "fits = 32, alg.oid == x509.X25519 and alg.parameters is None",
+   "new": "fits = 32, alg.oid == x509.X25519",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-41 a sender's key of any length read",
+   "old": "    if len(octets) != size or (name != \"x25519\" and octets[0] != 4):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_of_the_message_is_read_in_both_spellings",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-42 an envelope to a certificate whose key is not for transport",
+   "old": "    _asserts(cert, \"keyEncipherment\", \"recipient\")\n",
+   "new": "",
+   "expects": "test_a_key_is_for_what_its_certificate_says",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-43 an envelope to a certificate whose key is not for agreement",
+   "old": "    _asserts(cert, \"keyAgreement\", \"recipient\")\n",
+   "new": "",
+   "expects": "test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-44 an envelope from a certificate whose key is not for agreement",
+   "old": "        _asserts(originator.certificate, \"keyAgreement\", \"originator\")\n",
+   "new": "",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-45 RSAES-PKCS1-v1_5 written without its NULL",
+   "old": "            {\"algorithm\": oid_of(x509.RSA_ENCRYPTION), \"parameters\": x509.NULL},\n",
+   "new": "            {\"algorithm\": oid_of(x509.RSA_ENCRYPTION)},\n",
+   "expects": "test_the_parameters_of_rsa_key_transport_are_held",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-46 the keying material the same in every message",
+   "old": "    ukm = random(ALGORITHMS[wrap].size)\n",
+   "new": "    ukm = bytes(ALGORITHMS[wrap].size)\n",
+   "expects": "test_every_secret_of_a_message_is_drawn_anew",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-47 the key wrapped by one of another size",
+   "old": "    wrap = _wrap_for(len(cek))  #",
+   "new": "    wrap = \"aes-128-kw\"  #",
+   "expects": "test_every_secret_of_a_message_is_drawn_anew",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-48 a sender's own X25519 key written",
+   "old": "        if name == \"x25519\" or _kex(originator.certificate, \"the sender's\") != name:\n",
+   "new": "        if _kex(originator.certificate, \"the sender's\") != name:\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-49 a sender's key on another curve than the recipient's",
+   "old": "        if name == \"x25519\" or _kex(originator.certificate, \"the sender's\") != name:\n",
+   "new": "        if name == \"x25519\":\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-50 a sender without its private key",
+   "old": "        if originator.private_key is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-51 one ephemeral key for the message that random gives once",
+   "old": "        private, public = provider.ephemeral(name, random=random)\n",
+   "new": "        private, public = provider.ephemeral(name, random=lambda size: bytes(range(1, 1 + size)))\n",
+   "expects": "test_every_secret_of_a_message_is_drawn_anew",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-52 the KEK identifier of a KEK of no wrap's size",
+   "old": "    if name not in ALGORITHMS:\n        raise CmsError(\"unsupported\", f\"a key wrap with",
+   "new": "    if False:\n        raise CmsError(\"unsupported\", f\"a key wrap with",
+   "expects": "test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-53 an envelope of a later version read",
+   "old": "    if int(env[\"version\"]) not in ((0,) if authenticated else (0, 2, 3, 4)):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-54 an envelope for nobody told as one for others",
+   "old": "    if infos is None or not infos.children:\n",
+   "new": "    if infos is None:\n",
+   "expects": "test_recipients_of_other_kinds_and_versions_are_passed_over",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-55 a mac of another length than the algorithm's",
+   "old": "        if len(mac) != tag_size:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tag_is_as_long_as_the_parameters_say",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-56 content of another type without authenticated attributes",
+   "old": "        elif content_type != ID_DATA:\n",
+   "new": "        elif False:\n",
+   "expects": "test_the_type_of_the_content_is_authenticated",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-57 the authenticated content type not held to the content's",
+   "old": "        _of_this_type(attributes, content_type)\n",
+   "new": "",
+   "expects": "test_the_type_of_the_content_is_authenticated",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-58 the authenticated attributes not given to the cipher",
+   "old": "            aad, attributes = attributes_of(field(node, 1), \"authenticated\")\n",
+   "new": "            attributes = attributes_of(field(node, 1), \"authenticated\")[1]\n",
+   "expects": "test_the_type_of_the_content_is_authenticated",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-59 a tag of any length read",
+   "old": "        if not 12 <= size <= 16:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_tag_is_as_long_as_the_parameters_say",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-60 a nonce of any length told as a wrong key",
+   "old": "    if len(nonce) != 12:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_tag_is_as_long_as_the_parameters_say",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-61 the length of the tag not given to the provider",
+   "old": "ciphertext + mac, tag_size=tag_size)",
+   "new": "ciphertext + mac)",
+   "expects": "test_a_tag_is_as_long_as_the_parameters_say",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-62 the sender's certificate not told",
+   "old": "return Opened(content_type, content, authenticated, index, attributes, originator)",
+   "new": "return Opened(content_type, content, authenticated, index, attributes)",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-63 the certificates of the message not looked at for the sender's",
+   "old": "        certificates_of(field(sender, 0))[0],\n",
+   "new": "        [],\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-64 an EnvelopedData of agreement with the version 0",
+   "old": "\"version\": 0 if plain else 2,",
+   "new": "\"version\": 0,",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-65 content of another type sent without its type authenticated",
+   "old": "        if content_type != ID_DATA:  # RFC 5083 §2.1\n",
+   "new": "        if False:\n",
+   "expects": "test_the_type_of_the_content_is_authenticated",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-66 the length of a whole tag not said",
+   "old": "{\"aes-nonce\": start, \"aes-ICVlen\": 16}",
+   "new": "{\"aes-nonce\": start}",
+   "expects": "test_each_recipient_opens_each_content_encryption",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-67 an envelope written for nobody",
+   "old": "    if not recipients:\n",
+   "new": "    if False:\n",
+   "expects": "test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-68 an unprotected attribute read that has to be authenticated",
+   "old": "    unprotected_of(\n        env.get(\"unauthAttrs\" if authenticated else \"unprotectedAttrs\", ()), \"unprotected\"\n    )\n",
+   "new": "",
+   "expects": "test_the_type_of_the_content_is_authenticated",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-69 a sender's key given in vain",
+   "old": "    if originator is not None and not any(isinstance(r, KeyAgreement) for r in recipients):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-70 the sender's certificate left out of the message",
+   "old": "    if originator is not None:\n        env[\"originatorInfo\"]",
+   "new": "    if False:\n        env[\"originatorInfo\"]",
+   "expects": "test_a_sender_may_be_named_by_its_certificate",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-71 the message's key the same in every message",
+   "old": "    key = random(alg.size)\n",
+   "new": "    key = bytes(alg.size)\n",
+   "expects": "test_every_secret_of_a_message_is_drawn_anew",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-72 the initialization vector the same in every message",
+   "old": "        start = random(16)\n",
+   "new": "        start = bytes(16)\n",
+   "expects": "test_an_envelope_has_its_content_and_what_deciphers_it",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-73 the nonce the same in every message",
+   "old": "        start, aad = random(12), b\"\"\n",
+   "new": "        start, aad = bytes(12), b\"\"\n",
+   "expects": "test_every_secret_of_a_message_is_drawn_anew",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-74 detached encrypted content",
+   "old": "    if \"encryptedContent\" not in eci:\n",
+   "new": "    if False:\n",
+   "expects": "test_an_envelope_has_its_content_and_what_deciphers_it",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-75 a content encryption without its parameters",
+   "old": "        if cipher is None or alg.parameters is None:\n",
+   "new": "        if cipher is None:\n",
+   "expects": "test_an_envelope_has_its_content_and_what_deciphers_it",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-76 the failure of the cipher leaves as the provider's",
+   "old": "    except CryptoError:\n        raise uniform() from None\n",
+   "new": "    except KeyError:\n        raise uniform() from None\n",
+   "expects": "test_a_tag_is_as_long_as_the_parameters_say",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-77 a key derivation with any digest",
+   "old": "    if digest not in (\"sha256\", \"sha384\", \"sha512\"):\n",
+   "new": "    if False:\n",
+   "expects": "test_what_cannot_be_enveloped_is_refused_before_anything_is_sent",
+   "path": "bcir/cms/enveloped.py"
+  },
+  {
+   "label": "RCP-78 a content-encryption key transported to a key for RSASSA-PSS alone",
+   "old": "    if cert.key.name == \"rsa-pss\":\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "RCP-79 a message opened with a key that is for RSASSA-PSS alone",
+   "old": "    if key is not None and key.name == \"rsa-pss\":\n",
+   "new": "    if False:\n",
+   "expects": "test_a_key_is_for_what_its_certificate_says",
+   "path": "bcir/cms/recipients.py"
+  }
+ ]
+}

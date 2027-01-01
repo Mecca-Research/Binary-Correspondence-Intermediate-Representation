@@ -1,0 +1,1384 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cgen_ecn_codec:_CC",
+  "bcir.tests.test_cgen_ecn_codec:test_what_per_writes_itself_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_transforms_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_values_that_others_stand_for_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_what_tells_something_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_strings_and_lists_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_places_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_spaces_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_read_back_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+  "bcir.tests.test_cgen_ecn_codec:test_the_rows_of_the_oracle_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+  "bcir.tests.test_cgen_ecn_codec:test_a_message_goes_as_deep_as_the_oracle_lets_it",
+  "bcir.tests.test_cgen_ecn_codec:test_a_value_of_no_form_that_the_runtime_has_is_none",
+  "bcir.tests.test_cgen_ecn_codec:test_random_types_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_the_files_of_the_fixtures_are_as_they_would_be_written",
+  "bcir.tests.test_cgen_ecn_codec:test_the_generator_knows_the_numbers_and_the_widths_of_the_header",
+  "bcir.tests.test_cgen_ecn_codec:test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+  "bcir.tests.test_cgen_ecn_codec:test_the_names_of_what_is_generated",
+  "bcir.tests.test_cgen_ecn_codec:test_the_text_of_a_table",
+  "bcir.tests.test_cgen_ecn_codec:test_what_a_message_announces_costs_what_the_header_says",
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_too_long_for_the_runtime_is_refused_by_name",
+  "bcir.tests.test_cgen_ecn_codec:test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in"
+ ],
+ "faults": [
+  {
+   "label": "CX-1 an object for the options of an encoder that has a table",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    (Options, \"BCIR writes no tables for the options of an encoder (X.692 17.7)\"),\n",
+   "new": "    (Options, \"no table\"),\n"
+  },
+  {
+   "label": "CX-2 an order that is random written as that of the text",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        elif op.order == \"random\":\n",
+   "new": "        elif op.order == \"never\":\n"
+  },
+  {
+   "label": "CX-3 PER-BASIC-ALIGNED written as the variant without alignment",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    if name != \"PER-BASIC-UNALIGNED\":\n",
+   "new": "    if name not in (\"PER-BASIC-UNALIGNED\", \"PER-BASIC-ALIGNED\"):\n"
+  },
+  {
+   "label": "CX-4 the extension bit of a structure left out",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if op.kind.extensible:\n                raise _of_a_version(op, \"a structure\", \"19.1\")\n",
+   "new": "            if False:\n                raise _of_a_version(op, \"a structure\", \"19.1\")\n"
+  },
+  {
+   "label": "CX-5 the extension bit of a choice left out",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if op.kind.extensible:\n                raise _of_a_version(op, \"a choice\", \"23.5\")\n",
+   "new": "            if False:\n                raise _of_a_version(op, \"a choice\", \"23.5\")\n"
+  },
+  {
+   "label": "CX-6 the extension bit of an enumeration left out",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if kind.enum_extensible:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CX-7 the extension bit of an integer's constraint left out",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if extensible:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CX-8 the extension bit of a string's size left out",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if per._size_bounds(kind)[2]:\n            raise _of_a_version(op, \"a size\", \"16.6, 17.3, 30.4\")\n",
+   "new": "        if False:\n            raise _of_a_version(op, \"a size\", \"16.6, 17.3, 30.4\")\n"
+  },
+  {
+   "label": "CX-9 the zeros at the end of named bits written as they are",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if kind.named_bits:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CX-10 a DEFAULT with a SET OF compared element by element",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if isinstance(one, SetOf) or (isinstance(one, Primitive) and one.named_bits):\n",
+   "new": "        if isinstance(one, Primitive) and one.named_bits:\n"
+  },
+  {
+   "label": "CX-11 a DEFAULT looked through no further than its own components",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if isinstance(one, SequenceOf):\n            waiting.append(one.element)\n",
+   "new": "        if isinstance(one, SequenceOf):\n            pass\n"
+  },
+  {
+   "label": "CX-12 contents by the rules after ENCODED BY written by no rules",
+   "expects": "test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if op.whole is None:\n            raise NotGenerated(\n                f\"{op.name}: BCIR writes no tables for contents",
+   "new": "        if op.whole is None:\n            raise NotGenerated(\n                f\"{op.name}: no tables for contents"
+  },
+  {
+   "label": "CX-13 a bound beyond 64 bits cut to its last ones",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        _in_64(low, \"a bound\")\n        high = None if high is None else _in_64(high, \"a bound\")\n",
+   "new": ""
+  },
+  {
+   "label": "CX-14 a value beyond 64 bits given to the runtime",
+   "expects": "test_a_value_of_no_form_that_the_runtime_has_is_none",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    if not _LOW <= value <= _HIGH:\n",
+   "new": "    if value < _LOW:\n"
+  },
+  {
+   "label": "CX-15 a value below 64 bits given to the runtime",
+   "expects": "test_a_value_of_no_form_that_the_runtime_has_is_none",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    if not _LOW <= value <= _HIGH:\n",
+   "new": "    if value > _HIGH:\n"
+  },
+  {
+   "label": "CX-16 a bound that no number of 64 bits reaches refused",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        low = None if low is None or low < _LOW else _in_64(low, \"a bound\")\n",
+   "new": "        low = None if low is None else _in_64(low, \"a bound\")\n"
+  },
+  {
+   "label": "CX-17 a number too wide for its member written into it",
+   "expects": "test_the_text_of_a_table",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if value >= 1 << bits:\n",
+   "new": "            if value > 1 << bits:\n"
+  },
+  {
+   "label": "CX-18 an order of 2^63 values taken",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if order.count is not None and order.count > _HIGH:\n",
+   "new": "        if order.count is not None and order.count > _HIGH + 1:\n"
+  },
+  {
+   "label": "CX-19 a transform of more than 64 bits taken",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if step.size > 64:\n",
+   "new": "        if step.size > 80:\n"
+  },
+  {
+   "label": "CX-20 a list of 64 bits refused",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if size > 63 or to_size > 64:\n",
+   "new": "        if size > 63 or to_size > 63:\n"
+  },
+  {
+   "label": "CX-21 an integer mapped to more than 64 bits",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if any(size > 64 for *_, size in values.forward):\n",
+   "new": "        if any(size > 70 for *_, size in values.forward):\n"
+  },
+  {
+   "label": "CX-22 codes of more than 64 bits taken",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if max(len(bits), count) > 64:\n",
+   "new": "            if max(len(bits), count) > 72:\n"
+  },
+  {
+   "label": "CX-23 no bound on how many codes there are",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if len(codes) > MAX_CODES:\n",
+   "new": "        if len(codes) > MAX_CODES + 1:\n"
+  },
+  {
+   "label": "CX-24 a bitmap of 64K bits written like a shorter one",
+   "expects": "test_what_is_too_long_for_the_runtime_is_refused_by_name",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if mapped and len(op.members) > MAX_BITMAP:\n",
+   "new": "        if mapped and len(op.members) > MAX_BITMAP + 1:\n"
+  },
+  {
+   "label": "CX-25 a component that the structure has not left out in silence",
+   "expects": "test_a_value_of_no_form_that_the_runtime_has_is_none",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if not set(value) <= set(self.names):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CX-26 a component's enumerator named as a table",
+   "expects": "test_the_names_of_what_is_generated",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        while name in self._taken:\n",
+   "new": "        while False:\n"
+  },
+  {
+   "label": "CX-27 two codecs with one name in C",
+   "expects": "test_the_names_of_what_is_generated",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    if len(set(names.values())) < len(names):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CX-28 a prefix that begins with a digit",
+   "expects": "test_the_names_of_what_is_generated",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "r\"[A-Za-z_][A-Za-z0-9_]*\", prefix",
+   "new": "r\"[A-Za-z0-9_]*\", prefix"
+  },
+  {
+   "label": "CX-29 a quotation mark within a name as it is",
+   "expects": "test_the_text_of_a_table",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "octet not in b'\"\\\\?'",
+   "new": "octet not in b'\\\\?'"
+  },
+  {
+   "label": "CX-30 a member of the header that the generator takes for wider",
+   "expects": "test_the_generator_knows_the_numbers_and_the_widths_of_the_header",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    16: \"\"\"codec.keys codec.withins frame.key",
+   "new": "    16: \"\"\"codec.keys frame.key"
+  },
+  {
+   "label": "CX-31 a slot for all that one structure is asked for",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            at += want.used\n",
+   "new": "            at += 0\n"
+  },
+  {
+   "label": "CX-32 a structure's slots counted for its first reference alone",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                    self.size[key] = max(self.size.get(key, 0), self.slots[id(want)][1])\n",
+   "new": "                    self.size[key] = 1\n"
+  },
+  {
+   "label": "CX-33 a structure within itself that has no number",
+   "expects": "test_a_message_goes_as_deep_as_the_oracle_lets_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                    if len(group) > 1:\n",
+   "new": "                    if len(group) > 9:\n"
+  },
+  {
+   "label": "CX-34 a type of nothing but itself that has no number",
+   "expects": "test_a_message_goes_as_deep_as_the_oracle_lets_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                if one is op:\n                    loops.add(id(op))\n",
+   "new": "                if one is op:\n                    pass\n"
+  },
+  {
+   "label": "CX-35 nothing kept of what stands around an element that is referred to",
+   "expects": "test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                above[states[state]].append(n)\n",
+   "new": "                above[states[state]]\n"
+  },
+  {
+   "label": "CX-36 nothing kept of an element that leans to the right",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            marks |= getattr(op, \"pads\", None) is not None\n",
+   "new": ""
+  },
+  {
+   "label": "CX-37 a field marked as set although only a decoder goes by it",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return told.by in _SETS if id(told) in self.own else id(told.want) in self.set\n",
+   "new": "        return told.by in _SETS\n"
+  },
+  {
+   "label": "CX-38 a component at its DEFAULT not marked",
+   "expects": "test_the_files_of_the_fixtures_are_as_they_would_be_written",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                out.append(given._replace(by_default=default is not MISSING and given == mine))\n",
+   "new": "                out.append(given)\n"
+  },
+  {
+   "label": "CX-39 a space without its reversal",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            reversal=_REVERSALS[op.reversal],\n",
+   "new": "            reversal=0,\n"
+  },
+  {
+   "label": "CX-40 a tag that takes any number",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            tag=tag,\n",
+   "new": ""
+  },
+  {
+   "label": "CX-41 the steps of each side of a list of truths as those of one",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            flag = int(step.true is not None) | 2 * int(step.false is not None)\n",
+   "new": "            flag = int(step.true is not None) | int(step.false is not None)\n"
+  },
+  {
+   "label": "CX-42 a number's digits padded with zeros alone",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            pad=ord(step.pad) if step.op == \"int-to-chars\" else 0,\n",
+   "new": "            pad=ord(\"0\") if step.op == \"int-to-chars\" else 0,\n"
+  },
+  {
+   "label": "CX-43 a plus sign left out",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            flag = step.plus\n",
+   "new": "            flag = False\n"
+  },
+  {
+   "label": "CX-44 a list of transforms said to be reversible",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                reversible=chain.reversible,\n",
+   "new": "                reversible=True,\n"
+  },
+  {
+   "label": "CX-45 a handle looked for behind an alignment to any place",
+   "expects": "test_places_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            unit=1 if align is None or align.any else align.unit,\n",
+   "new": "            unit=1 if align is None else align.unit,\n"
+  },
+  {
+   "label": "CX-46 a list that has no greatest number",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            most=op.high is not None,\n",
+   "new": ""
+  },
+  {
+   "label": "CX-47 codes in the order of their characters for a decoder too",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            back=self._code(op, sorted(back, key=lambda one: one[0])),\n",
+   "new": "            back=self._code(op, sorted(back, key=lambda one: one[1])),\n"
+  },
+  {
+   "label": "CX-48 an enumeration's items in the order in which they are written",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "number for number, _ in sorted(kind.enum_indices().items(), key=lambda i: i[1])",
+   "new": "number for number, _ in reversed(sorted(kind.enum_indices().items(), key=lambda i: i[1]))"
+  },
+  {
+   "label": "CX-49 the bounds of a class that PER does not see forgotten",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            limits = self._one(\"limits\", self._limits(\"INTEGER\", None, high)) if above else \"\"\n",
+   "new": "            limits = \"\"\n"
+  },
+  {
+   "label": "CX-50 the size of a UTF8String held as if PER saw none",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if op.bounded is not None and (low or high is not None):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CX-51 characters by the order of the type and not of their alphabet",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        codes = [ord(letter) for letter in sorted(forward, key=forward.get)] if letters else []\n",
+   "new": "        codes = []\n"
+  },
+  {
+   "label": "CX-52 a component that is not simple left out at its DEFAULT",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        eager = member.mapped and (component is None or per._is_composite(component.type))\n",
+   "new": "        eager = False\n"
+  },
+  {
+   "label": "CX-53 the pointer of an absent component's tag without its zero",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            out += self._gone(op.tag, side) + self._gone(op.op, side)\n",
+   "new": "            out += self._gone(op.op, side)\n"
+  },
+  {
+   "label": "CX-54 both sides' pointers of an absent component for each side",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            out += self._gone(op.op, \"BCIR_ECN_ENCODERS\")\n            out += self._gone(op.other, \"BCIR_ECN_DECODERS\")\n",
+   "new": "            out += self._gone(op.op) + self._gone(op.other)\n"
+  },
+  {
+   "label": "CX-55 components in the order of the text where their tags order them",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            order=\"\" if order == sorted(order) else self._indices(order),\n",
+   "new": "            order=\"\",\n"
+  },
+  {
+   "label": "CX-56 alternatives in the order of the text where their tags order them",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            order, by = op._index(), self._told(op.by)\n",
+   "new": "            order, by = list(range(len(op.members))), self._told(op.by)\n"
+  },
+  {
+   "label": "CX-57 a repetition of fields as one structure of them",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        each = values.only is not None\n        shape",
+   "new": "        each = False\n        shape"
+  },
+  {
+   "label": "CX-58 what the source of fields has for its values forgotten",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        held = \"\" if values.held is None else self._held(values.held, source, 0, op.name)\n",
+   "new": "        held = \"\"\n"
+  },
+  {
+   "label": "CX-59 a value for which no share is left goes to the first field",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            \"rest\": parts if values.rest is None else target.names.index(values.rest),\n",
+   "new": "            \"rest\": 0 if values.rest is None else target.names.index(values.rest),\n"
+  },
+  {
+   "label": "CX-60 bits behind a string's contents never passed over",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            ignore=outer.added in (\"silently-ignore\", \"signal-application\"),\n",
+   "new": "            ignore=False,\n"
+  },
+  {
+   "label": "CX-61 a set of PER that encodes a structure as one",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if found.rule in PER and parts:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CX-62 a padding pattern of which only the first bit is repeated (22.2.3.3)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    put(r, pos, bit_of(pattern->octets, i), 1u);\n    if (++i == pattern->size) i = 0;\n",
+   "new": "    put(r, pos, bit_of(pattern->octets, i), 1u);\n    if (pattern->size == 0u) i = 1;\n"
+  },
+  {
+   "label": "CX-63 a pattern read by its first bit alone (22.7.3.12)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (take(r, pos, 1u) != bit_of(pattern->octets, i)) return 0;\n    if (++i == pattern->size) i = 0;\n",
+   "new": "    if (take(r, pos, 1u) != bit_of(pattern->octets, i)) return 0;\n    if (pattern->size == 0u) i = 1;\n"
+  },
+  {
+   "label": "CX-64 bits in half units that are turned over as a whole as well (22.12.3)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (how != BCIR_ECN_BITS_IN_HALF_UNITS) reverse(octets, at, at + unit);\n",
+   "new": "    reverse(octets, at, at + unit);\n"
+  },
+  {
+   "label": "CX-65 a zero that takes no bit (23.7.3.7)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return size ? size : 1u;\n}\n\nstatic uint64_t low_bits",
+   "new": "  return size;\n}\n\nstatic uint64_t low_bits"
+  },
+  {
+   "label": "CX-66 a negative number read as a positive one (23.7.4)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    bits |= ~(uint64_t)0 << some;\n",
+   "new": "    bits |= 0u;\n"
+  },
+  {
+   "label": "CX-67 a number of more than 64 bits read by its last 64",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (take(r, backwards ? from + i : to - 1u - i, 1u) != sign) return 0;\n",
+   "new": "    if (sign > 1u) return 0;\n"
+  },
+  {
+   "label": "CX-68 the side on which a number of more than 64 bits lies forgotten",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  *number = sign ? -1 : 1;\n  for (i = 64u;",
+   "new": "  *number = 1;\n  for (i = 64u;"
+  },
+  {
+   "label": "CX-69 a number above the bounds of its class (11.3.4.4)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if ((limits->least && number < limits->low) || (limits->most && number > limits->high))\n",
+   "new": "  if (limits->least && number < limits->low)\n"
+  },
+  {
+   "label": "CX-70 a number that is no item of its enumeration",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (limits->numbers && !is_among(limits->number, limits->numbers, number))\n",
+   "new": "  if (limits->numbers && !is_among(limits->number, limits->numbers, limits->number[0]))\n"
+  },
+  {
+   "label": "CX-71 a character that its class has not, in what another value stands for (19.2)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (!is_letter(limits->letters, value->of.text[i]))\n",
+   "new": "      if (!is_letter(limits->letters, limits->letters->range[0].low >= 0 ? (uint32_t)limits->letters->range[0].low : 0u))\n"
+  },
+  {
+   "label": "CX-72 a value read back where nobody gave one",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      } else if (other->form != BCIR_ECN_NOTHING && (top == NULL ? other->form != BCIR_ECN_NULL : !other->mark)) {\n        same = 0;\n      }\n",
+   "new": "      }\n"
+  },
+  {
+   "label": "CX-73 two bitstrings of as many bits taken for one",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        for (i = 0; i < one->count && same; i++) same = bit_of(one->of.octets, i) == bit_of(other->of.octets, i);\n",
+   "new": "        same = 1;\n"
+  },
+  {
+   "label": "CX-74 a plus sign in front of a zero (24.7.9)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "(number < 0 || (s->flag && number > 0)) ? 1u : 0u",
+   "new": "(number < 0 || s->flag) ? 1u : 0u"
+  },
+  {
+   "label": "CX-75 the padding of a number read as digits (24.7.13)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  while (s->size && at < v->count && v->item[at] == s->pad) at++;\n",
+   "new": "  if (s->size && s->pad == 0u) at++;\n"
+  },
+  {
+   "label": "CX-76 a sum beyond 64 bits",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (b > 0 ? a > INT64_MAX - b : a < INT64_MIN - b) return 0;\n  *out = a + b;",
+   "new": "  *out = (int64_t)((uint64_t)a + (uint64_t)b);"
+  },
+  {
+   "label": "CX-77 the least number turned into itself",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (number == INT64_MIN) return out_of_range(m, name);\n    out = -number;\n",
+   "new": "    out = (int64_t)(0u - (uint64_t)number);\n"
+  },
+  {
+   "label": "CX-78 a number that is neither true nor false taken for true (24.6.8)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      return refuse(m, name, \"it is neither true nor false (X.692 24.6.8)\");\n",
+   "new": "      out = 1;\n"
+  },
+  {
+   "label": "CX-79 a negative number made a positive-int of (24.8.14)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (number < 0 && !s->flag) return refuse(m, name, \"it is negative, and a positive-int is to be made of it\");\n      bits = least_bits(number, s->flag);\n",
+   "new": "      bits = least_bits(number, s->flag);\n"
+  },
+  {
+   "label": "CX-80 the sign of a number that bits are left out (24.9)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (*size < 64u && s->flag && (*item >> (*size - 1u)) & 1u) *item |= ~(uint64_t)0 << *size;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-81 bits found in a list whatever their number is (24.13.8)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "               : (uint64_t)s->pair[i].low == *item && s->pair[i].size == *size)\n",
+   "new": "               : (uint64_t)s->pair[i].low == *item)\n"
+  },
+  {
+   "label": "CX-82 a character that has no code (24.10.11.3)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (number > s->number) return refuse(m, name, \"it is not among the characters here (X.692 24.10.11.3)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-83 bits that are no multiple of a unit put into elements (24.15.6)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (v->size % s->size) return refuse(m, name, \"it is no multiple of the unit (X.692 24.15.6)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-84 more than 64 bits put together",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (v->count * v->size > 64u) return out_of_range(m, name);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-85 more elements than a transform has room for",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (value->count > MAX_ITEMS) return out_of_range(m, name);\n  if (value->form == BCIR_ECN_BITS) {\n    v->size",
+   "new": "  if (value->count > MAX_ITEMS + 8u) return out_of_range(m, name);\n  if (value->form == BCIR_ECN_BITS) {\n    v->size"
+  },
+  {
+   "label": "CX-86 a result that no source gives (24.2.8)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!same_many(&m->two, &m->three)) return refuse(m, name, \"it is no result of the transform (X.692 24.2.8)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-87 a value that its transform loses (24.2.8)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!same_many(&m->four, &m->five))\n      return refuse(m, name, \"it does not come back from its transform (X.692 24.2.8)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-88 a value of a field cut to 64 bits and compared",
+   "expects": "test_a_number_beyond_64_bits_is_said_to_be_one_and_the_one_before_it_taken",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    out.wide = value->count > 64u;\n",
+   "new": "    out.wide = value->count > 1024u;\n"
+  },
+  {
+   "label": "CX-89 a number that its field cannot say yet, for which there is no other one",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (m->status != BCIR_ECN_REFUSED) return 0;\n      m->status = BCIR_ECN_OK;\n    }\n    can =",
+   "new": "      if (m->status != BCIR_ECN_REFUSED) return 0;\n    }\n    can ="
+  },
+  {
+   "label": "CX-90 a field that is used and says something else (21.3.5)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (found && !same_scalar(&got, &what)) complain(m, name, \"what tells it says something else (X.692 21.3.5)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-91 one field that is told two values (21.3.4)",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!same_scalar(&n->said, &what)) complain(m, name, \"one field is set to two values (X.692 21.3.4)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-92 a value that somebody gives a field and that is not the one it gets (21.3.4)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (n->given_in == r->turn && !same_scalar(&s->value, &what) && r->other.what == NULL) {\n",
+   "new": "  if (n->given_in == r->turn && r->turn == 0u) {\n"
+  },
+  {
+   "label": "CX-93 the end of a container that is not around an element (21.3.6)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (s->done || !s->bounded) {\n",
+   "new": "  if (!s->bounded) {\n"
+  },
+  {
+   "label": "CX-94 the end of a container that nothing tells (21.3.6)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (s->done || !s->bounded) {\n",
+   "new": "  if (s->done) {\n"
+  },
+  {
+   "label": "CX-95 two elements that the end of one container ends (22.4.2.7)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (s->closed && (s->closed_count != r->count || s->closed_at != pos))\n    return refuse(m, name, \"it stands",
+   "new": "  if (s->closed && s->closed_count > r->count)\n    return refuse(m, name, \"it stands"
+  },
+  {
+   "label": "CX-96 bits behind what the end of its container ends (22.4.2.7)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (s != NULL && s->closed && (s->closed_count != m->run.count || s->closed_at != pos))\n",
+   "new": "  if (s != NULL && s->closed && s->closed_count != m->run.count && s->closed_at != pos)\n"
+  },
+  {
+   "label": "CX-97 a structure within itself, and what it told forgotten behind the inner one",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    f->held[i] = r->env[one->key - 1u];\n",
+   "new": "    f->held[i] = NULL;\n"
+  },
+  {
+   "label": "CX-98 a level that is not left with its structure (9.12)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (f->op->within) m->open[f->op->within - 1u] = f->was;\n  m->level = f->level;\n",
+   "new": "  if (f->op->within) m->open[f->op->within - 1u] = f->was;\n"
+  },
+  {
+   "label": "CX-99 one level more than every rail takes (9.12)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (m->level >= MAX_LEVELS)\n",
+   "new": "      if (m->level > MAX_LEVELS)\n"
+  },
+  {
+   "label": "CX-100 a checksum that counts its own octets",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "i >= first && i < first + c->octets ? 0u : octets[(size_t)i]",
+   "new": "octets[(size_t)i]"
+  },
+  {
+   "label": "CX-101 a checksum where no octet begins",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (one->at % 8u) return refuse(m, one->op->name, \"a checksum stands where no octet begins\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-102 a checksum over bits that are no whole octets",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (c->whole && size % 8u)\n      return refuse(m, one->op->name, \"a checksum covers whole octets, and the encoding has none\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-103 the octets of an internet-checksum in the other order",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    total += at % 2u ? octet : (uint32_t)octet << 8;\n",
+   "new": "    total += at % 2u ? (uint32_t)octet << 8 : octet;\n"
+  },
+  {
+   "label": "CX-104 a checksum in bits whose order is reversed",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (m->run.last != last)\n    return refuse(m, m->run.last->op->name, \"BCIR has no checksum within bits whose order is reversed\");\n",
+   "new": "  if (m->run.last != last && last != NULL)\n    return refuse(m, m->run.last->op->name, \"BCIR has no checksum within bits whose order is reversed\");\n"
+  },
+  {
+   "label": "CX-105 the first place, although its pointer cannot say it (22.2.3.2)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (can) {\n      *at += i * by;\n",
+   "new": "    if (i < MAX_LOOKED) {\n      *at += i * by;\n"
+  },
+  {
+   "label": "CX-106 a pointer of zero to an element that is there (22.3.4.2)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (units == 0u || (at - from->start) % start->unit)\n",
+   "new": "    if ((at - from->start) % start->unit)\n"
+  },
+  {
+   "label": "CX-107 the pointer to an absent component left without a value (22.3.3.1)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (how != NULL && how->start != NULL && !say_number(m, &how->start->told, 0u, how->name)) return 0;\n",
+   "new": "  if (how == NULL && one->gones == 0u) return 1;\n"
+  },
+  {
+   "label": "CX-108 a pointer that only decoders follow set to zero by an encoder (17.6)",
+   "expects": "test_what_is_read_back_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (g->side != BCIR_ECN_DECODERS && is_before(&m->run, &g->start->told) &&\n",
+   "new": "    if (is_before(&m->run, &g->start->told) &&\n"
+  },
+  {
+   "label": "CX-109 a handle that shows none of its values (22.9.3.1)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  complain(m, op->name, \"its handle is none of its values (X.692 22.9.3.1)\");\n}\n",
+   "new": "}\n"
+  },
+  {
+   "label": "CX-110 a value that does not fit into its space (22.4.3.2)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      complain(m, op->name, \"it does not fit into its space (X.692 22.4.3.2)\");\n    } else {\n      *total = box->size;\n",
+   "new": "      *total = needed;\n    } else {\n      *total = box->size;\n"
+  },
+  {
+   "label": "CX-111 a number up to the end of the whole without the units that #OUTER would add (22.4.3.6)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      *total += lead(at + *total, m->run.whole->unit) / box->unit * box->unit;\n",
+   "new": "      *total += 0u;\n"
+  },
+  {
+   "label": "CX-112 a field that asks for a space of any size (22.4.3.4)",
+   "expects": "test_a_field_asks_for_no_more_of_a_space_than_a_bound",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (more.number > MAX_ASKED / box->unit)\n",
+   "new": "      if (more.number > MAX_POSITION / box->unit)\n"
+  },
+  {
+   "label": "CX-113 what stands before a value that leans to the right forgotten (22.8.3)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  n->shift = before;\n",
+   "new": "  n->shift = 0u;\n"
+  },
+  {
+   "label": "CX-114 fewer unused bits than JUSTIFIED sets aside (22.8.2.1)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    complain(m, op->name, \"JUSTIFIED sets more bits aside than are unused (X.692 22.8.2.1)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-115 unused bits that no VALUE-PADDING fills (22.8)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (unused) complain(m, op->name, \"bits of its space are unused, and no VALUE-PADDING says how (X.692 22.8)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-116 a negative number in a positive-int (23.7.3)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (*number < 0 && !n->is_signed)\n",
+   "new": "  if (*number < 0 && n->tag)\n"
+  },
+  {
+   "label": "CX-117 a value for a pad",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!is_nothing(value) && (b->filled || value->form != BCIR_ECN_NULL)) {\n",
+   "new": "  if (!is_nothing(value) && !b->filled && value->form != BCIR_ECN_NULL) {\n"
+  },
+  {
+   "label": "CX-118 a string whose number of elements is another one than there always is (22.7.3.2)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (l->known && count != l->count)\n",
+   "new": "  if (l->known && count > l->count + MAX_EMPTY)\n"
+  },
+  {
+   "label": "CX-119 a character that does not fit into its bits (24.8.16)",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (s->width < 64u && item >> s->width)\n",
+   "new": "    if (s->width < 8u && item >> 8u)\n"
+  },
+  {
+   "label": "CX-120 characters without bits that the end of their space is to tell",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    } else if (at + code.size == pos && s->list.ends == BCIR_ECN_ENDS_BY_SPACE) {\n      complain(m, op->name, \"the end of its space does not tell elements of no bits\");\n    }\n",
+   "new": "    }\n"
+  },
+  {
+   "label": "CX-121 the elements of a string in the other order (23.2.4)",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!code_of(m, s, item_of(value, s->turned ? value->count - 1u - i : i), op->name, &code)) return 0;\n",
+   "new": "    if (!code_of(m, s, item_of(value, i), op->name, &code)) return 0;\n"
+  },
+  {
+   "label": "CX-122 an element of a string that begins with the pattern behind the last one (22.7.3.12)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        if (stands_at(&m->run, &s->list.pattern, pos)) no_beginning(m, op);\n        if (!code_of",
+   "new": "        if (!code_of"
+  },
+  {
+   "label": "CX-123 a fragment of three blocks where there are four (X.691 11.9.3.8.1)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (left > 4u) left = 4u;\n",
+   "new": "  if (left > 3u) left = 3u;\n"
+  },
+  {
+   "label": "CX-124 a character outside the effective permitted alphabet (X.691 30.5.4)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!is_letter(p->letters, character))\n    return refuse(m, name, \"it has a character outside the effective permitted alphabet (X.691 30.5.4)\");\n  if (p->letter == NULL) return 1;\n",
+   "new": "  if (p->letter == NULL) return 1;\n"
+  },
+  {
+   "label": "CX-125 an offset of zero in no octet (X.691 11.7)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    return put_whole(r, pos, offset, size ? size : 1u);\n",
+   "new": "    return put_whole(r, pos, offset, size);\n"
+  },
+  {
+   "label": "CX-126 a component at its DEFAULT that BASIC-PER writes left out (X.691 19.5)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (there && !one->eager && one->otherwise != NULL) {\n",
+   "new": "      if (there && one->otherwise != NULL) {\n"
+  },
+  {
+   "label": "CX-127 a length of more bits than it needs (X.691 11.9.3.6)",
+   "expects": "test_random_types_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (*some < 128u) return refuse(m, name, \"its length takes the form of one octet (X.691 11.9.3.6)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-128 a fragment behind one of fewer than four blocks (X.691 11.9.3.8)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (first < 1u || first > 4u || *few)\n",
+   "new": "  if (first < 1u || first > 4u)\n"
+  },
+  {
+   "label": "CX-129 a character of UTF-8 in more octets than it needs",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (u->code < u->least || u->code > 0x10FFFFu ||",
+   "new": "  if (u->code > 0x10FFFFu ||"
+  },
+  {
+   "label": "CX-130 a number in more octets than it needs (X.691 11.7.4, 11.8.2)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (p->least || (next >= 0x80u) == (number == 0xFFu)) {\n",
+   "new": "    if (p->least && next >= 0x100u) {\n"
+  },
+  {
+   "label": "CX-131 a number beyond the bounds of its type (X.691 11.5)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (number > width) {\n",
+   "new": "    if (number > width + 64u) {\n"
+  },
+  {
+   "label": "CX-132 an element that is absent where the structure in its place always has it (22.1.3.3)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (rp->whole && rp->absent == NEVER)\n",
+   "new": "    if (rp->whole && rp->absent == NEVER && i == 0u)\n"
+  },
+  {
+   "label": "CX-133 an optional field that is there and that nothing gives a value (19.3.13, 22.1.2.6)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!is_nothing(bcir_ecn_part(value, stray[i])))\n",
+   "new": "    if (stray[i] > strays && !is_nothing(bcir_ecn_part(value, stray[i])))\n"
+  },
+  {
+   "label": "CX-134 a value that is in no range of its order (19.5.6)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (i == o->parts || value->of.number < o->range[i].low) return 0;\n",
+   "new": "      if (i == o->parts) return 0;\n      if (value->of.number < o->range[i].low) return 1;\n"
+  },
+  {
+   "label": "CX-135 a value for which the other order has none (19.5.11)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!to->endless && rank >= to->count)\n    return refuse(m, name, \"the other order has no value in its place (X.692 19.5.11, 19.5.12)\");\n",
+   "new": "  if (!to->endless && rank >= to->count) rank = 0;\n"
+  },
+  {
+   "label": "CX-136 a value of a field outside the bounds of what goes to it (17.4.7)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (p->held != NULL && !hold_within(m, p->held, value, name)) return 0;\n  from =",
+   "new": "  from ="
+  },
+  {
+   "label": "CX-137 a number in a field that it is not mapped to (19.6.11)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (field_of(p, one->of.number) != field)\n      return refuse(m, op->name, \"a number stands in a field that it is not mapped to (X.692 19.6.11)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-138 two fields that one number goes to (19.6.13)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (there != 1u) field = p->parts;\n",
+   "new": "      if (there == 0u) field = p->parts;\n"
+  },
+  {
+   "label": "CX-139 a value read for another one that its type has not (19.2.8)",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return hold(m, &p->limits, value, op->name);\n}\n",
+   "new": "  return is_nothing(value) ? refuse(m, op->name, \"it has none\") : 1;\n}\n"
+  },
+  {
+   "label": "CX-140 a DEFAULT that a field asks for and that nobody writes (23.11.3)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (found && got.number) *value = one->otherwise; /* the field that tells it says that it stands there */\n",
+   "new": ""
+  },
+  {
+   "label": "CX-141 an absent component whose end is not taken for that of its container (22.5.2.10)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!close_by(m, &how->by, how->name, *start)) return -1;\n",
+   "new": "    if (container(m, &how->by, how->name) == NULL) return -1;\n"
+  },
+  {
+   "label": "CX-142 an absent component that is taken for the next one, by its handle (22.5.2.8)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  } else if (!there && how->by.by == BCIR_ECN_BY_HANDLE) {\n    m->run.doubt = 1;\n  }\n",
+   "new": "  }\n"
+  },
+  {
+   "label": "CX-143 a component without bits whose end is to tell that it is there (22.5.2.11)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (m->pos == f->pos) complain(m, f->member->op->name, \"no bits do not tell that it is there (X.692 22.5.2.11)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-144 a component that is missing",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (is_nothing(value) && one->given && !one->whole) {\n",
+   "new": "      if (is_nothing(value) && one->given && one->whole) {\n"
+  },
+  {
+   "label": "CX-145 a list without an element that a flag ends (21.7.7)",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (l->flag != NULL && f->count == 0u) {\n",
+   "new": "    if (l->flag != NULL && f->count == 0u && l->most) {\n"
+  },
+  {
+   "label": "CX-146 a list that a handle ends, and what stands behind it taken for an element (22.7.2.8)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (l->ends == BCIR_ECN_ENDS_BY_HANDLE) m->run.doubt = 1;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-147 an element of a list that begins with the pattern behind the last one (22.7.3.12)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        if (stands_at(&m->run, &l->pattern, f->starts[f->index])) no_beginning(m, op);\n",
+   "new": "        if (f->starts[f->index] > m->pos) no_beginning(m, op);\n"
+  },
+  {
+   "label": "CX-148 the padding of #OUTER of zeros alone (25.2.3)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  put_repeated(r, size, total, &whole->fill);\n",
+   "new": "  put_zeros(r, size, total);\n"
+  },
+  {
+   "label": "CX-149 the bits of the whole in the order in which they stand (25.2.2)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (whole->reversal && at_hand(r, total)) turn_over(r->out, 0u, total, whole->unit, whole->reversal);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-150 an encoding that another value has as well",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (!same) {\n      refuse(m, f->op->name, \"the encoding does not tell the value from another one\");\n      return;\n    }\n",
+   "new": ""
+  },
+  {
+   "label": "CX-151 lengths that never settle",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (r->turn >= MAX_TURNS) {\n        refuse(m, f->op->name, \"the lengths in it do not settle, as one changes another\");\n        return;\n      }\n",
+   "new": "      if (r->turn >= MAX_TURNS) {\n        complete(m, f);\n        return;\n      }\n"
+  },
+  {
+   "label": "CX-152 the contents of a string that are no whole octets (25.2.4)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (op->of.contents->octets && n->made_bits % 8u) {\n",
+   "new": "  if (op->of.contents->octets && n->made_bits % 8u == 9u) {\n"
+  },
+  {
+   "label": "CX-153 PER's own encoding without a bit in no octet (X.691 11.1.3)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (whole->strict && bits == 0u) return whole->unit;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-154 a pointer of zero to an element that is to be there, for a decoder (22.3.4.2)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (units == 0u) return refuse(m, name, \"its pointer says that it is absent (X.692 22.3.4.2)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-155 a pointer that leads backwards (22.3.4.3)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (to < at) return refuse(m, name, \"its pointer leads backwards (X.692 22.3.4.3)\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-156 an end that is not that of a whole number of units (22.4.4.3)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (rest && !is_padding(m, box->told, at + total - rest, at + total)) {\n",
+   "new": "    if (rest && total == 0u) {\n"
+  },
+  {
+   "label": "CX-157 a space with a unit too many (23.7.3.9)",
+   "expects": "test_what_tells_something_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (last != *stop && !is_padding(m, box->told, last, *stop)) return 0;\n",
+   "new": "  if (last > *stop && !is_padding(m, box->told, last, *stop)) return 0;\n"
+  },
+  {
+   "label": "CX-158 what #OUTER adds in the space of a value (25.2.3)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (last != *stop && !is_padding(m, box->told, last, *stop)) return 0;\n  *stop = last;\n",
+   "new": "  if (last != *stop && !is_padding(m, box->told, last, *stop)) return 0;\n"
+  },
+  {
+   "label": "CX-159 bits of a space that belong to nothing in it",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (f->bounded && m->pos != f->last && !is_padding(m, told, m->pos, f->last)) {\n",
+   "new": "  if (f->bounded && m->pos > f->last && !is_padding(m, told, m->pos, f->last)) {\n"
+  },
+  {
+   "label": "CX-160 not as many unused bits as a field tells (22.8.4.1)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (how > 0 && told != unused) return refuse(m, op->name, \"not as many bits of its space are unused as is told\");\n",
+   "new": ""
+  },
+  {
+   "label": "CX-161 the bits of another tag (23.15)",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (number != n->number) {\n",
+   "new": "    if (number < 0) {\n"
+  },
+  {
+   "label": "CX-162 bits that can be TRUE and FALSE (23.3.4.2)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (fits != 1) {\n",
+   "new": "  if (fits == 0) {\n"
+  },
+  {
+   "label": "CX-163 a code of a string read by its first bits alone",
+   "expects": "test_transforms_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (size > some || (size && here >> (64u - size) != s->back[low - 1u].bits)) return NULL;\n",
+   "new": "  if (size > some) return NULL;\n"
+  },
+  {
+   "label": "CX-164 an element of a string beyond the most that there may be",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (s->list.most && g->count == s->list.high)\n",
+   "new": "  if (s->list.most && g->count > s->list.high)\n"
+  },
+  {
+   "label": "CX-165 elements of a string without bits that nobody counts",
+   "expects": "test_what_a_message_announces_costs_what_the_header_says",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (pos == start && !count_empty(m, 1u, op->name)) return;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-166 what #OUTER added behind a string that is no element of it (25.3.4)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (m->status != BCIR_ECN_REFUSED || !catches || !is_repeated(&m->run, at, f->end, &m->run.whole->fill)) return;\n",
+   "new": "      if (m->status != BCIR_ECN_OK) return;\n"
+  },
+  {
+   "label": "CX-167 the bits of a string behind what the end of the whole ends (22.4.2.7)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (catches && m->run.outer.closed) break;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-168 a handle that is looked for in the padding before its element (22.9.1.5)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  pos += lead(pos, h->unit);\n",
+   "new": ""
+  },
+  {
+   "label": "CX-169 the handle that decoders look for, in what an encoder reads back (17.6)",
+   "expects": "test_what_is_read_back_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (r->mirror && h->own != NULL) h = h->own;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-170 an element within itself with no bit between",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        refuse(m, op->name, \"it is within itself, and no bit stands between\");\n        return NULL;\n",
+   "new": "        break;\n"
+  },
+  {
+   "label": "CX-171 the end of a container that a trial ended (25.3.4)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    one->of->closed = 0;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-172 a pointer to an absent component that leads somewhere (22.3.3.1)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (units) return refuse(m, name, \"it is absent, and its pointer leads somewhere (X.692 22.3.3.1)\");\n",
+   "new": "  if (units > MAX_POSITION) return refuse(m, name, \"it is absent, and its pointer leads somewhere (X.692 22.3.3.1)\");\n"
+  },
+  {
+   "label": "CX-173 a DEFAULT that a decoder does not say to be one",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    made->mark = BCIR_ECN_BY_DEFAULT;\n    return 1;\n  }\n  store(made, &m->result);\n",
+   "new": "    return 1;\n  }\n  store(made, &m->result);\n"
+  },
+  {
+   "label": "CX-174 what stood beneath an absent component is still there",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      forget(f->way, f->part);\n      if (!is_absent(m, f->member, f->pos)) return;\n",
+   "new": "      if (!is_absent(m, f->member, f->pos)) return;\n"
+  },
+  {
+   "label": "CX-175 more than one handle that tells an alternative (21.6.7)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (here != 1u) {\n",
+   "new": "      if (here == 0u) {\n"
+  },
+  {
+   "label": "CX-176 a number that no alternative has (23.1.4)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (number >= c->parts.members) {\n        refuse(m, op->name, \"there is no alternative with its number\");\n        return;\n      }\n",
+   "new": "      if (number >= c->parts.members) number = 0;\n"
+  },
+  {
+   "label": "CX-177 elements of a list without bits that the end of their space is to tell",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (l->ends == BCIR_ECN_ENDS_BY_SPACE && m->pos == f->pos) {\n      refuse(m, op->name, \"the end of its space does not tell elements of no bits\");\n      return;\n    }\n",
+   "new": ""
+  },
+  {
+   "label": "CX-178 an element without bits that nobody counts",
+   "expects": "test_what_a_message_announces_costs_what_the_header_says",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (m->pos == f->pos && !count_empty(m, 1u, f->op->name)) return;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-179 a padding that is not there (25.2.3)",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (filled > r->in.have) {\n",
+   "new": "  if (used > r->in.have) {\n"
+  },
+  {
+   "label": "CX-180 a bit in the padding of PER's own encoding (X.691 11.1)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "        refuse(m, f->op->name, \"its padding has a bit that is no zero (X.691 11.1)\");\n        return;\n",
+   "new": "        break;\n"
+  },
+  {
+   "label": "CX-181 bits behind what a string contains (25.3.5)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (m->pos < f->count && !c->whole->ignore) {\n",
+   "new": "  if (m->pos < f->count && f->stage == 0u) {\n"
+  },
+  {
+   "label": "CX-182 the pattern that ends a string unseen at the very end of an encoding",
+   "expects": "test_strings_and_lists_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (l->pattern.size && l->pattern.size <= f->end - at && at <= f->end &&\n        is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {\n      pos =",
+   "new": "    if (l->pattern.size && l->pattern.size < f->end - at && at <= f->end &&\n        is_repeated(&m->run, at, at + l->pattern.size, &l->pattern)) {\n      pos ="
+  },
+  {
+   "label": "CX-183 a fragment of no block read as a length (X.691 11.9.3.8)",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (first < 192u) {\n",
+   "new": "  if (first <= 192u) {\n"
+  },
+  {
+   "label": "CX-184 a first octet that UTF-8 does not have",
+   "expects": "test_what_per_writes_itself_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (octet >= 0xF8u ||",
+   "new": "    if (octet > 0xF8u ||"
+  },
+  {
+   "label": "CX-185 a handle whose last bit is behind the end (22.9.1.5)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "h->position[h->positions - 1u] >= end - pos) return 0;",
+   "new": "h->position[h->positions - 1u] > end - pos) return 0;"
+  },
+  {
+   "label": "CX-186 a component at its DEFAULT, of which the structure in its place says that it is absent (22.1.3.3)",
+   "expects": "test_values_that_others_stand_for_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!there || (is_nothing(&m->result) && one->otherwise != NULL)) {\n",
+   "new": "  if (!there || (is_nothing(&m->result) && one->otherwise == NULL)) {\n"
+  },
+  {
+   "label": "CX-187 a handle looked for where an aligned component does not begin (22.10.3.5)",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (there) {\n      at = after(each, pos);\n",
+   "new": "    if (there) {\n"
+  },
+  {
+   "label": "CX-188 an alternative that is a null which nobody gives, read back as a value",
+   "expects": "test_what_is_read_back_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  *f->cell = m->result;\n  f->cell->mark = first_mark(m, 1);\n",
+   "new": "  *f->cell = m->result;\n"
+  },
+  {
+   "label": "CX-189 a null that nobody gives, behind an alignment that takes bits",
+   "expects": "test_places_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (p->form == BCIR_ECN_NULL && is_nothing(value)) {\n    m->pos = pos;\n",
+   "new": "  if (p->form == BCIR_ECN_NULL && is_nothing(value)) {\n"
+  },
+  {
+   "label": "CX-190 characters without bits by PER that nobody counts",
+   "expects": "test_what_a_message_announces_costs_what_the_header_says",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (size == 0u && !count_empty(m, some, name)) return;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-191 more elements of a string or a list than a message may have without bits (one more than the bound)",
+   "expects": "test_what_a_message_announces_costs_what_the_header_says",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY - (uint32_t)many)\n",
+   "new": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY + 1u - (uint32_t)many)\n"
+  },
+  {
+   "label": "CX-192 any other pattern than that of FALSE looked for where the space begins (23.3.3.1)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    is = !is_repeated(&m->run, at + before, at + before + size, &other->bits);\n",
+   "new": "    is = !is_repeated(&m->run, at, at + size, &other->bits);\n"
+  },
+  {
+   "label": "CX-193 bits that are no octet taken for one, where transforms make octets of them (24.16)",
+   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size != 8u)\n",
+   "new": "    if (p->limits.form == BCIR_ECN_OCTETS && m->one.count > 0u && m->one.size > 8u)\n"
+  }
+ ]
+}

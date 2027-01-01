@@ -289,6 +289,3200 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — Where each ASN.1 encoding rule fits, and fields read where they lie**
+  (`bcir/asn1/placement.py`, `bcir/asn1/views.py`, `bcir/asn1/layout.py`, `tools/asn1/placement.py`,
+  `tools/asn1/cli.py`; `test_asn1_placement.py`, `test_asn1_placement_record.py`, `test_asn1_views.py`; the record
+  [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)).
+  - **What it is.** The owner asked where each encoding rule fits: in the kernel and its drivers, in IPC, and where
+    language models are processed and trained. `placement.py` answers by the law that selection has. Eleven
+    boundaries name what they require of an encoding. Each property is a fact of a type under a rule, and a rule
+    that lacks one is no candidate. Among the rules that are left the fewest octets decide, and a verdict says
+    whether the requirements alone decided, the layout report proves it for every value, or it took a tape.
+  - **The verdicts.** ECN where octets are given from outside: of 64 IPv4 headers no fixed rule writes the layout's
+    octets for one. COER for a record on a ring, a control record and a sample of telemetry, as the one rule with
+    whole octets and a size that is fixed or has a bound. UPER for a message between devices and for tokens that
+    are stored or sent: a shard of 4,096 tokens of a vocabulary of 4,096 has 6,144 octets under it and 8,195
+    under COER, for every value. DER for what is signed. Canonical JER for what a person writes. No rule for tokens
+    that a loop reads in place, where BTKS stays. APER is placed nowhere: it is the smallest on the control record,
+    where whole octets are required, and not the smallest where size alone decides.
+  - **Fixed views.** Where every encoding of a type has the same places, `views.py` writes one header of
+    `static inline` functions: each field of a fixed COER record at its octet, each element of a fixed array under
+    UPER or COER, and a `check` that accepts exactly what the decoder accepts. The places are held to the oracle
+    from both sides over every bit turned and every cut, and the header to the same rules in Python under ASan and
+    UBSan. A bulk read goes by groups of elements that end at an octet, and checks the elements as it reads them.
+  - **What was measured** (one shared host, indicative; the record's section 5). The view reads a shard of 4,096
+    12-bit tokens in 1,211 ns where the generated typed sink takes 2,171 ns, and one of 17-bit
+    tokens in 2,294 ns against 4,041 ns. On a ring record the view's check and six fields take
+    1.5 ns and the generated decoder 1.9 ns: what is gained there is that nothing is decoded into a
+    value and no arena is needed, not the time. None of this compares BCIR with another format.
+  - **Found on the way.** The layout report gave a list of a fixed size a quantity of any size under COER, so a
+    fixed shard looked as if its size varied; the bound is exact now. The harness for the header found, before it
+    landed, that an array with a lower bound below zero was read into an unsigned type under UPER. The host's
+    clang 18 has no sanitizer runtime, so the sanitized builds here are gcc's.
+  - **Not decided here.** Times, which need a frozen table of a target. Values of another distribution, where a
+    verdict says that it took the tape. Types with an extension marker, which have no fixed size. Adoption, which
+    each roadmap decides for its own boundary.
+  - **Faults.** `asn1-placement.json` (30 rows) and `asn1-views.json` (42 rows), each seen caught by the test that
+    it names. Two rows went out while the tables were built: one with a guard that held nothing, and one that no
+    compiler tells from the code as it is.
+- **2027-01-01 — IF-5: X.692's codec in C, from compiled tables**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `runtime/c/test_ecn_codec.c`,
+  `runtime/c/fuzz_ecn_codec.c`, `tools/c/sections/ecn_codec.sh`; `test_cgen_ecn_codec.py`).
+  - **What it is.** The plan that `ecn_plan.py` decides for a specification is written as constant tables, and one
+    runtime goes through them: `bcir_ecn_encode` and `bcir_ecn_decode`. It is freestanding, allocates nothing and
+    does not call itself: what is at work stands in the caller's scratch memory, and too little of it is an answer
+    of its own. It is clean under the verified C subset.
+  - **What was wrong.** Holding the C to the oracle found defects in both. A number up to the end of the whole, in
+    units that do not divide #OUTER's, was written so that its own decoder refused it. Behind a tag that the end of
+    the whole ends, one bit was read from #OUTER's padding (22.4.2.7, 22.5.2.10). A string or list whose padding is
+    no code of an element could not be written. In the oracle alone: padding read as the elements of a string, a
+    checksum of the whole accepted over #OUTER's padding, a field that sizes an encoder's option ending in
+    MemoryError (it has 2^24 bits at the most now), and a component whose verdict depended on where it stood.
+  - **Declared boundaries.** A number has 64 bits and a list of transforms 64 elements (`BCIR_ECN_RANGE` beyond
+    them). What the generator does not write as tables it refuses by name (LangRef 17.4).
+  - **Evidence.** The answers of the C are the oracle's over the fixtures, over rows of one construct each and over
+    random specifications, under sanitizers. The gate's section holds every optimisation level to one answer, with
+    every encoding cut at each octet and each of its bits turned. Two more runs of the fuzz target on LLVM 23, 3.49
+    million executions from an empty corpus and from the fixtures' seeds, found nothing. Five fault tables, 1,254
+    rows, are each caught.
+  - **What stays.** The older generated C (`cgen_ecn.py`, an encoder alone) and R25 still stand on the rail before
+    the codec. The frame header moves next, then R25. The points where the two rails do not read X.692 alike are at
+    the head of the interface roadmap, `test-range` among them, and so is the scratch memory, whose need the C does
+    not tell ahead.
+- **2027-01-01 — The C fault tables swept, and a test that held on one kind of host only**
+  (`bcir/tests/test_c_xer.py`, `test_xdr.py`, `test_transport.py`; `asn1-later.json`).
+  - **The sweep.** The 43 tables of the generated C and of the C twins were swept whole, 1,363 rows. Five were not
+    seen caught. Two name six tests by their common beginning, which the sweep's own tool accepts: they are caught
+    (IF4-G8, IF4-H1). One named a neighbour of the test that catches it (LV58). Two had no witness: a numeric
+    escape beyond U+FFFF in the C reader of XER (XN-33; each width of UTF-8 is asked now), and a chain of typedefs
+    refused by its length in XDR (XDR-L11; the chain is walked whole once, as before anything is resolved).
+  - **The test.** `test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile` expected a write to a peer that
+    takes nothing to stall at once. Windows takes a first write whole whatever its buffer is, so the test failed on
+    both Windows cells of CI. It asks for the stall within four writes now. The code was right.
+- **2027-01-01 — IF-23, IF-20, IF-21, IF-25: what five readers of the TLS engine found, repaired**
+  (`bcir/tls/{engine,wire}.py`, `bcir/pkix/{x509,path}.py`, `bcir/cms/recipients.py`, `bcir/net/http.py`,
+  `bcir/hosted/net/transport.py`; `test_tls.py`, `test_pkix.py`, `test_transport.py`, `test_http.py`,
+  `test_cms_recipients.py`).
+  - **What it is.** The engine that RFC 9846 rewrote was read by five readers who did not know each other's work, each
+    with one part of it: the server's side, the client's, keys and tickets, records and streams, and certificates.
+    Each finding came with a program that shows it, and each was seen on the tree before it was repaired. They are
+    27, of which none breaks the secrecy or the authentication of a connection that completes; the tests had held
+    none of them.
+  - **A peer's certificates.** A number of more than 4300 digits in a certificate, in a name of a form that is not read
+    or in a key of 16,384 bits, ended in the interpreter's refusal to print it, and so in `internal_error`: such a name
+    is kept as its octets, and keys are compared and remembered as numbers. RSASSA-PSS parameters with their
+    trailerField written, and a PKCS #1 v1.5 signature without parameters, are read (RFC 4055 §3.1, §5). A certificate
+    was refused for saying where a delta CRL or an indirect one may be found, though none was at hand. What a peer's
+    list holds beside its path may break the profile (§4.5.1). A refusal of a value met while a path is validated is a
+    verdict, and no exception.
+  - **What a side offers.** A chain over SHA-1 is sent only where no other can be (§4.3.3).
+    `signature_algorithms_cert` is held as `signature_algorithms` is, its schemes over SHA-1 last. `record_size_limit`
+    is said by a side that has no limit of its own, so that its peer's is kept (RFC 8449 §4). A ticket, or a cookie,
+    that a ClientHello has no room for is not offered, or is the server's fault; a ticket past its lifetime is not in
+    the second ClientHello. A hello without `supported_versions` is an earlier version's whatever its extensions are.
+  - **Work in proportion.** The shares of a hello were looked up by a scan of its groups for each, a second of
+    processor time for 64 KiB; and a server that authenticates clients validated a path for each identity of a hello,
+    before any binder. One PSK is chosen, its binder checked, and that one asked about (§4.3.11).
+  - **Ends.** The peer's close_notify within the handshake left it neither complete nor closed; it ends it, in words.
+    A client's alert about what followed the ServerHello goes under its handshake key, unless the server reads early
+    data (Appendix A.1). A refusal is kept without its traceback, whose frames hold keys; the secret that tickets come
+    of goes with the connection. A second HelloRetryRequest is refused before it is read.
+  - **Streams.** The data that came before a refused record in the same read are the caller's. A write has its deadline
+    step by step, and reads meanwhile, so two sides that each write more than the transport holds do not stall; one
+    that was given up ends the writing, since half a record is none. A handshake that is given up says close_notify.
+    A server answers the requests before a refused one; a client passes over interim responses, and keeps the answers
+    that were whole when the connection ended (RFC 9112 §9.3.2, §9.8; RFC 9110 §15.2). The status 414 of the entry
+    before this one had no words in the table, so a server failed where it should have answered: the transport gate
+    found it, and asks for 414 and 501 now.
+  - **Seen beside them.** A key that the policy refuses is told as a certificate is (`unsupported_certificate`), and a
+    message is not opened with a key that is certified for RSASSA-PSS alone, as none is made for it.
+  - **Faults.** `tls.json` (TL-241 to TL-271), `http.json` (HT-63 to HT-71, TR-24 to TR-41), `pkix.json` (PP-107 to
+    PP-121) and `cms-recipients.json` (RCP-79): 74 rows, with 23 older ones whose text had moved, each caught by the
+    test it names. Ten rows of older tables that no test caught have a witness now, or are gone with a guard that
+    held nothing (SB-39, SB-82, TK-27). One of them showed that the words of a refusal, in a circle of modules of
+    which one is not at hand, can depend on the order that the modules are given in; the verdict does not.
+
+- **2026-12-31 — IF-20, IF-21, IF-22, IF-25: certificates, CMS, mail and HTTP are held to the RFCs that have updated
+  theirs** (`bcir/pkix/{x509,path,suites}.py`, `bcir/cms/signed.py`, `bcir/smime/{mime,smime}.py`, `bcir/net/http.py`;
+  `test_pkix.py`, `test_cms.py`, `test_smime.py`, `test_http.py`).
+  - **What it is.** The RFC index was asked of every RFC that the interface code cites which later one updates or
+    replaces it, and each of those was read against the code, with every requirement sentence of RFC 5280 and of RFC
+    9112. The suites had passed all along: they hold none of what follows.
+  - **Names.** Directory strings beyond ASCII were compared octet for octet, so a legal chain was refused and an excluded
+    subtree escaped by a change of case. They are prepared as RFC 5280 §7.1 asks, by RFC 4518 with RFC 3454's tables and
+    the normalization of Unicode 3.2, which is what those RFCs are defined over and is the same on every host. A
+    constraint on mail reaches an SmtpUTF8Mailbox by its domain (RFC 9598 §6, RFC 9549). A URI is held to RFC 3986: one
+    without an authority, a `urn:` or a `sip:`, had been refused, and one whose host is an address had passed an
+    excluded subtree. A reference name is a DNS name in ASCII, a mailbox or an address (RFC 9525).
+  - **Revocation.** A CRL is signed under a certificate that has a key usage with cRLSign (RFC 10007); one without any
+    had been taken. A CRL with a critical entry extension that is not processed decides nothing (§5.3). The reasons of a
+    distribution point and of a CRL are a mask, and a status is known when the CRLs are of every reason between them
+    (§6.3.3): CRLs of some reasons, refused by name before, are read, and a point with reasons no longer counts for all.
+    A certificate with noRevAvail or ocsp-nocheck is not looked up (RFC 9608).
+  - **The profile.** issuerAltName, subjectInfoAccess and freshestCRL were called processed and never read. A critical
+    certificatePolicies is interpreted with its qualifiers or refused; a distribution point has a name or an issuer; an
+    Ed25519 CA has keyCertSign (RFC 9295); a path length needs keyCertSign; a key usage and an extended key usage are
+    consistent with the purpose (§4.2.1.12); a certificate is in a path once.
+  - **CMS.** A signer writes the two algorithms that it signs with among what it signs (RFC 6211, RFC 8933), and a
+    SignerInfo that names others fails, whoever changed it.
+  - **Mail.** A group in From or Sender is read (RFC 6854), a parameter in sections or in escapes is one value (RFC 2231),
+    and an address beyond ASCII is never folded: a certificate for U+212A was the one of `k@example.com`. Header
+    protection (RFC 9788) is not there, and the module says so.
+  - **HTTP.** A Host that is no host and port, and a transfer coding in HTTP/1.0, are refused; a fold in a response is
+    read as a space and one in a request refused (RFC 9112 §5.2); a 2xx to CONNECT has no length and ends the messages
+    (§6.3); a target that is too long is answered with 414; a CONNECT's port is one (RFC 9931).
+  - **The suites.** limbo 9,779 of 9,779 and PKITS 234 of 234: two tests with CRLs of some reasons are in the subset
+    now, and one case of limbo is a declared divergence, which expects what RFC 10007 has forbidden since.
+  - **Faults.** `pkix.json` (PP-53 to PP-106), `smime.json` (SM-97 to SM-112), `cms.json` (CM-85 to CM-92) and `http.json`
+    (HT-50 to HT-62), all RED; sixteen older rows have new anchors, and two that had gone blind have a witness again.
+- **2026-12-29 — IF-23, IF-20, IF-21, IF-25: TLS 1.3 is held to RFC 9846, which has replaced RFC 8446** (`bcir/tls/`,
+  `bcir/pkix/{path,x509}.py`, `bcir/cms/{recipients,signed}.py`, `bcir/hosted/net/transport.py`, `tools/tls/interop.py`;
+  `test_tls.py`, `test_transport.py`, `test_pkix.py`, `test_cms.py`).
+  - **What it is.** RFC 9846 of July 2026 is the same protocol in a revised text, with other section numbers. The engine had
+    been held to the traces of RFC 8448 and to OpenSSL, which say nothing of what a peer does that keeps to the rules in
+    everything but one. Each sentence of RFC 9846 that has a requirement was read against the code, and with it RFC 8449
+    (the size of a record), RFC 6066 (the server's name) and RFC 4055 (keys for RSASSA-PSS).
+  - **The life of a key and of a connection.** A key protected any number of records; now no more than its cipher allows
+    (5.5), and a KeyUpdate goes out by itself before that. One that is asked for is answered once. `close()` had stopped the
+    reading too; each direction ends by itself (6.1). A failed connection had kept its secrets, and its server the tickets.
+  - **Resumption.** A ticket was offered to a server of any name; now to the one that gave it, while the certificates of that
+    handshake still validate. Resumptions had no end; now it is seven days after the last certificate, on both sides. A
+    server resumed a session without a client's certificate where it requires one, and kept tickets without a bound. A PSK
+    is taken in a mode that the client lists. A client believed that its early data were accepted without their own PSK,
+    suite and protocol, and a server took more of them than the ticket allows.
+  - **Names and certificates.** A client that was given no server name took any certificate below its anchors; now it says
+    so (`any_name=True`), or does not start. A server chooses its certificate by the client's name, schemes, authorities and
+    `signature_algorithms_cert`, a client by the request's filters too (4.5.1.2, 4.3.5). A certificate that does not sign
+    in TLS is refused, and each failure of a path by its own alert.
+  - **What a side says and is held to.** Suites, groups and schemes are offered where the engine and its provider run them. A
+    peer's records are held to `record_size_limit`, and what is not protected is not held to it. A name of a later type in
+    `server_name` is read over.
+  - **A key for RSASSA-PSS alone** lost its parameters when its certificate was read, so path validation, CMS and PKCS #10
+    took RSASSA-PKCS1-v1_5 signatures by it, and CMS transported keys to it. It is held to its own algorithm, digest and
+    salt now (RFC 4055 1.2, 3.3), and the cache of verdicts tells one modulus under two algorithms apart.
+  - **The transport.** A TLS stream that was cut off passed for the end of its data (6.1), kept every octet that it had
+    handed on, and a refusal left the server that it ended. Each is an ending with its name now.
+  - **Faults.** `tls.json` (TL-78 to TL-240), `http.json` (TR-10 to TR-23), `pkix.json` (PP-43 to PP-52), `cms.json` (CM-82 to
+    CM-84) and `cms-recipients.json` (RCP-78), all RED.
+- **2026-12-29 — IF-24, IF-4: the packet headers are written by the codec of X.692, from modules in its own notation**
+  (`bcir/net/packets.py`, `bcir/net/ecn/*.ecn`, `bcir/asn1/ecn_codec.py`; `test_net.py`, `test_asn1_x692_bits.py`).
+  - **The nine modules** were in the dialect of the rail before the codec, which split an address into halves and named the
+    size of each number. Now a header is a `#CONCATENATION` with a line for each 32-bit row of its RFC; a number has the bits
+    that PER gives its bounds, an address is octets, and what is behind the header fills the encoding (`DETERMINED BY
+    container`). BCIR's own in them is `#BCIR-CHECKSUM` alone.
+  - **Held.** To the drawing in each RFC, given again as fields and bits in the test, both ways; and to the writer before:
+    30,000 random layers, a half of them with a value that is none, gave the same octets and the same refusals.
+  - **A refusal names its element.** Those of the built-in rules, of a transform and of a mapping did not know it, and flags
+    of 8 in an IPv4 header were refused as "PER: 8 outside the constrained range 0..7". That now begins with `#Pdu.flags`.
+  - **Faults.** `net.json` (NT-51 to NT-60; NT-31 is gone with the check it was for) and `asn1-x692-codec.json` (XE-1033 to
+    XE-1039), all RED.
+- **2026-12-29 — IF-1, PORT-9: asn1c's own compiler tests are an exam of the front end, and IMPORTS finds a module by
+  what identifies it** (`bcir/frontends/asn1/{exam,lower,corpus}.py`, `testdata/corpus/{EXAM,MANIFEST}.json`,
+  `tools/asn1/corpus.py`, `runtime/cpp/bcir_asn1_lower.cpp`, `ci.yml`; `test_asn1_corpus.py`, `test_asn1_imports.py`,
+  `test_asn1_3gpp.py`, `test_cpp_asn1_lower.py`).
+  - **The exam.** asn1c keeps 247 small files for its compiler, and the end of each one's name says what its authors expect:
+    that it is read, has no meaning, or is no notation. They are read in the checkout that the comparator harness pins and
+    builds, and never vendored. `EXAM.json` has the digest of them, the words of the 71 refusals, and beside each of the 36
+    verdicts that are not asn1c's the clause of the standard that decides it. The `compare-harness` job sits it.
+  - **What it found, on both front ends alike.** Two lists of IMPORTS with one object identifier, and one with the module's
+    own, were taken, and the names of the second sought in the first's module (X.680 13.16 e). A value reference that
+    identifies a module (13.9) was never read: the name decided, so one that is assigned nowhere was taken, and a text
+    whose value is another module's identifier was linked to the wrong module (13.11). Of two modules with one
+    identifier the first at hand was meant, in whatever order they came.
+  - **What holds now.** Such a reference is followed before the modules are linked, through definitions and through lists
+    of IMPORTS that pass it on, within a declared bound; what cannot be found so is read with the module, and held to what
+    the name has led to. Its type and where it may come from (13.9 a, b) are held as well. The two front ends differ in
+    nothing over each form of it, nor over random modules whose identifiers were replaced by references to them.
+  - **What did not move.** Each row of the census over the corpus's modules, and each verdict and word of the exam.
+  - **Faults.** `asn1-corpus.json` (AC25, AC26, AC30 to AC56), `asn1-imports.json` (IM-26 to IM-30, IM-38 to IM-69) and
+    `cpp-asn1-lower.json` (AL8 to AL10, AL12, AL207 to AL233), all RED.
+- **2026-12-29 — IF-4: gcc does not look at the layout of a generated file** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`).
+  A pragma had turned off the message of `-Wmisleading-indentation`, and gcc 13 looked for one all the same: the 55,833
+  lines of C for TS 37.473 took its front end 28 s of a processor with the pragma, 22 s without it, and 0.2 s where the
+  option was off. gcc takes a file with a line directive for generated, and does not look at it: 0.2 s. So the file begins
+  with one, which gives the next line the number that it has. The 26 MB of C for TS 38.331 take 4 s. The test holds the
+  time now, and not the silence alone. `cgen-3gpp.json` (CG20 to CG22), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an alternative that a later version added to a CHOICE**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der,schema}.py`, `test_asn1_cgen_later.py`,
+  `tools/asn1/codecs.py`).
+  - The option that gives an item a value gives one to an alternative: `later_` in the union, with the tag or the index
+    that tells it, its octets, and the number of the syntax that they came in. PER, COER and DER send it on in that
+    syntax alone, `encode_basic` what a canonical decoder read too, and DER what BER sent where that is DER. An index has
+    64 bits there. The number of a tag has the 32 that every rail reads.
+  - The C's encoder refuses what the oracle's does: one that this version has a name for, an empty open type in PER,
+    octets with another tag than the one that tells them, and one that a decoder would take for another component of its
+    place (X.680 52.7, 25.6, 27.3, 29.3). There a tag that no component has is the untagged CHOICE's, in COER and DER.
+    Two alternatives are equal by what tells them, their octets, and the variant of their syntax.
+  - `tools/asn1/codecs.py` generates its C with the option, so 3GPP's protocols are held to what the oracle sends on of
+    their next versions. Of the 2575 CHOICEs of the 24 protocols 573 have a marker and 325 grow, most of them from 8, 24
+    or 32 octets to 40. The structs of all 21436 types are 1.3 % larger together, the largest, one of TS
+    38.331, 41168 octets for 41000, and the C is 8.8 % longer. Without the option nothing changes.
+  - The harness gives an encoder every room up to the one that it needs: it answers `E_SPACE` to each that is too small,
+    and writes nothing past it.
+  - **Faults.** `asn1-cgen-later.json` (VC25 to VC72) and `asn1-codecs.json` (TC46 to TC52); in `asn1-later.json`,
+    `asn1-x696.json`, `per-presence.json` and `telecom.json` the rows of the C that moved are anchored anew. All RED.
+- **2026-12-29 — IF-4: OER's encoder refuses by name what another syntax sent of an untagged CHOICE's later version**
+  (`bcir/asn1/oer.py`; `test_asn1_later_versions.py`).
+  - Before a CHOICE OER has the tag that what is in it begins with (X.696 20.1 NOTE 3). Of an alternative that a later
+    version added that is its key, and the encoder took the key for a tag before anything had asked whether OER sent it:
+    PER's index 0 in `CHOICE { c CHOICE { a [0] NULL, ... }, b [1] NULL }` raised an `AttributeError`.
+  - **Faults.** `asn1-later.json` (LV100), RED.
+- **2026-12-29 — IF-5: the generated C has a value for an item that a later version added to an ENUMERATED**
+  (`cgen.generate(..., later=True)`; `bcir/asn1/{cgen,cgen_der}.py`, `test_asn1_cgen_later.py`).
+  - X.680 6 lets no decoder signal an error at one, and lets a relay send it on in the transfer syntax that it came in.
+    COER, BER and DER send the number of an item, which C has. PER sends its index among the additions (X.691 14.3), and
+    C answered `E_LIMIT`. With the option one of the last 65536 numbers of the C type stands for it, 16384 for each of
+    PER's four syntaxes, and an encoder of another syntax answers `E_VALUE`. Without it the C is what it was.
+  - What a basic decoder read is not known to be canonical, so the canonical encoder refuses it, as the oracle does.
+    With `basic` there is `<rule>_encode_basic_<T>` beside it, one writer told which it is, and the same for what a BIT
+    STRING contains. All else both write alike.
+  - An index past 16383 is `E_LIMIT`, and so is an item to which COER, BER or DER gives one of those numbers. A type
+    that has such an item itself is refused where its C is generated.
+  - The harness (`asn1_c_codecs.py`) can have any rule write what another has read. The C is the oracle's twin over
+    random types in two versions, over octets by hand on both sides of each bound, and over what a caller puts in the
+    struct, compiled by gcc and by clang without a warning.
+  - **Faults.** `asn1-cgen-later.json` (VC1 to VC24), and TC-34 of `telecom.json`, LV40 and LV46 of `asn1-later.json`
+    anchored anew, all RED. LV40 had been caught by a table whose key is an ENUMERATED, of which C opens no type. The
+    test has one whose key is an INTEGER now.
+- **2026-12-29 — IF-5: the generated C has room for every number of an ENUMERATED, and a component may be called `r`**
+  (`bcir/asn1/cgen.py`; `test_asn1_cgen_forms.py`, `test_asn1_cgen_names.py`).
+  - The C type of an ENUMERATED is chosen by the numbers of its additions too. By the root's alone it was `uint32_t` for
+    `ENUMERATED { a, ..., b(-1) }`: PER's decoder gave 4294967295 for `b`, COER's encoder sent that, and the decoders of
+    COER and DER answered `E_LIMIT` to -1. Every other type keeps its C type. An item past 64 bits, whose C did not
+    compile, is refused by name where the C is generated.
+  - A codec whose components are all read and written by codecs of their own does not use its cursor, `r` or `w`, and
+    tells the compiler so, where a component has that name too: the C of `SEQUENCE { r SEQUENCE { b BOOLEAN } }` was
+    refused by a compiler to which a warning is an error.
+  - **Faults.** `cgen-forms.json` (CF37, CF38) and `cgen-names.json` (NM13, NM14), all RED.
+- **2026-12-29 — IF-19, IF-21, IF-22: CMS and S/MIME held to what RFC 5652, 8551 and 8550 require of who reads a message**
+  (`bcir/crypto/{policy,provider,vectors}.py`, `bcir/hosted/crypto/openssl.py`, `bcir/cms/{signed,enveloped,recipients,
+  compressed,keys}.py`, `bcir/smime/{mime,smime}.py`, `bcir/pkix/x509.py`; `test_cms.py`, `test_cms_recipients.py`,
+  `test_smime.py`, `test_crypto.py`).
+  - What was there went by what OpenSSL's `cms` writes unasked. Read paragraph by paragraph, the RFCs' MUSTs wanted more.
+  - **Recipients.** Key agreement on P-256, P-384 and X25519 (RFC 5753, 8418): the sender's key is a fresh one in the message, or
+    that of a certificate (RFC 6278); X9.63's function or HKDF derives from the shared secret the key that AES key wrap opens.
+    RSAES-PKCS1-v1_5, which RFC 8551 2.3 has a reader take still, goes only where a policy names it, and a key that does not
+    open there is answered with a random one (RFC 3218 2.3.2). A RecipientInfo of a later version or kind is passed over, and
+    each way to name a recipient is known.
+  - **Content.** ChaCha20-Poly1305 (RFC 8103); AES-GCM with tags of 12 to 16 octets, of which RFC 5084 recommends the shortest and
+    the reader took the longest alone; content of other types, whose type is authenticated (RFC 5083 2.1); CompressedData
+    (RFC 3274), one whole stream that inflates to the bound of a message at the most.
+  - **Signers.** Any certificate that had the signer's name and serial number was good for a signature. Its key usage is
+    looked at now, its extended key usage and that of its issuers where the caller says for what (RFC 8550 4.4.2, 4.4.4),
+    the attribute that names it (RFC 2634, 5035), each certificate that an identifier fits, up to 16, and the CRLs that the
+    message or the caller brings. An attribute that has to be signed is not taken where it is not, and the digest is the
+    one that the signature's algorithm has. The writer signs with RSASSA-PSS too. It gave a signing time after 2049 two
+    digits, which say another century.
+  - **S/MIME.** A reader passes over an `smime-type` and a `micalg` that it does not know (RFC 8551 3.2.2, 3.5.3.2) instead of refusing
+    the message, reads certificates alone, compressed content and S/MIME within S/MIME (16 layers), tells what authenticates
+    each layer, and holds From and Sender to the addresses of the signer's certificate, internationalized ones (RFC 8398)
+    among them. A body in `binary` was given line ends on its way in. The writer makes the canonical form, and says what
+    the parts need of a transport.
+  - **Errors and work.** Messages, certificates, CRLs and key packages with a few octets changed made the readers end in the
+    errors of other modules; 20,000 of them end in the readers' own now. An entity has 2^14 parts and a field of addresses
+    2^16 characters at the most.
+  - **Held to.** Bouncy Castle 1.87 (outside of the repository): it reads 140 messages made here, and 91 of its own are read here,
+    over each recipient, scheme, digest, wrap and cipher; eight stand in `cms_vectors.py` beside one of OpenSSL's.
+    OpenSSL 3.0.13 and 3.6.5 in `tools/cms/interop.py` and `tools/smime/interop.py`. 28,393 vectors of Wycheproof and ACVP, those of
+    X9.63's function, RSAES-PKCS1-v1_5 and tags cut short among them.
+  - **Refused by name:** password recipients, triple DES, AES-CCM, SHA-1 and SHA-224 in a derivation, compressed points, id-ecDH and
+    id-ecMQV keys. Not done: a countersignature is not verified; the writer names a signer by its issuer and serial number and
+    writes no SMIMECapabilities; `application/octet-stream` with a file name (RFC 8551 3.10) is no S/MIME here, since 3.2.1 has nobody
+    rely on the name; S/MIME in a part of a multipart/mixed or in a message/rfc822 is not looked for.
+  - **Faults.** `cms-recipients.json` (77, new); `cms.json` (CM-19 to CM-81, thirteen re-anchored, three moved), `smime.json` (SM-22 to
+    SM-96, seven re-anchored), `crypto.json` (CF-45 to CF-79, three re-anchored), `tls.json` (TL-76, TL-77) and
+    `reading-in-proportion.json` (RP-28 to RP-34), all RED.
+- **2026-12-29 — IF-4, IF-7: X.692 has a codec made of its own text, which writes and reads** (`bcir/asn1/ecn_{notation,
+  defined,generated,structure,spec,plan,codec,builtin,mappings,transforms}.py`, `cer.py`, `ecn_bcir.py`; `test_asn1_x692.py`,
+  `_bits`, `_random` and `_sets` beside it, `test_asn1_ecn_checksum.py`).
+  - The rail of before writes what a set of encoding objects says and reads nothing, and has of the notation what its own
+    modules needed. This one was made from the Recommendation of 02/2021, clause after clause: the notation of clauses 7 to 20
+    with Annexes A to C, the structures that types and renames clauses generate (11, 15), the properties of 21 to 23 and 25,
+    the options of 17.7, the value mappings of 19, the transforms of 24 both ways, and the seven built-in sets, for which CER
+    is written and read as well (X.690 9). LangRef §17.4 says what a value is there, what it costs, and what is refused.
+    The other rail stays until the packet codecs, the generated C and R25 have moved.
+  - **How it is held.** Each clause has rows: a specification, values, and their bits worked out by hand; bits that no encoder
+    writes and a decoder takes; and what is refused, in which words. Specifications are drawn at random, with a peer that
+    works the bits out from the clauses by itself. Each built-in set is held to the rails of X.690 and X.691, as one and part
+    by part. And every encoding is read again with a bit turned over, cut short, and longer.
+  - **BCIR's checksum** has the form that the tables of ACPI and SMBIOS have, the octet that makes all of them sum to zero,
+    beside RFC 1071's and CRC-32. This codec sets and checks all three.
+  - **Where it met what the other rails had learned meanwhile.** An open type's type is told by a type constraint too (X.680
+    51.6), and each way in which it is told may have an encoding of its own (X.692 13.2.10.2). PER, DER and CER keep what a
+    later version added, within a specification as without one. CER orders a SET, and holds one to its order, where there is a
+    component that this version does not know (X.690 9.3). Octets of BER whose type a constraint told stood as they were in an
+    open type of PER within a specification: wrong bits, and no error. They are the value's encoding by PER now. And the
+    encoder of DER refuses a CHOICE given by a name that is no text, where it had failed with Python's own error.
+  - **A second reading.** The clauses were gone through once more against the code, each finding worked out by hand, and
+    sixteen places were wrong. In three the bits meant something else to the decoder, or two spellings of one specification
+    had two encodings: a string of a fixed size in a space with padding, an alternative whose handle stands behind a
+    pointer, a pointer's field that has a tag. Six refused what is legal, six took what is none, and one ended in Python's
+    own error. They are repaired with what is like them elsewhere, and the peer draws such specifications now: it finds the
+    first of them within sixty. Where the text has two readings, the modules say which of them they have.
+  - **Faults.** `asn1-x692.json`, `asn1-x692-codec.json`, `asn1-x692-sets.json` and `asn1-ecn-checksum.json`, all RED.
+- **2026-12-29 — IF-4: a generated file asks gcc nothing of its layout** (`bcir/asn1/cgen.py`; `test_asn1_cgen.py`). gcc 13
+  looks for `-Wmisleading-indentation`, which `-Wall` has, in time that grows with the square of a file's lines. The 55,830
+  lines for one protocol of 3GPP took it 32.8 s, and 13.3 s without; the largest of them took it over half an hour, and clang
+  four minutes. The file turns that one warning off, for gcc alone: clang still looks. (That took the message and not the
+  time, which the entry above on gcc repairs.) `cgen-3gpp.json` has two rows on it.
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by XER, JER and
+  GSER** (`bcir/asn1/{schema,xer,jer,gser,jer_plan}.py`; `test_asn1_later_versions.py`, the peers of XER and JER).
+  - The rules of text have the `schema.Later` that the binary rules have. Its key is the name, and beside it is the
+    element of XER, or the text of the value in JER and GSER, which the rule that read it writes again (X.680 6). XER
+    had given such a part as two plain strings that no encoder took, and JER and GSER had refused it. An encoder holds
+    what it is given to one element, one JSON value or one GSER value.
+  - A value that a text rule has read holds DER's octets of an open type and of what a string contains, and DER has none
+    of a part that XER, JER or GSER had no type for. There it holds the value itself, `Contained`, and the rule writes
+    it again. XER had refused that. It is as an encoder takes it, without the `.resolved` beside each part of it: with
+    that a value would hold what is in n open types, one in another, 2^n times. BASIC-XER writes as digits the open type
+    in which DER read such a part (X.693 8.5), and so does `transcode`; whatever else would take it to another syntax is
+    refused by name.
+  - Nothing names the alternative of JER's UNWRAPPED choice. One value of each JSON kind can be of an alternative here,
+    in a later version too (X.697 19.2.2), and an object is told by its members' names where 19.2.3 has it so.
+  - JER's descriptor says of an ENUMERATED whether a later version may add to it (its version is 4), for the peer that
+    has nothing else reads what one adds.
+  - The two peers, written from the clauses alone, relay such parts over random types in two versions and refuse what is
+    near to one as the rails do. pycrate 0.8.1 reads each JER text of the rows by the earlier version and writes it
+    again, but for an item, and OTP 25 reads the items. GSER has the rows and the grammar of RFC 3641 alone.
+  - **Faults.** `asn1-later.json` (LV53 to LV99), `asn1-x697.json` (JR-142 to JR-148), `asn1-x697-plan.json` (JP-43,
+    JP-44), and those that were anchored anew, all RED. XR-160 and XR-161 of `asn1-x693.json` were of the refusal, and
+    went with it. Every row of the other tables on these rails was looked at too. No test failed for five of them
+    (IF4-A1 and IF4-A3 of `if4.json`, MD-3 of `asn1-one-message.json`, TV-60 of `asn1-x682-values.json`, OE-3 of
+    `asn1-x696.json`), and one, PR-18 of `asn1-proportion.json`, failed by a name that the code does not have. The tests
+    have the values that show the first four, the other two are written anew, and all six are RED.
+- **2026-12-28 — IF-4: what a later version added to a CHOICE or an ENUMERATED is told, and sent on, by PER, OER and
+  BER** (`bcir/asn1/{schema,per,oer,admit}.py`; `test_asn1_later_versions.py`, `tools/asn1/codecs.py`).
+  - X.680 6 lets no decoder signal an error at an alternative or an item of a later version, and lets a relay send it on
+    in the transfer syntax that it came in, so that one that does not know it loses nothing between two that do (7.1).
+    The oracle refused such a value. It has a `schema.Later` in it now: what tells the addition in the encoding, and of
+    an alternative the octets that it came in. What a canonical rule had, the basic one of its variant writes too, and
+    not the other way about. DER writes what BER had, for it holds that to what the octets show.
+  - In BER a tag that no component has is that of the one untagged CHOICE there which a later version may add to. X.680
+    25.6, 25.7, 25.15, 27.3, 29.3 and 52.7 leave it no other place, and an encoder writes none where a reader would take
+    it for another component. A type is asked for that where a tag has no name here and nowhere else, because the front
+    end writes values beside types that it has not read yet.
+  - The octets of the tests are worked by hand, and pycrate and Erlang/OTP have the same of them. Over random types in
+    two versions, and over the 24 protocols of 3GPP that the generated C is held to, each with one part more wherever a
+    type may have one, a value of the later version comes back as it was sent. Of the protocols these are 43,284 values,
+    3,918 of them with an alternative or an item that this version has no name for.
+  - `as_contained` and `transcode` ended in an AttributeError at such an alternative beside strings that contain values,
+    which XER had one for already.
+  - CMS took whoever was not named by issuer and serial number for one named by a key identifier. A signer or a
+    recipient that a later version names is not found.
+  - The generated C has no value for one, and its answer stays `E_LIMIT`.
+  - **Faults.** `asn1-later.json` (52), `asn1-codecs.json` (TC36 to TC45), `cms.json` (CM-17, CM-18, CE-4), and those that
+    were anchored anew, all RED.
+- **2026-12-28 — IF-4: an open type that is all of an untagged CHOICE is read where the CHOICE is**
+  (`bcir/asn1/schema.py`; `test_asn1_x682_codecs.py`).
+  - An untagged open type may be the one alternative of a CHOICE (X.681 14.2 b), and as a component such a CHOICE begins
+    with any tag. The decoders of DER and BER found none for it and refused what the encoder had written, as
+    `3006020101020105` of `SEQUENCE { a INTEGER, b CHOICE { x K.&T } }`. PER refused the type, since it asked for the
+    place among the tags of an alternative that is alone.
+  - **Faults.** `asn1-x682-values.json` (TV-103, TV-104), all RED.
+- **2026-12-28 — IF-4: BASIC-PER writes again what it has read beside an addition that is absent**
+  (`bcir/asn1/schema.py`; `test_asn1_per_basic.py`, `test_asn1_oer.py`).
+  - Where a mandatory addition is absent, so are those after it, and with that of a version bracket the bracket (X.680
+    25.13, 25.15). A decoder gives those of them that have a DEFAULT that value all the same. BASIC-PER, whose sender may
+    write a DEFAULT, wrote them as if they were there. `{a 5, m {}}` of `SEQUENCE { a INTEGER, ..., [[ i INTEGER,
+    m SET OF INTEGER DEFAULT {} ]] }`, which it reads from `008280`, was refused with "missing component 'i'", and
+    without the bracket it became `808281404000`, an encoding of no version.
+  - `additions_violation` names each of them to the encoder now, whether it has the DEFAULT itself or an equal value.
+  - Row BK7 of `asn1-ext.json` found nothing any more since CXER leaves such a member out (`e7519541`): what its test
+    read back had none. The test has a value with one now, for each encoder and for each decoder that may be sent one.
+  - **Faults.** `default-once.json` (DO8), `asn1-ext.json` (BK7), `asn1-extension-additions.json` (EA-4), all RED.
+- **2026-12-28 — IF-15: CDDL by RFC 8610 and RFC 9682, its regular expressions by XML Schema, and when two CBOR items
+  are one** (`bcir/formats/{cddl,cbor,xsd_regex}.py`; `test_cddl.py` over `cddl_rules.py` and `cddl_reference.py`,
+  `test_cbor.py`, `test_xsd_regex.py`; the ABNF corpus).
+  - The entry of 2026-12-12 has two decisions that the RFC does not bear out. It read the syntax for every derivation that
+    Appendix B's ABNF has, and it matched arrays "with backtracking". Appendix A of RFC 8610, which is normative, says how
+    CDDL matches: of a choice the first alternative that matches is taken, an occurrence takes all that it can, and
+    nothing is given back. `[* int, int]` matches no array. The syntax itself may be read so too.
+  - RFC 9682 (2024) has since replaced Appendix B. The reader has its grammar: `\u{…}` escapes, no surrogates and no
+    U+007F to U+009F in strings and comments, a type as the number of a tag and of a simple value. A name,
+    a number and an occurrence are read whole, so `tstr.size 4` needs a blank before its operator now. The old reader
+    kept each end that a rule can have at each place: 6 kB of `[* (1 / 2 / … / 1200)]` took it a minute and 1.3 GB. The new
+    one takes 21 ms for 8,000 alternatives. A reader of the RFC's own ABNF (`rfc9682` joins the vendored corpus), taken
+    as a grammar of first matches, has the same language.
+  - The validator, clause by clause: a member of a map is "picked out of the entire map" (3.5.3), so the verdict does not
+    depend on the order of the members; a cut, which `:` implies, holds every member with its key (3.5.4); `.default`
+    implies `.ne`; `.eq` compares numbers by value; `.bits` counts from the least significant bit; a control is refused where
+    its target or its controller is of no type that it is defined for; a range joins two integers or two floats; sockets,
+    generics, unwrapping, `#m.ai` and the names of Appendix D as the RFC has them. A type or a group that leads back to
+    itself with nothing taken in between ends. The work of a match is bounded, and a schema with an endless one is refused.
+  - `.regexp` was Python's `re` under another name. XML Schema's expressions (part 2, Appendix F) match a whole string,
+    have no anchors, take classes out of classes and know the general categories. `xsd_regex.py` reads them and runs them
+    without going back, in work that grows with the string.
+  - CBOR: two keys are one when their items are (RFC 8949 5.6.1), whatever octets they came in: `1` in one octet and in
+    two, a map with its members in another order, a bignum of a small number. The writer refuses two equal keys as well,
+    and a tag around what its definition does not have, which it wrote and did not read. `decode_sequence` reads RFC 8742's
+    sequences. The reader of the diagnostic notation ended in Python's own errors on long numbers and deep brackets.
+  - **Faults.** `cddl.json` (81), `cbor.json` (37) and `xsd-regex.json` (30), all RED.
+- **2026-12-28 — IF-4, IF-11 to IF-25: a reader's work is in proportion to its message, a refusal is short, and a writer
+  holds a value to its type** (`bcir/refusals.py`, `bcir/asn1/`, `bcir/formats/`, `bcir/net/`, `bcir/pkix/`, `bcir/cms/`,
+  `bcir/smime/`, `bcir/contract/`, `bcir/frontends/{abnf,asn1,csn1}/`, `runtime/cpp/bcir_asn1_{lower.cpp,parse.hpp,values.hpp}`;
+  `test_reading_in_proportion.py`, `test_refusals.py`, `test_pkix.py`, `test_cms.py`, `test_asn1_dialect.py`).
+  - **Work.** Each reader was given messages of 125 to 8,000 parts and the growth of its time taken. Repaired:
+    - HTTP. RFC 9110's `field-value` derives one value in very many ways, and IF-12's recognizer, which charts them all,
+      spent the cube of the value's length on it: 250 characters took 2.7 s, and a value of 5,000 digits was refused once
+      the recognizer's budget had ended. The lines are held to the same rules by the automata that ABNF-8 makes of them.
+    - The valid-policy tree of a certificate path (RFC 5280 6.1) doubled with every certificate that maps two policies to
+      both. It is RFC 9618's graph now, in which a policy is one node at each depth. `Result.policies` is the
+      user-constrained policy set, by the names that the first certificate of the path has.
+    - CMS digested the content again for every signer, and looked through every certificate for each.
+    - The square of the message: the names of a JSON object, folded header lines and parameters in MIME, enumerations and
+      unions in XDR, enumerations and choices in contracts, closed enumerations and escapes in Protocol Buffers, long arcs
+      of an object identifier, PEM texts, CSN.1 texts, and texts with an open block. The cube of the blanks: CSN.1's
+      `val( … )`.
+    - Definitions, where a type has another twice, that one a third twice, and so on. An XDR schema of 40 such structures kept
+      the reader of an array going for ever on a message of four octets, and two contracts of 40 such records could not be
+      compared. Each type is looked into once now, a value of no octets counts in an XDR message, and a comparison makes a
+      witness only where there is something to show, no larger than shows it. The square of the definitions: a contract
+      whose types stand above those that they have, and ABNF's rules.
+  - **XDR.** The RFC's own example of a union that switches on `TRUE` and `FALSE` was refused, and so was a `void;` in a
+    structure, which its syntax has (RFC 4506 4.4, 4.19, 6.3).
+  - **Refusals.** A refusal repeated the whole of what it refused, up to ten times its size, and one that showed a number of
+    more than 4,300 digits ended in Python's own error. The errors of every reader outside of ASN.1 are one class now
+    (`refusals.Refusal`), which holds a text of 400 characters; ASN.1's rules show 80 characters of a value, on both front
+    ends in the same words. XML, contracts, XDR, `.proto` files, CSN.1, certificates and DNS names had texts that ended in
+    Python's own errors: numbers of many digits, deep brackets, characters outside of ASCII, half of a surrogate pair. So had
+    a CSN.1 message with a list of more than some 150 items that is written by recursion.
+  - **Writers.** Each was given values of every other kind. The writer of Protocol Buffers wrote the low bits of a number
+    that its field has no room for: 2^40 in an `int32` was 0. The front half of the plan-driven writer wrote 1.5 as an
+    INTEGER 1, 5 as five octets, whatever there was as TRUE, an empty SEQUENCE for what was none, and left a misspelt
+    component out without a word. A caller of HTTP's could give a length that was not the body's, two of them, or one beside
+    a transfer coding (RFC 9112 6.2), so that two readers part one stream in two ways. A line end in the value of a MIME field
+    began a field of its own. The packet layers padded an address of too few octets with zeros, and wrote lengths that
+    contradict what they hold. An XML tree that holds itself was written without end. XDR, MessagePack, SDXF, JSON, XML and
+    DNS ended in Python's errors. All refuse by name now, and what a reader of ours refuses in HTTP's framing, in a DNS
+    message or in a packet's lengths is not written either.
+  - **Object identifiers.** An arc is at most 2^128 on every rule and in the notation, when it is written and when it is
+    read. Longer ones were written and then not read.
+  - **CMS.** The key identifier of a signer (tag `[0]`) was read as its signed attributes, so no message signed so was ever
+    found valid. `tools/cms/interop.py` has OpenSSL sign with `-keyid`, without attributes and with two signers now, and
+    encrypt to key identifiers.
+  - **PEM.** `pkix/pem.py` reads the blocks as RFC 7468 has them. The three readers in its place found a boundary in the
+    middle of a line and took a label for another.
+  - **The dialect.** The reader of `bcir.asn1`'s assembly passed over what it did not know, although its comment said that it
+    refuses it: an attribute misspelt was an attribute absent. It reads the text by position now, holds the attributes and
+    the keywords to those that the TableGen files declare, and refuses the rest by name. The writer quotes what has to be
+    quoted. MLIR's own `bcir-opt` (23.1.7) reads 400 random modules that it writes, and prints modules that are read back
+    as the same.
+  - **Faults.** `refusals.json` (116), `reading-in-proportion.json` (27) and `asn1-dialect.json` (51), all new;
+    `pkix.json` (PP-14, PP-32 to PP-42, PS-6 to PS-14), `cms.json` (CM-12 to CM-16), `csn1.json` (CS-N1 to CS-N12),
+    `http.json` (HT-37, HT-39 to HT-49), `net.json` (NT-31 to NT-50, ND-27 to ND-34), `smime.json` (SM-19 to SM-21),
+    `xml10.json` (XML-39 to XML-48), `xdr.json` (XDR-L12 to XDR-L16, XDR-C20 to XDR-C23), `contract.json` (C-26 to C-36),
+    `abnf.json` (ABNF1-U1 to ABNF1-U4), `protobuf.json` (PB-C28), `if4.json` (IF4-V15 to IF4-V17), `asn1-x680.json` (X6-79,
+    X6-80) and `cpp-asn1-lower.json` (AL198 to AL206), all RED.
+- **2026-12-28 — IF-4: no compiler warns of a number that the generated C holds to its type** (`bcir/asn1/cgen.py`;
+  `test_asn1_per_roots.py`). An INTEGER whose root ends where its C type does was compared with that end, which `gcc -Wextra`
+  says is always false and Clang says nothing of. The comparison is left out. All of the generated C's tests pass under
+  both compilers. **Faults.** `per-roots.json` (RO23), RED.
+- **2026-12-28 — IF-4: a rule holds a value to what it sees of a constraint, when it writes and when it reads**
+  (`bcir/asn1/{constraints,oer,jer,xer,emit,admit}.py`, `runtime/c/bcir_emit.c`; `test_asn1_seen_constraints.py`,
+  `test_asn1_oer_sizes.py`, `test_asn1_if4.py`, `test_asn1_x693.py`, `asn1_x697_rows.py`).
+  - Three rules wrote values that their own readers refuse or take for others. OER wrote a BIT STRING outside of its
+    SIZE and did not read it, and it wrote and read an OCTET STRING or a string of characters outside of theirs. The
+    plan-driven emitter and its C twin did the same but for a SIZE of one number, and so did JER with a BIT STRING.
+    XER wrote a base-10 number for a REAL of base 2 alone. Its text does not say the base, so it is read as the
+    base-2 value nearest to it, or refused. The generated C held all of these.
+  - Each rule now holds a value to what it sees of the constraint, both ways. LangRef 17.2 has the table of what each
+    sees. What it does not see stays the checker's: OER writes a list of any number of elements.
+  - `test_asn1_seen_constraints.py` asks each rule of values outside of 34 constraints, and asks of random values that a
+    rule reads whatever it writes and writes whatever the checker admits.
+  - Where a verdict turns on an element that is not evaluated, a PATTERN say, the checker named it with "only if it
+    admits it". Behind EXCEPT the reverse holds. It now says what the verdict turns on.
+  - `test_asn1_worked_example.py` has one record in every encoding, each field worked out by hand from the clauses, on the
+    oracle and in the generated C. Erlang/OTP's compiler has the same octets for DER and both variants of PER. The
+    examples that X.690, X.691, X.693, X.696 and X.697 end with cannot be in the tree. They were run outside of it, 250
+    checks, and all of them hold.
+  - The tests of the front ends on both rails also have numbers of 4,096 characters and more, and the DEFAULT of an open
+    type whose order or tag only its DER shows: a SET with an untagged CHOICE, and a SET OF.
+  - **Faults.** `oer-sizes.json` (OS15 to OS22), `asn1-seen-constraints.json` (10), `asn1-x697.json` (JR-140, JR-141),
+    `asn1-x697-plan.json` (JP-42), `asn1-x693.json` (XR-176 to XR-178), `if4.json` (IF4-V8 to IF4-V14), `if3.json`
+    (IF3-X1 to IF3-X8, without an X4), `asn1-expansion.json` (EX-98 to EX-100), `cpp-asn1-expansion.json` (CEX-229 to CEX-231) and
+    `cpp-asn1-lower.json` (AL195 to AL197), all RED.
+- **2026-12-28 — IF-4: each version of a type writes named bits in JSON as the others do**
+  (`bcir/asn1/{constraints,schema,jer,jer_plan}.py`; `asn1_x697_rows.py`, `test_asn1_x697.py`).
+  - CANONICAL-JER had named bits in the sizes that PER has of them. Of a SIZE with a marker those are the additions too,
+    which differ from version to version. So the value `{e}`, bit 4, of a type with `SIZE (2..4, ...)` was five bits and
+    in the version with `SIZE (2..4, ..., 9)` nine, and the decoder of each refused the text of the other.
+  - CANONICAL-PER has to do so, and its decoder takes what some version sends. CANONICAL-JER is BCIR's own profile, and
+    JER sees no SIZE with a marker (X.697 7.2.2 g). So the value has the fewest bits that hold it and that the
+    constraints which JER sees allow: five here, by both versions. Where no SIZE has a marker nothing changes.
+  - The descriptor of a JSON plan has the same sizes (`named=`).
+  - **Faults.** `asn1-x697.json` (JR-137 to JR-139) and `asn1-x697-plan.json` (JP-41), all RED.
+- **2026-12-28 — IF-4, IF-6: a certificate is for one schema** (`bcir/asn1/{identity,certified,realization,schema,xer}.py`;
+  `test_certificate_identity.py`).
+  - A certificate says for which schema a rule was chosen, and the record of a generated codec for which one the codec is.
+    Both had a digest of the type's `repr`. That says nothing of the names of numbers and bits, and it names what leads
+    back to a type and does not show it. So a certificate for `SEQUENCE { i INTEGER, n T OPTIONAL }`, which is `T`,
+    held for the type whose `n` is `T (WITH COMPONENTS {..., n ABSENT})` too. And one type had several digests, by the
+    order of its module's lines, for `repr` shows where they enter a circle.
+  - `identity.schema_identity` is one digest for all types that are one and have the same encoding instructions, and
+    another for every other type. A type that leads to no circle has the digest of what it is and of its parts' digests.
+    The parts of a circle are sorted by what they lead to until no sort is split any more, which takes time in proportion
+    to what there is: 0.6 s for the largest message of TS 38.331, with 31,652 parts.
+  - `REALIZATION_VERSION` is 2. A record with a digest of the old kind is refused by its version.
+  - Beside it: a list that gives its items a name was compared by the type reference of the items too, which XER does not
+    show then. `schema.item_identifier` says it once for XER and for the comparison.
+  - **Faults.** `certificate-identity.json` (20) and `asn1-told-types.json` (TY-38), all RED.
+- **2026-12-28 — IF-4, PORT-9: a type constraint tells an open type its type, and what makes two types one**
+  (`bcir/asn1/{schema,constraints,admit,generate,jer,xer,gser,cgen}.py`, `bcir/frontends/asn1/{lower,corpus}.py`,
+  `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp}`; `test_asn1_x682_codecs.py`, `test_asn1_x682_values.py`).
+  - `C.&Type (INTEGER)` restricts an open type to the values of INTEGER (X.680 51.6), and no codec asked it. Each rule
+    refused a value given as such, JER and GSER had no text for one at all, CXER none and BASIC-XER only digits, a
+    transcoder left the octets of the rule it read, and GSER's derived grammar said that no value is ever written. The
+    type of the selected row goes first; where a table tells none, the constraint does, if every value under it is of
+    one type. No type of the 185 modules that compile has such a constraint on an open type.
+  - Two objects that a value selects may have the same type. It was the same if Python found it equal, and that was wrong
+    both ways. A type that several objects have with other encoding instructions was written in the form of the first, so
+    a value had the JSON `"0102"` or `"AQI="` by the order of the objects; it is refused by name now (X.697 13.3.3). And
+    a type that leads back to itself, written in two objects, or a named type and the same written in place, counted as
+    two, so that nothing told the open type its type; so did a list or a string of one module and the same of another.
+    `schema.one_type` compares what types are made of (`made_of`), a component's tag as one over those of its type.
+  - The checker refused octets of OER and PER that a decoder had read, where a row's type and the constraint's have other
+    octets (`INTEGER (0..7)` and `INTEGER`), and took an OCTET STRING for an open type and a SET OF for a SEQUENCE OF,
+    which look alike in Python. Of which type a value is, it asks the tags of its DER.
+  - `OfType.reference` has the type reference that a type constraint names, on both front ends: the element's name in XER
+    (X.681 14.12). The inventory has it too, for `(N)` and `(N (CONSTRAINED BY {}))` read alike.
+  - The comparison is asked while the front end has the DER of a DEFAULT made too, when a type may not be there yet: it
+    tells nothing then. A first form of this slice made a legal module depend on the order of its lines there.
+  - **Faults.** `asn1-told-types.json` (37), all RED.
+- **2026-12-28 — IF-4, PORT-9: a chain of definitions is followed to its end, however long it is**
+  (`bcir/asn1/{schema,oer}.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`;
+  `asn1_order_gen.py`, `test_asn1_recursion.py`, `test_asn1_x696.py`).
+  - What follows references has to end where they lead in a circle, and each such loop ended after 64 steps instead. So a
+    type that leads back to itself through 64 constraints in a row was read in one order of the module and refused in
+    another, "a tag over A0 was decided IMPLICIT before A0 was built"; a DEFAULT whose type stands behind as many ended
+    in an AttributeError; and 64 names in front of a template's instance were taken for 64 instances. `schema.Way`, and
+    its twin in C++, ends a way at a type or where it comes back to a place where it has been, in at most three times
+    as many steps as there are places.
+  - OER looked for the tag of an untagged CHOICE 64 deep, so a value in 65 of them, each in the next, was refused, which
+    every other binary rule writes and reads. A value that nests too deep for the interpreter is refused as one, as
+    everywhere.
+  - `asn1_order_gen.LONG_WAYS` has five types of this kind, each with a chain of 2 and of 70 definitions, read in four orders
+    and by both front ends.
+  - **Faults.** `asn1-order.json` (OR-163 to OR-171), `asn1-x696.json` (OQ-1), `cpp-asn1-lower.json` (OC-55 to OC-58),
+    all RED.
+
+- **2026-12-28 — IF-4: the generated C has DURATION, and with it each type of X.680 but TIME**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_cgen_duration.py`).
+  - A struct says which elements there are, their numbers, and how many digits a fraction has and which. One value has
+    one encoding: a zero element that is not the last is written by no rule, and read by none but BER, whose other
+    notations are read as well, a comma for the stop among them. Two structs are one value where they have one encoding,
+    which a DEFAULT asks too. What X.680 38.4.4 has not is refused both ways: weeks beside another element, no element,
+    a fraction of more digits than it says.
+  - The numbers of the C end at 2^63 - 1 by every rule, and a notation at 4,300 characters, as on the oracle. Past
+    either the status is `P_E_LIMIT`.
+  - That a DURATION is at its DEFAULT in each of its notations, `P0Y1M` where that is `P1M`, is asked of every rule that
+    leaves a DEFAULT out, for a component of the root and for an addition (`bcir/tests/test_asn1_one_value.py`).
+  - **Faults.** `cgen-duration.json` (26), `one-value.json` SA32, all RED.
+
+- **2026-12-28 — IF-4: the generated C has DATE, TIME-OF-DAY and DATE-TIME** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_times.py`).
+  - Each is a struct of its numbers. PER and OER send them as the small numbers of X.691 32.2 to 32.4 and X.696 29.2 and
+    29.3, a year in the one alternative that has it, and X.690 as digits. The types that stand in the place of a time
+    are those of the oracle (`per_time.py`, `oer_time.py`), and the code for their numbers is that of any INTEGER.
+  - The numbers are held to the calendar, whose years are 1582 to 9999, and to the clock, on the way out and on the way
+    in. The rows of the tests have years at both ends of each alternative, the last day of each month in leap years and
+    in others, 24:00:00 and a 60th second, with octets and fields worked out by hand.
+  - **Faults.** `cgen-times.json` (31), all RED.
+
+- **2026-12-28 — IF-4: the generated C has OID-IRI and RELATIVE-OID-IRI** (`bcir/asn1/{cgen,cgen_der}.py`,
+  `bcir/tests/test_asn1_cgen_iri.py`).
+  - Every rule sends the text in UTF-8 behind a length (X.690 8.21, 8.22, X.691 26, 27, X.696 23, 24), and the C has it
+    as it has the contents octets of an OBJECT IDENTIFIER: a view of the input, or a copy where PER has it at any bit.
+  - A text is held to what an IRI is before it is written and once it is read, as the oracle holds it: arcs apart by
+    solidi, numbers without a zero in front, labels by X.660 7.5, and the numbers that there are at the root and beneath
+    0 and 1 by 7.6. The tests ask of each ASCII character whether a label has it, and of both ends of each range beyond.
+  - **Faults.** `cgen-iri.json` (27), all RED.
+
+- **2026-12-28 — PORT-9: the names that X.660 has beneath `joint-iso-itu-t` are those arcs, and no value's**
+  (`bcir/asn1/arcs.py`, `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x680_rules.py`, `asn1_x693_rows.py`, `asn1_x697_rows.py`).
+  - The table of arcs had none beneath 2. X.660 names `country(16)` and `registration-procedures(17)` there, and five
+    beneath the latter (A.5.4, A.5.5). In `{joint-iso-itu-t country 840}` a value `country` of the module was taken for the
+    arc, which X.680 32.8 rules out. X.660 does not say of these that they may stand without their number, as it says of
+    the others that it names, so they are told to have it, as `data(9)` beneath 0 is.
+  - **Faults.** `asn1-x680.json` (X6-77, X6-78), `cpp-asn1-lower.json` (OI-12, OI-13), all RED.
+
+- **2026-12-28 — PORT-9: what a definition leads to is worked out once** (`bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_expansion_fixtures.py`, `asn1_x681_rules.py`, `asn1_x683_rules.py`).
+  - A selection, COMPONENTS OF and the at-notation of a table follow a type to the component list that it is in the end.
+    Each did so for itself, so that n uses of a chain of n definitions took n² steps, and the Python front end copied
+    the way behind it at each: it took some four seconds for 17 KB of text. A definition keeps what it leads to now, as
+    LangRef §17.3 says of all that is not counted.
+  - It keeps how many instances of templates are on the way as well. No more than 64 may be, which a selection holds of
+    the whole way, whoever has gone a part of it before. So the verdict is still the same in every order.
+  - Written down with it: a selection of an alternative within that alternative's own type is refused, though legal,
+    where this type has no name (X.680 30).
+  - **Faults.** `asn1-proportion.json` (PR-32, PR-33), `asn1-x681.json` (OB-134, OB-135), `asn1-x683.json` (PM-114 to
+    PM-116), `cpp-asn1-expansion.json` (CEX-222 to CEX-228), all RED.
+
+- **2026-12-28 — PORT-9: a value of a UNIQUE field is one object's in whichever of its forms** (`bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`; `asn1_x681_rules.py`).
+  - Both front ends compared the values of an identifier field as they were written, so an object set could have one object
+    for `"2026122812Z"` and another for `"20261228130000.0+01"` (X.681 9.7). The codecs choose a row by the value, whatever
+    its form, so that a reader of such a set took the first of the two. A value whose type gives it several forms is
+    compared by its DER now. No module of the corpus has such a set.
+  - **Faults.** `asn1-x681.json` (OB-131 to OB-133), `cpp-asn1-lower.json` (OC-52 to OC-54), all RED.
+
+- **2026-12-28 — IF-4: BASIC-JER and GSER write no time that they cannot read** (`bcir/asn1/{jer,gser}.py`; `test_asn1_time_types.py`,
+  `asn1_x697_rows.py`).
+  - A GeneralizedTime of a local clock, or of a year that has not four digits in UTC, has no DER (X.690 11.7.1). BASIC-JER
+    and GSER keep its text where it stands alone. In an open type, or in a string with a contents constraint, the value
+    beside the text is DER, so that both refused to read what they had written. They refuse to write it now, as XER did.
+  - **Faults.** `asn1-time-types.json` (TT-64 to TT-69), `asn1-x697.json` (JR-132 to JR-134), all RED.
+
+- **2026-12-28 — IF-4: how much stack is left changes no encoding, and a message that is too deep is refused** (`bcir/asn1/{schema,
+  admit,oer,per,xer,jer,gser,jer_bounded,tool}.py`; `test_asn1_one_message.py`).
+  - A value nests at most 64 levels of a recursive type, but one level may have any number of types. At 27 levels of a
+    type with a SEQUENCE in twelve others the text rules ended in Python's `RecursionError`.
+  - Worse was where that was caught. `holds_default` took it for an answer, so that a component at its DEFAULT which the
+    stack had no room to compare was written, into DER, COER, CANONICAL-JER and GSER alike. The octets of a value
+    depended on how deep the caller was. No handler takes it for an answer now; it is a refusal at the entry of a whole
+    message and nowhere else (`schema.one_message`). `schema.encode_x690` and `decode_x690` are the entries of DER and
+    BER, which had none.
+  - A string that contains a string, each written as text, had a text of 2^n times the innermost one: 100 octets in
+    twelve strings, each in the next, were 844 KB of GSER and 836 KB of JSON. The texts within texts of a message have
+    one bound (`text_within`).
+  - The checker read what a string contains without the name of its type, and so refused right XML contents of a string
+    (X.682 11.6, X.693 8.3.1). It asks `schema.contents_rule` now, as the codecs do.
+  - **Faults.** `asn1-one-message.json` (32), all RED.
+
+- **2026-12-28 — IF-4: a peer's count or index of any length is refused as any other**
+  (`bcir/asn1/{per,per_time,oer,schema}.py`; `test_asn1_per_value_model.py`, `test_asn1_time_types.py`,
+  `test_asn1_x696.py`).
+  - Damaged encodings with numbers of thousands of digits in them found three more places where a reader had no Asn1Error
+    for them, or had it late. In PER the index of an enumerator or an alternative that this version does not know was
+    written out, which is a ValueError from 10^4300 on. The number of digits of a DURATION's fraction was an
+    OverflowError below -2^63, as in the 14 octets `810613fefffffffffffffffe0140` of UPER. And OER's reader counted a
+    list of elements that take no octets to the bound on them, 2^20, in steps that take as long as the quantity is: one
+    of 16 KiB was six seconds.
+  - A million such encodings, over every construct and under every binary rule, get an Asn1Error or a value now.
+  - **Faults.** `asn1-value-model.json` VM-26 to VM-32, all RED.
+
+- **2026-12-28 — IF-4, IF-5, PORT-9: a DATE begins with 1582, and a GeneralizedTime has a leap second**
+  (`bcir/asn1/values.py`, `generate.py`, `cgen.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`;
+  `test_asn1_time_types.py`, `test_asn1_if4.py`, `test_asn1_x696.py`, `asn1_x680_rules.py`).
+  - A DATE and a DATE-TIME have the setting Year=Basic (X.680 38.4.1, 38.4.3), which Table 6 gives the years 1582 to
+    9999. Every rail took the years 0 to 1581 too: `DATE` "1581-12-31" was `1f1f083135383131323331` in DER and
+    `c0818b6fc0` in UPER, and is no value now. Of the earlier years a specification can make a type of TIME, which no
+    rail has.
+  - A GeneralizedTime takes its time of day from ISO 8601 (46.3 a) 2), whose 60th second is a leap second's. Every rail
+    refused `20161231235960Z`, which is `180f32303136313233313233353936305a` in DER; the seconds of a UTCTime end at 59
+    (47.3 b) 2). The 60th is taken whatever the hour and the minute, as in a TIME-OF-DAY.
+  - A clock is ahead of UTC by whole minutes, so a leap second is the 60th of its minute by every clock: the one text of
+    `20170101005960+0100` is `20161231235960Z`, in the oracle, the generated C and the C++ twin. Where the canonical
+    texts of this time were first joined with the leap second, both were `20170101000000Z`, another instant.
+  - Each rail asks one predicate: `values.time_violation`, `calendar_ok` of the runtime's DER checker, `P_calendar_ok`
+    of the generated C, and the C++ twin's `time_violation`. The generator of values draws the ends of each type's
+    years, those where PER writes a year another way (X.691 32.2.3), and the leap second.
+  - **Faults.** `asn1-time-range.json` (17), `cpp-asn1-time-range.json` (6), TT-60 to TT-63 and AL194: all RED.
+
+- **2026-12-28 — IF-4, IF-5: a number of thousands of digits is refused, not failed on** (`bcir/asn1/values.py`, `per.py`,
+  `oer.py`, `schema.py`, `admit.py`; `test_asn1_per_value_model.py`).
+  - A refusal names the value it refuses, and Python writes no number of more than 4,300 digits: a peer that sent one got a
+    ValueError past the codec instead of an Asn1Error. It was so in the readers, of `ENUMERATED {a(1)}` under BER, DER and
+    OER, `INTEGER (MIN..5)` under OER, and any INTEGER with an octet too many under PER; in the encoders that a number is
+    handed on to, of `INTEGER (0..7)` and of an ENUMERATED under PER and OER; and `admit` called such a number of
+    `INTEGER` a violation, for it wrote it out before it asked.
+  - `values.value_shown` is what a refusal has of a value: at most 80 characters, or how many bits a number has.
+  - GSER, JER and XER have the same in their encoders of an ENUMERATED; that is not in this change.
+  - **Faults.** `asn1-value-model.json`: twelve rows more, VM-14 to VM-25, all RED.
+
+- **2026-12-28 — IF-4: the generated C holds a character string to its size and its alphabet under every rule**
+  (`bcir/asn1/cgen.py`, `cgen_der.py`; `test_asn1_cgen.py`, `test_asn1_per_roots.py`).
+  - LangRef 17.3 said that the C writes no value outside of the type under any rule. For character strings only DER did
+    so: `IA5String (SIZE (2..3)) (SIZE (2, ...))` "KKKK" was written `044b4b4b4b` under COER, and read; so was a UTF8String
+    under PER, and a `c` of `FROM ("ab")`. DER's check is every rule's now. It costs a comparison of the length for a
+    string of one, two or four octets a character, a count of characters for UTF-8 where the number of octets does not
+    tell, and a look at each character where the type has an alphabet.
+  - **Faults.** `cgen-3gpp.json`: seven rows more, CG13 to CG19; CG5 to CG9 and `per-roots.json`'s RO17 are of the one check
+    now. All RED.
+
+- **2026-12-28 — IF-4: the bits of a type that a BIT STRING contains, wherever the string is written** (`bcir/asn1/cgen.py`,
+  `test_asn1_cgen_forms.py`).
+  - A root that a BIT STRING contains has `encode_bits` and `decode_bits` in UPER, for its encoding there has no padding
+    (X.691 11.1.3.2). The generator looked for such strings in components, alternatives and elements alone. A string in
+    what a table or a type constraint has for an open type counts now, as `&Type BIT STRING (CONTAINING Foo)` of an
+    object, and so does one that contains the root by an inner type constraint (X.680 51.8).
+  - **Faults.** `per-contents.json`: four rows more, IB21 to IB24, all RED.
+
+- **2026-12-28 — IF-4: an encoder asks once whether a component is at its DEFAULT** (`bcir/asn1/schema.py`, `oer.py`,
+  `per.py`; `test_asn1_canonical_bytes.py`, `test_asn1_per_basic.py`).
+  - A string with a contents constraint is compared with its DEFAULT by its octets. OER and PER made those for the
+    question and once more to write them, so n strings, each in what the one before contains, took 2^n steps, and 3^n in
+    a version bracket. 53 octets received, of
+    `D ::= SEQUENCE { b OCTET STRING (CONTAINING D) DEFAULT '00'H, c BOOLEAN }`, took ten seconds to be written by another
+    rule. The octets are made once now (`schema.comparable`), compared and written.
+  - DER asked twice whether an addition behind an absent mandatory one is at its DEFAULT, as it may be there only then:
+    2^n for n types of a schema, each in the next, and every rule compares by DER. An encoder is told which are now.
+  - BASIC-PER wrote such an addition where its type is a composite one, for a DEFAULT of those is left to the sender: `b` in
+    `SEQUENCE { c BOOLEAN, ..., a BOOLEAN, b SEQUENCE { d BOOLEAN } DEFAULT { d FALSE } }` without `a`, `c0a02000`, which a
+    version that has `a` alone refuses (X.680 25.15). It leaves it out, `40`.
+  - The generated C has none of this: a string is octets there and a DEFAULT a constant.
+  - **Faults.** `default-once.json` (7), all RED.
+
+- **2026-12-28 — IF-4: no name of a module meets one that the generated C makes** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_cgen_names.py`).
+  - The generator has functions for an addition, `..._S_x0`, and for an added alternative, `..._C_a1`. A constructed
+    component `x0`, an alternative `a1` and a type `S-x0` have functions of those very names, and the C did not compile:
+    `S ::= SEQUENCE { z BOOLEAN, ..., x0 SEQUENCE OF BOOLEAN OPTIONAL }`. What is made for a part of a type is behind two
+    `_` now, which no name of X.680 has in it.
+  - The same held of other names. `has-a` beside an OPTIONAL `a` was a second member `has_a`, and is `has_a_`. The
+    constants of `a-b` in a CHOICE `S-c` and of `b` in a CHOICE `S-c-a` were one name, and the second has a `_` behind
+    it, as the array's decoder of `T` has beside a root `T-into`. Any name with `P_br`, `P_bw`, `P_pr` or `P_pw` in it,
+    such as `iP-prefix`, was taken for a part of the library and renamed in the source, not in the header; so was a type
+    `P-row` that a table selects.
+  - A prefix in capitals makes one name of a type and a constant (`T_S_c`), which is refused by name where it happens;
+    so is a prefix that begins with a digit. The functions of `equality` for `SEQUENCE {}` have no unused parameter.
+  - The C of S1AP and of LTE's RRC is the same as before but for the functions' names.
+  - **Faults.** `cgen-names.json` (12), all RED.
+
+- **2026-12-28 — IF-4: a character of an alphabet of one has its bit in ALIGNED PER** (`bcir/asn1/{per,cgen}.py`,
+  `runtime/c/bcir_emit.c`).
+  - X.691 30.5.2 gives such a character B = 0 bits in the UNALIGNED variant, and in the ALIGNED one B2, the least power
+    of two that is no less than B, which is 1. Every rail gave it none in either: of
+    `S ::= SEQUENCE { s IA5String (SIZE (4)) (FROM ("a")), e BOOLEAN }` the value `{"aaaa", TRUE}` was `80`, and is `08`,
+    which Erlang/OTP writes too; `IA5String (FROM ("a"))` "aaa" was `03`, and is `0300`. The encoders and decoders of
+    the oracle, of the generated C and of the encode plan, and the layout report, take the number of bits from one rule.
+  - The bound on what takes no bits counts such characters in UNALIGNED PER alone. In ALIGNED PER a message has no more
+    of them than bits.
+  - **Faults.** `per-characters.json` (5), all RED.
+
+- **2026-12-28 — IF-4: CANONICAL-PER reads the named bits that another version of a type sends**
+  (`bcir/asn1/{per,schema,constraints,cgen}.py`, `bcir/tests/test_asn1_one_value.py`).
+  - Named bits are sent in the fewest that their SIZE allows (X.691 16.3), and that number is another one with other
+    additions behind a marker (X.680 6 b, 7.1). Both rails held a peer to the fewest of their own version. With
+    `BIT STRING {a(0)} (SIZE (2, ...))` they refused `80c0`, in which `(SIZE (2, ..., 1))` sends `{a}`; with
+    `(SIZE (2..4, ..., 9))` they refused five bits, `8284`, which `(SIZE (2..4, ...))` read.
+  - A decoder takes each number of bits now that some version sends, and the value has the bits that came. A size that
+    is not ours comes from a version with all of our additions, and one that only our additions have says nothing of the
+    others (X.680 7.3). What no version sends is refused as before, and read by BASIC-PER at our own fewest. The tests
+    write down every version of a type with small sizes and what each of them sends.
+  - The module holds the other half of a canonical rule too: whichever way a value is written down that is a
+    component's DEFAULT, a set in another order, a REAL, a CHOICE, a DEFAULT further in, it is not sent and not read, by
+    DER, PER and OER, on the oracle and in the generated C. Nothing was wrong there.
+  - **Faults.** `one-value.json` (31), all RED.
+
+- **2026-12-28 — IF-4: what PER sees of a constraint, the bits of components and fragments are held to the clauses**
+  (`bcir/tests/{test_asn1_per_visibility,test_asn1_per_presence,test_asn1_per_fragments,asn1_per_reference,
+  asn1_constraint_maker}.py`).
+  - Until now the oracle and the generated C were held to each other, and both take a type's bounds from
+    `constraints.py`. The new evaluator is written from X.691 10.3 and Annex B alone and works on sets of single
+    numbers and characters. Random constraints of every kind of set arithmetic, one applied after another, have the
+    octets that it says, on the oracle and in the C, in both variants. What it found has entries of its own: what is
+    past an extension root, a root without a value, and MIN in a SIZE.
+  - The bits that say which components are there are held to octets put together from X.691 19: roots and additions of
+    up to 130 components on both rails, 65,536 components and 16,384 additions on the oracle, versions that read each
+    other, and the two forms of a normally small number and length at 63 and 64.
+  - The fragments of the generated C are held to a size over all of them, to a later version's addition, and to no
+    warning from gcc and Clang. This found the field behind a list, below.
+  - C that does not compile has answered nothing, and such a build is `BuildFailed` now in these tests, which no
+    fault counts as caught by. Eight rows of `cgen-forms.json` and `per-roots.json` had nothing else to show. Tests
+    whose subject it is have them, which build the C with gcc and with Clang and take a warning for an error.
+  - **Two readings.** Of `B ::= IA5String (A)`, where A's alphabet has a marker, X.680 51.3.3 and 52.4 take the marker
+    away before X.691 10.3.11 asks for one, so B's alphabet is seen; NOTE 2 of 10.3.20 says otherwise and is no rule. An
+    alphabet with a marker hides no SIZE beside it in a union (B.2.2.13).
+  - **Faults.** `per-visibility.json` (30), `per-presence.json` (19), `per-fragments.json` (24), all RED.
+
+- **2026-12-28 — IF-4, IF-5: a field behind a list in fragments is read from the list's last bit on in ALIGNED PER**
+  (`bcir/asn1/cgen.py`, `bcir/tests/test_asn1_per_fragments.py`).
+  - Each length of a list of 16K elements and more is at the start of an octet there (X.691 11.9.3.8). The generated
+    decoder went to the start of one behind the last element too, where no length follows, and read what comes next from
+    there: of `SEQUENCE { v SEQUENCE OF BOOLEAN, x INTEGER (0..3), y INTEGER (0..63) }` with 16,385 TRUE, 0 and 1 it
+    had 2 and 0, and no error. UNALIGNED PER, the oracle, strings in fragments and the caller's own arrays were right.
+  - **Faults.** `per-fragments.json` (1), RED.
+
+- **2026-12-28 — IF-4: COER sends named bits in the fewest that the range of X.696 8.2.8 has**
+  (`bcir/asn1/{oer,cgen}.py`, `bcir/tests/test_asn1_oer_sizes.py`).
+  - OER's effective size constraint is one range, and a SIZE with a marker is no part of it (8.2.2 g). Both rails took
+    PER's sizes for 31.6, so of named bits with `SIZE (2 | 5)` the value `001` was written as `020320` and the
+    conforming `020520` refused, and with `SIZE (8, ...)` the value `1` was `020080` and not `020780`. The value that a
+    reader hands on stays at a size of the type.
+  - The rest of 8.2 was right: which constraint of a series keeps its marker, and what an intersection, a union and an
+    EXCEPT are seen as. The new module has a row for each case, where it decides whether a string has a length.
+  - **Faults.** `oer-sizes.json` (14), all RED.
+
+- **2026-12-28 — IF-4: the generated C has the types whose extension root has no value** (`bcir/asn1/cgen.py`,
+  `bcir/tests/test_asn1_per_roots.py`).
+  - Set arithmetic may leave a root nothing, as in `INTEGER (3 ^ 4, ..., 3)` or `OCTET STRING (SIZE (3 ^ 4, ...))`. The
+    bit in front is 1 then with every value, and a 0 begins no encoding. The C compared with both ends of such a root,
+    which no value lies between: Clang does not compile that under `-Wall -Werror`. The string of the one size in
+    `OCTET STRING (SIZE (2)) (SIZE (2 ^ 3, ...))` was written without the bit and its length.
+  - **Faults.** `per-roots.json` (22), all RED.
+
+- **2026-12-28 — IF-4: the generated C has no value for what no version of a type with an extensible constraint has**
+  (`bcir/asn1/{cgen,cgen_der}.py`, `bcir/tests/test_asn1_per_roots.py`).
+  - A later version adds to a root only what the type has that the constraint is applied to (X.680 50.7, 50.8), and a C
+    type is as wide as that. PER's codec held nothing past the root: `INTEGER (0..255) (3, ...)` is a `uint8_t`, and
+    `81008000`, which is 256, was read as 0 and `80ff80`, -1, as 255. Sizes past the type's were read and written as
+    they came, under every rule; the oracle's decoder of OER refuses those of a BIT STRING (X.696 13.3). One method
+    says what a value is held to, `_Emitter._ends`.
+  - `OCTET STRING (SIZE (2)) (SIZE (2, ...))` has one size and a marker. The C had no extension bit for it and wrote
+    `KL` as `4b4c`, where X.691 17.3 has `25a600`.
+  - A number from 2^63 on in `INTEGER (0..MAX) (3, ...)` was written as a negative one, and is a limit now.
+  - **Faults.** `per-roots.json` (17), all RED.
+
+- **2026-12-28 — IF-4: a number past the root of an extensible INTEGER is read behind the extension bit alone, also
+  where the root has no least number** (`bcir/asn1/{per,cgen}.py`, `bcir/tests/{test_asn1_per_roots,
+  asn1_c_codecs}.py`).
+  - A greatest number without a least gives the root's form no width (X.691 13.2.4), so every number fits there. The
+    decoders of the oracle and of the generated C read 256 in `INTEGER (MIN..255, ...)` from UPER's `01008000`, where
+    the bit says that it is in the root, and wrote it as `81008000`: a second spelling of one value. 13.1 leaves the
+    bit to no sender, by BASIC-PER either, and both refuse it now.
+  - **Faults.** `per-roots.json` (4), all RED.
+
+- **2026-12-28 — IF-4: what a BIT STRING contains in UNALIGNED PER is bits, with no padding**
+  (`bcir/asn1/{per,schema,admit,cgen}.py`, `bcir/tests/{test_asn1_x682_codecs,test_asn1_cgen_forms}.py`).
+  - X.691 pads a complete encoding to whole octets wherever it is put, but for this one place (11.1.1 b, 11.1.3.2):
+    in a BIT STRING an encoding of the UNALIGNED variant ends with its last bit, and one of no bits is a single 0
+    bit. The oracle padded there too. It wrote 5 in `BIT STRING (CONTAINING INTEGER (0..7))` as `08a0`, where
+    `03a0` is right, and a NULL as `0800` for `0100`, and gave no value for what a conforming peer sends.
+  - A rule tells now which bits it has in a BIT STRING (`schema.Carrier.encode_bits`, `decode_bits`), with ENCODED BY
+    and under every rule around it. One bit more or less is no encoding, under BASIC-PER too.
+  - The generated C has such a string as its caller gives it. The caller could not know how many bits an encoding
+    has, so a root that a BIT STRING of the module contains has `<prefix>uper_encode_bits_T` and
+    `<prefix>uper_decode_bits_T` beside the two for octets, and one for BASIC-PER. No other generated file changes.
+  - **Faults.** `per-contents.json` (20), all RED.
+
+- **2026-12-28 — IF-4: the generated C has every type of the grammar corpus and of 3GPP's protocols: a NULL for a
+  root, what takes no bits, an index past 255, a DEFAULT that a component beside it tells, and a REAL that is no
+  `float` or `double`** (`bcir/asn1/{cgen,cgen_der,per,schema}.py`, `bcir/tests/{asn1_c_codecs,
+  test_asn1_cgen_forms}.py`).
+  - **What was refused by name and is built**, each under COER, both variants of PER, and DER out and BER in:
+    - A type that is a NULL, as 53 of 3GPP's are, has a codec, whose value is a struct that says nothing. A component
+      of type NULL may have a DEFAULT: that is its one value, so it is never written.
+    - A list whose elements take no bits is its count (X.691 20), and nothing in the input holds the count to anything.
+      All such lists of one message have 2^20 elements at most, as on the oracle, and the characters of an alphabet of
+      one count with them.
+    - Aligned PER writes an index among 256 alternatives or enumerators in an aligned octet, and among more in two
+      (X.691 11.5.7.2, 11.5.7.3).
+    - X.690 has nothing for a SIZE's extension marker (8.10, 8.12): every count of such a list is written and read.
+    - A REAL whose constraint fits neither binary32 nor binary64 is its contents octets, in X.690 11.3's one spelling:
+      of base 2 what a binary64 holds, of base 10 any digits. Its special values, base, mantissa and exponent are held to
+      the constraint, and BER's reader takes every form of 8.5.
+    - A DEFAULT with an open type, whose type a component beside it tells, is another value by each key, and none by a
+      key that tells another type. `has_` says which. In DER, where an open type stays octets, it is one value.
+  - **What was neither built nor refused, and is refused by name now:** 65,536 OPTIONAL and DEFAULT components, whose
+    presence bits were written without the length that X.691 19.3 gives them; 16,384 additions, where every value was
+    `P_E_LIMIT` (19.8); and named bits whose SIZE begins past the 2^24 bits that the oracle widens a value to.
+  - **What was wrong**, each with the smallest input that shows it:
+    - On the oracle, 1,001 octets, a thousand `C4` and one `00`, were 65,536,000 characters of `IA5String (FROM ("a"))`,
+      and 45 seconds.
+    - `REAL (WITH COMPONENTS { mantissa (64), base (2), exponent (0..10) })` refused 64.0 in C, under every rule: the
+      constraint was asked of the odd mantissa 1 and its exponent 6, and not of any M x 2^E that the number is.
+    - A DEFAULT with an open type had DER's octets under every rule inside of a version bracket, `02 01 05` for 5 where
+      COER has `01 05`.
+    - `OCTET STRING DEFAULT ''H` and `IA5String (SIZE (0))` were C that clang or gcc warns of, and `-Werror` refuses; so
+      was the sink of a list, of 16K elements and more, whose elements take no bits.
+  - **What is refused by name still** is in the interface roadmap's row for IF-4.
+  - **What holds it.** Encodings written by hand from the clauses, on the oracle and in the C, and beside them values,
+    damaged octets and spellings that a peer may choose, asked of both. IF-1's corpus has no type that is refused, so
+    its census of refusals is gone. Of 3GPP's protocols 21,645 types are held to the oracle, with 43,284 values and
+    396,423 damaged strings, and nothing is found. And the C of six of them under every rule (S1AP, SLmAP, XnAP, LPP, MAP
+    and the supplementary services) is line for line what it was, but for one empty line.
+  - **Faults.** `cgen-forms.json` (36), `cgen-real.json` (31) and `per-characters.json` (2), all RED.
+- **2026-12-28 — IF-4, PORT-9: a name of a module that is not there says so, and an object written in place is held to
+  all that it says, on both front ends** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **Which module is missing.** Of the modules in the corpus that are refused, most need one that no source has. Read
+    alone, such a module was told of a type "'Far' is imported from Gone, which is not available", but of a value that it
+    was "neither an enumeration item … nor a value assigned in this module", of a class that it was never defined and of
+    an arc that it was not well known. Every use of a name is told the same now: the name, and the module that is not at
+    hand. A name that a module at hand passes on from it is followed there. A name that a module at hand does not have is
+    told as one that this module does not offer.
+  - **What no type uses.** `v INTEGER ::= far` refused the module, though no type of it used `v`, while an object that
+    no type uses was passed over. Values and encoding instructions are passed over too now, for what is not at hand and
+    for nothing else. They are read once all the modules that are lowered together have had their types read: a value's
+    need would be passed over otherwise that is also the need of another module's type.
+  - **An object in place.** `U ::= SEQUENCE { b C.&id ({ {1 IS Gone} }) }` was read, with Gone defined nowhere, for the
+    column of `&id` has no use for the type; under a name of its own the object was refused. An object written in place
+    is read whole now, as one with a name is (X.681 11.4). What it stands for counts for its module's size.
+  - **No module of the corpus is moved**: the census asks for the modules first. The faults are OB-119 to OB-130 and
+    OC-41 to OC-51; ten older rows moved with the code.
+
+- **2026-12-28 — IF-4, PORT-9: a module says itself how its types are written as JSON, on both front ends**
+  (X.680 31.3 and 54, X.697 8 to 13; `bcir/asn1/{jer_instructions,jer,jer_plan,schema}.py`,
+  `bcir/frontends/asn1/{ast,parser,printer,lower,corpus}.py`, `runtime/cpp/bcir_asn1_{parse,print,lower,model}`).
+  - **What a module may write now.** `[JER: BASE64] OCTET STRING`, `[JER: NAME AS "id"] INTEGER`, a header with
+    `JER INSTRUCTIONS`, after which a tag is written `[TAG: 5]`, and `ENCODING-CONTROL JER [ARRAY] SEQUENCE [NAME AS
+    CAPITALIZED] ALL IMPORTS FROM Lib` before END. All of it was refused by name. A caller could give a type the same
+    instructions, and still can; those come after the module's.
+  - **Which instructions a type has in the end** is clause 13's: what its reference brings, then what the control
+    section gives, in its order, then the prefixes from the innermost out. The last of a category stands, and NOT takes
+    it off. A reference brings the final instructions of the type that it names, in another module too, all but a NAME.
+  - **Held to a second reading of the clauses.** `asn1_x697_notation.Clauses` works out the final instructions of
+    every type from the parsed module and clauses 9.9, 12 and 13 alone. The front end agrees with it over the rows of
+    each clause and over random modules, in any order of their assignments. Beside it stand texts worked out by hand.
+  - **To no other rule is an instruction anything** (31.1.4): the octets of the other rules are those of the module
+    without it, and so is what the module's definitions stand for, but for the prefixes that it writes.
+  - **The other two references.** XER's instructions are nothing to BASIC-XER and CXER (X.693 8 and 9), so they are
+    passed over, as is a reference that no Recommendation has (X.680 54.4), and both command lines say so. PER's are
+    refused by name, for X.691 9.3.1 wants that of an instruction that is not known, and X.695 lists none.
+  - **What was wrong beside it.** A value set of a tagged list type was printed as another type, and a list within a
+    character string list was read, which is no notation (41.8). What a type is, by its name, its tag or its kind, is
+    now asked of what a prefix is on (25.2, 26.10, 31.2.7).
+  - **Faults.** `asn1-x697-notation.json` (JN-1 to JN-98), CS-71 to CS-96, JI-1 to JI-36, EX-97 and CEX-221; thirteen
+    older rows moved with the code.
+
+- **2026-12-28 — IF-4, PORT-9: an actual that leads back is read once, and what COMPONENTS OF has in place is a type
+  like any other, on both front ends** (`bcir/frontends/asn1/{ast,lower}.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
+  `runtime/cpp/bcir_asn1_model.hpp`).
+  - **How it was found.** The thorough tier puts off readings of modules by chance, and one module of CI's came to
+    another size for it. The type that it hands to a template of another module leads back to the type that has the
+    instance, and nothing that we drew at random had such an actual written in place. Now something does
+    (`asn1_order_gen.ActualGen`), and it showed four more faults.
+  - **A wrong tag.** Lib has `P {X} ::= SEQUENCE { a INTEGER, x X OPTIONAL }`, and M, under AUTOMATIC TAGS,
+    `T ::= SEQUENCE { COMPONENTS OF P {[5] SEQUENCE { b BOOLEAN }}, s BOOLEAN }`. The tag that T gives `x` is over
+    a dummy and so EXPLICIT (X.680 25.10 NOTE 1, 31.2.7 c). It was IMPLICIT and took the place of `[5]`, so T had
+    another encoding by every rule that writes tags. With both in one module it was right.
+  - **A type held to no rule.** What COMPONENTS OF has written in place, in full, as a selection or as an instance,
+    is a type itself (25.5). Two of its components could share a tag, and an addition, which is not taken over,
+    could name what is nowhere. Both are refused by name now, as they are of a type that has a name.
+  - **Counted twice, in some orders.** What a module stands for was more where an actual was asked for again while
+    it was read, where something only asked what a type is that was not read yet, and where a DEFAULT was taken
+    over from another module. By a few types at most, but the bound is said to be the same in every order.
+  - **Faults.** EX-92 to EX-96, PM-112 and PM-113, X6-74 to X6-76, CEX-216 to CEX-220, LB-1 to LB-6.
+
+- **2026-12-28 — IF-4: the records that the ASN.1 tests write, and the sentences beside the code, are our own**
+  (`bcir/tests/asn1_loan.py`, `bcir/asn1/`, `runtime/`).
+  - **The records.** The tests of PER, OER, XER, JER, DER and the selection had modules, values and octets of the
+    recommendations' annexes. They have a library's record now, in `asn1_loan.py`, with the same structure: unconstrained,
+    constrained, extensible, and with version brackets, IMPLICIT and EXPLICIT tags and a SET in another order than its
+    tags. Where a printed octet count was the witness, there are the octets that two implementations of others write
+    (asn1tools, and Erlang's compiler where it reads the notation), or octets put together clause by clause.
+  - **The sentences.** Comments, docstrings, messages and documents of the ASN.1 rails quoted the recommendations. They
+    say what holds in our own words, with the clause. What functions as notation stays: reserved words, the useful
+    classes and types of X.680 and X.681, object identifiers and titles. The ECN files follow.
+  - **One of them was wrong.** `tlv.py` said that the segments of a constructed character string carry the string's own
+    tag. They carry OCTET STRING's, universal 4 (X.690 8.7.3.2 NOTE 2, 8.23.3), and that is what the code holds them to.
+
+- **2026-12-28 — IF-4: what the review of the XER rail found, and what holds now** (`bcir/asn1/xer.py`).
+  - **An open type or a string holds what DER has octets of.** A value has those octets, so that nothing else can be
+    read there, and the refusals were DER's own, without a place: of `<b/>` in an `OCTET STRING (CONTAINING CHOICE { a
+    NULL, ... })` that "'b' is not an alternative". They are XER's now, name the element and say why. BASIC-XER wrote a
+    local GeneralizedTime there and refused its own document; neither its encoder nor its decoder takes one now, unless
+    it is the DEFAULT of its component, which DER leaves out.
+  - **The name that a caller gives a document** is one of Table 4 of X.680 or a type reference. Any other was written,
+    a reserved word or one that begins with a small letter too.
+  - **A table selects a row by the value of its key, on every rule** (X.682 10.19). The codecs compared the form that the
+    object and the sender gave it, and the checker the value. With a row for the time `"2026122812Z"`, CXER and
+    CANONICAL-JER wrote `20261228120000Z` and refused their own document, and DER, OER and PER left the open type
+    untold, all of which the checker admitted. It was the same for a SEQUENCE with a component at its DEFAULT, a SET OF
+    in another order, and named bits with zeros behind them; and a SEQUENCE that has a string with contents in it was
+    never found. `schema.cell_test` asks the checker now, with the rule whose octets the key has. A field whose type is
+    of a column (X.681 15.7) keeps both forms of a value that two columns have, on both front ends.
+  - **A number of more than 4,300 digits is refused by the rail's error.** The refusal of an ENUMERATED's number that has
+    no name wrote it out, and Python raises a `ValueError` there: in XER, in JER and in GSER.
+  - **The fuzzer sees a read past the end of a document.** `fuzz_xer.c` copied its input into a buffer of 4,096 octets,
+    in which the scanner of `bcir_xer.c` could have read the octets behind any shorter document. The input has a block of
+    its own length now, and `test_c_xer.py` takes one bound out of the scanner to see that this is found. `bcir_xer.h`
+    said that what ends too early is `BCIR_XER_TRUNCATED`: this was so of a tag, and `&am` and `<nul` were MALFORMED. They
+    are TRUNCATED, and `BCIR_XER_EXCL_NUMERIC`, which no function gave, is gone.
+  - **The peer has a SET in two versions of its own.** Since the random schemas have more in them, no draw had one with
+    components on both sides of its additions, and the row XP-7 was caught by nothing.
+  - **Faults.** XR-156 to XR-174, TV-92 to TV-102, AL191 and AL192, JR-135 and JR-136, XN-35 to XN-40. All RED, and so are
+    the rows that moved with the code.
+
+- **2026-12-28 — IF-4, PORT-9: an XML document calls a type what the notation calls it, on both front ends**
+  (`bcir/asn1/{xer,schema,tool}.py`, `bcir/frontends/asn1/{lower,corpus}.py`, `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **Where no identifier names a value its type does**: an item of a list (X.680 26.10), what a string contains (22.11,
+    23.4), the value of an open type (X.681 14.12), a document (X.693 8.3). A type reference has its own name, tags before
+    it or none, the actual's for a dummy (X.683 9.7), and the reference alone for a type of another module (X.693 8.3.2).
+    Any other type has the name of Table 4 for the built-in type that it is in the end: one written in full, a reference
+    under a constraint (X.680 26.10.2), a selection (26.10.3), a field of a class or an object (X.681 14.10, 15.6).
+  - **What it was.** The items of `SEQUENCE OF Foo (1..5)` were each a `<Foo>`, and with an INTEGER `Foo` they are
+    `<INTEGER>`. What `OCTET STRING (CONTAINING Foo)` holds was an `<INTEGER>`, unless the caller gave names, and it is a
+    `<Foo>`. A document from the CLI, `tool.py` or a contract's provider was `<SEQUENCE>` for each SEQUENCE, whatever its
+    name.
+  - **Two objects may write one type with two names.** A sender has the first object's, BASIC-XER reads either, and
+    CXER, whose texts are one, reads the first alone.
+  - **The inventory says the names** of the types in a table and of what a string contains, so the C++ front end is held
+    to them. The digests of 26 vendored modules and of 59 of 3GPP's moved, each a module that has such a name; with the
+    text of the inventory as it was none does. What the definitions of a module stand for is as much as before.
+  - **Faults.** XR-124 to XR-155, AL180 to AL187, AL189 and AL190. Thirteen rows of eight older tables moved with the
+    code. All RED.
+
+- **2026-12-28 — IF-4: BCIR's XER does what X.693 (02/2021) says, clause by clause**
+  (`bcir/asn1/{xer,spelling,arcs,pdv}.py`, `runtime/c/bcir_xer.c`).
+  - **How it is held.** `asn1_x693_rows.py` has a row for each clause of BASIC-XER and CXER, and for what they take from
+    X.680, X.681 and X.691: a type, a value, its one CXER text, other texts that a BASIC-XER sender may write, texts
+    that are no encoding of the type with the reason, and texts of a later or an earlier version. `asn1_xer_peer.py` is
+    a reader and a writer of its own. It shares with the rail the model of a type and the conversions of a leaf's text
+    (`values`, `arcs`, `pdv`), which have tests of their own, and holds what a string contains to the rail's DER of it.
+  - **What a sender may write was refused**: an object identifier with names in it, `iso(1).standard(0).8601` (X.680
+    32.3), or with the names of X.660 alone; the exponents of `1.5E+0` and `0.15e+01` (12.9); white-space beside the
+    solidi of an OID-IRI (12.1.4), which BASIC-JER refused too; and an escape in a GeneralizedTime, which is a string of
+    XML like the others.
+  - **What no sender may write was read**: `0.0`, `0E5` and `01.5` for a REAL; `&#0;`, `&#XE9;`, a control character or
+    U+FFFE as itself in a string, and `<nul />` for `<nul/>` (12.15); blanks round a GeneralizedTime. In an element that
+    this version does not name anything passed: `<y></z>`, `&no;`, a text beside elements, and `<N/>`, which is the name
+    of no component.
+  - **CXER is one comparison**, as CANONICAL-JER is. A document is read as BASIC-XER, the encoder writes the value again
+    beside the elements of the document, and at the first octet that differs the two texts are named. The checks for
+    each option that clause 9 pins are gone from the reader, which is no longer two readers in one.
+  - **CXER wrote what an earlier version refuses.** `{a 1}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER DEFAULT
+    5 }` was `<T><a>1</a><c>5</c></T>`. The version that has `b` and no `c` refuses that, since something follows a `b`
+    that is not there (X.680 25.15). It is `<T><a>1</a></T>`, and `c` is written wherever `b` is (9.5). And CXER's
+    reader let an addition at its DEFAULT be left out before one that is there: `<T><a>1</a><j><false/></j></T>` of
+    `SEQUENCE { a INTEGER, ..., i INTEGER DEFAULT 3, j BOOLEAN DEFAULT TRUE }`.
+  - **EXTERNAL** was refused by name, and is the elements of the SEQUENCE that X.691 29.1 gives (8.4.1). The items of a
+    `SEQUENCE OF T61String` were `<TeletexString>`, and those of a `SEQUENCE OF ISO646String` `<VisibleString>`: Table 4
+    of X.680 has an element for the name that the notation has.
+  - **The lexical layer in C** took `<a.b>`, `<a_b>`, `<a--b>` and `<a->` for names, and read `&#X41;`, `&#1;`, U+FFFE
+    and the control characters. It answers as the oracle does now, over every text of the rows and of random senders.
+  - **EXTENDED-XER** is not built. What a document of it has and one of BASIC-XER has not, an attribute and a qualified
+    name, is refused by its name. In a module `[XER: ...]`, `XER INSTRUCTIONS` and `ENCODING-CONTROL XER` say nothing to
+    BASIC-XER and CXER, and are passed over and told, as the entry on encoding instructions has it.
+  - **Evidence.** 2,500 random types, each with a later version of itself, and 14,714 values: the rail and the peer
+    agree on 58,856 texts that a sender may write, on 88,284 that differ from one of those in one thing, and on what
+    the earlier version reads of the later one's. Every value comes back from DER, COER, UPER, APER and CANONICAL-JER,
+    and what is read is well-formed XML to expat and to IF-17's reader. The C twin took 1.69 million inputs of its
+    fuzzer under ASan and UBSan.
+  - **Faults.** `asn1-x693.json` (123), `asn1-x693-peer.json` (7) and `asn1-x693-native.json` (34), JR-131 and PV-35.
+    Twenty-eight rows of nine older tables moved with the code. All RED.
+
+- **2026-12-28 — IF-4, IF-5: every canonical rule writes one text of a time, and an EXTERNAL has a reference on every
+  rail** (`bcir/asn1/{values,schema,pdv,generate}.py`, `runtime/c/bcir_asn1.c`, `runtime/cpp/bcir_asn1_values.hpp`).
+  - **A time has one text under DER, PER, COER, CXER and CANONICAL-JER**, X.690 11.7, 11.8 and 11.9.1's, whichever text
+    the value has. `199207221321-0500` was refused by the encoder of each of them, and is `19920722182100Z`. A decoder
+    of a canonical rule reads no other text, and BER, the basic rules and GSER keep the one that the value has, but
+    for BASIC-PER's encoder, which writes the canonical one (X.691 10.6.5).
+  - **A decoder refused what its own encoder wrote.** `SEQUENCE { a INTEGER, d DURATION DEFAULT "P1Y3D" }` with d
+    `P1Y0M3D` was DER `3009800101810431593344`, which says a component at its DEFAULT. The two are one value (X.680
+    38.2.3): a component of zero that is not the last changes neither the duration nor how accurate it is. One test asks
+    every kind of time on every canonical rule whether its decoder reads what its encoder wrote.
+  - **What has no canonical text is refused by name**: a time that does not say how far it is from UTC, and an instant
+    that is in UTC of a year without four digits.
+  - **An EXTERNAL without a reference** (X.690 8.18.4) was written and read by DER, BER, OER, PER, GSER and the generated
+    C, DER's `2803810101` for one; and whole octets as `arbitrary` by PER and OER, whose clauses have them as
+    `octet-aligned` (X.691 29.7, X.696 26.2). `pdv.external_violation` is asked by each rail, of what is written and of
+    what was read.
+  - **A string with ENCODED BY** in a string that is encoded anew lost its octets: DER's `300780058003020105` of a CHOICE
+    that holds such a string had an encoding under no other rule.
+  - **Faults.** TT-34 to TT-59, AL172 to AL179, PV-15 to PV-34 and TV-91, all RED.
+
+- **2026-12-28 — IF-4, PORT-9: the arcs and labels of X.660 (07/2011), and MIN in a SIZE, on both front ends**
+  (`bcir/asn1/{arcs,values,constraints,generate}.py`, `runtime/cpp/bcir_asn1_{lower.cpp,model.hpp,parse.hpp}`).
+  - **One table of arcs.** The front end had its own beside that of the text rules, and neither had
+    `r-recommendation(5)` and `data(9)` beneath 0. Both are read with their numbers and refused alone (A.3.2), and
+    so is every name beneath an arc of the root that is called by a name it got later: `{itu-r(0) question 1}` was
+    read, and `{itu-r(0) question(1) 1}` is what the standard asks for (A.6.2).
+  - **Labels.** `/ISO/-x`, `/ISO/x-` and `/ISO/xn--e` were read as OID-IRIs, and are none (7.5.4). So were `/3/1`
+    and `/ISO/40`, arcs that the tree does not have (7.6). Every codec, the checker and the generator ask one
+    predicate, and a module's own IRI is held to it too.
+  - **MIN in a SIZE is 0** (X.680 51.4.4, 51.5.3). `SIZE (3..18 | MIN..<0)` had the sizes 0 to 18, so PER gave the
+    length five bits where a peer reads four, and `SIZE (MIN..<0)` was taken though no string has such a size.
+  - **Faults.** TT-26 to TT-33 and TT-18, X6-70 to X6-73, IM-31, JR-130, LU-85 and LU-86, OI-1 to OI-11, CEX-214
+    and CEX-215.
+
+- **2026-12-28 — IF-4: BCIR's JER does what X.697 (02/2021) says, clause by clause**
+  (`bcir/asn1/{jer,arcs,pdv,values}.py`, `bcir/asn1/jer_{bounded,plan,bounds}.py`, `runtime/c/bcir_jer.c`,
+  `runtime/cpp/bcir_jer_index.cpp`).
+  - **How it is held.** `asn1_x697_rows.py` has a row for each clause: a type with its instructions, a value, the
+    canonical text, other texts that a sender may write, and texts that are no encoding of the type. `decode_jer`,
+    `decode_bounded` and a reader that has a plan's descriptor and nothing else answer each of them alike.
+  - **What a sender may write was refused**: `null` for a component that is absent (27.3.4), an array with the
+    elements of a later version (27.2.1) or without the `null` of a mandatory NULL at its end (27.2.2), a map with
+    two items of one key (30.3.1), line breaks in Base64 (25.2), and an object identifier with names in it (32).
+  - **What no sender may write was read**: white space among hexadecimal digits, Base64 that ends in bits that are
+    not zero, the object of a variable BIT STRING for one of a fixed size (24.1), a zero as `base10Value` (23.1.2),
+    `-0` as minus zero, and half of a surrogate pair.
+  - **CANONICAL-JER is one comparison.** A document is read as BASIC-JER, and the encoder writes the value again,
+    with what only a later version names in the one place where an encoder has it. If the two are not the same,
+    the document is refused at the first octet that differs. The checks for each option that the profile pins are
+    gone. A component that is at its DEFAULT but for what a later version put into it is read now, as on the
+    other canonical rules.
+  - **BASIC-JER wrote what an earlier version refuses.** `{a 1, c 5}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c
+    INTEGER DEFAULT 5 }` was `{"a":1,"c":5}`. The version that has `b` and no `c` refuses that, since something
+    follows a `b` that is not there (X.680 25.15). An addition at its DEFAULT is left out, as by BASIC-XER, PER
+    and OER.
+  - **EXTERNAL, EMBEDDED PDV and CHARACTER STRING** (36, 37, 39) were refused by name, and have the JSON of their
+    associated SEQUENCEs. An ObjectDescriptor is hexadecimal digits (38.2), and was text.
+  - **What a type may be told.** The restrictions on JER's encoding instructions (14.2 to 19.2) are on a type's
+    final ones (6.6). Most of them were asked where an instruction is given. Those of an UNWRAPPED choice were
+    asked by the decoder alone, of the one value at hand, and that no two members have one name (16.2) by the plan
+    compiler alone. All are asked once now, of the final instructions of a type and of every type in it (13.3.3),
+    before its first value.
+  - **An instruction was lost on what is made of a type.** With BASE64 on `A ::= OCTET STRING`, the text of
+    `SEQUENCE { x A, y A (SIZE (2)) }` was `{"x":"AQI=","y":"0102"}`. So it was under a tag, a contents constraint
+    and a table's column. ARRAY on `B ::= A (WITH COMPONENTS {..., b ABSENT})` made an array of each other A too. A
+    type now tells what a tag or a constraint made it of (`Asn1Type.parent`), and has the final instructions of
+    that until it is given its own (9.9, 13.1.2). What COMPONENTS OF, a selection and another instance of a
+    parameterized type build anew is still given its own, and LangRef says so.
+  - **A string has the characters of its type on the rules of text too.** JER, XER and GSER wrote and read `*` in a
+    NumericString and U+FFFE in a BMPString, and GSER any text for a UTCTime, where every rule of octets refuses.
+    `values.text_violation` is the one predicate.
+  - **A plan's descriptor said too little.** `DEFAULT 1` and `DEFAULT 2` had one descriptor, and so had an
+    IA5String and a NumericString. Version 3 has all that it takes to read a text of the type and to write the
+    canonical one, and `asn1_jer_peer.py` is a reader and a writer over it alone. An open type, an EXTERNAL and an
+    INSTANCE OF are refused when the plan is compiled.
+  - **Two ceilings let one child in.** The C reader and the hosted index asked `members` and `elements` at a comma
+    alone, so `[0]` passed with `elements` 0. They ask where a container closes.
+  - **A bound named a value that is none.** `jer_bounds.witness` gave 99 for `INTEGER (0..99 EXCEPT 50..99)`. It
+    refuses now where a constraint that the derivation does not follow leaves the value out, and `max_octets` is
+    said to be a bound there and not a maximum.
+  - **Evidence.** Of 2,500 random schemas, each in two versions and with random instructions, `decode_jer`,
+    `decode_bounded` and the peer agree on 44,025 texts that a sender may write, and under both rules on 330,045
+    that are one change away from a text. The plan emitter's JSON is `encode_jer`'s wherever it has a plan. The C
+    reader refuses what the bounded decoder refuses before it asks a type, at the same octet, and a minute of
+    fuzzing it under the sanitizers (1.67 million inputs) finds nothing.
+  - **Faults.** `asn1-x697.json` (129), `asn1-x697-plan.json` (40) and `asn1-x697-native.json` (11). Twenty-five
+    rows of nine older tables moved with the code. All RED.
+
+- **2026-12-28 — IF-4, IF-5: the generated C reads BASIC-PER, which is what a peer sends, and writes
+  CANONICAL-PER** (`bcir/asn1/{cgen,cgen_der,per}.py`, `tools/asn1/codecs.py`, `bcir/tests/{asn1_per_sender,
+  asn1_c_codecs,test_asn1_per_basic}.py`).
+  - **Where the two rule sets differ**, read clause by clause in X.691 (02/2021), and listed in `per.py`. A sender of
+    BASIC-PER may send a component of a composite type that is at its DEFAULT (19.5), and the elements of a SET OF in
+    any order (22.2), and has no other choice. What else BCIR's reader of BASIC-PER takes is fixed for both: 0 bits at
+    the end of named bits (16.2, 16.3), a component of a simple type sent at its DEFAULT (19.5), the extension bit over
+    no addition (19.1), an empty version bracket (19.9), and a time that X.680 admits and DER does not spell (10.6.5).
+    Each says one value and no other, and each is read. The longer forms of numbers, lengths and extensions are refused
+    by both, as before.
+  - **The reader.** `cgen.generate(..., basic=True)` gives each PER rule a second decoder, `<rule>_decode_basic_<T>`,
+    beside `<rule>_decode_<T>`. Both are one function over one bit reader, whose flag is asked only where a test for the
+    canonical spelling has failed. An open type, an addition and an encoding in a string are read by the rule of the
+    encoding around them. A file generated without it is the C that it was, line for line, but that DER's checks of
+    times stand earlier in it. In one that has it the canonical decoder runs up to 1% more instructions with gcc 13, and
+    up to 1.6% with clang 23, over messages of S1AP, LPPa and RRC, and takes no more time than runs of one program
+    differ by.
+  - **What holds it.** A sender that puts a message together by the clauses, takes from the oracle only fields that no
+    choice is in, and makes each choice at random, inside of open types too. The oracle and the C, in both variants, read
+    each spelling as the one value. The canonical decoders refuse it, or leave it as octets where it is in an open type;
+    damaged octets are read or refused alike. And each clause has an encoding that was written by hand.
+  - **What was wrong.** The oracle wrote a time under BASIC-PER as it was given, `2402291200Z` for one: 10.6.5 holds both
+    rule sets to X.690 11.7 and 11.8. And what this history said on the same day of 3GPP's protocols, that BASIC-PER
+    leaves their senders a choice of the zero bits after named bits and of the spelling of a time, is not so: no type of
+    theirs has a choice. Yet the canonical decoder left an element whose open type held such a spelling as octets, and
+    said nothing.
+  - **3GPP's protocols.** `tools/asn1/codecs.py` reads each by the rule that its specification names, BASIC-PER or BER,
+    and by the canonical form's own decoder beside it. Of 43,178 values of 21,592 types in 24 protocols the C read
+    the canonical octets, 16,711 strings with choices in them and 395,575 damaged ones as the oracle does, and wrote
+    of each what the oracle writes; 59,263 open types were read as the values they hold.
+  - **Faults.** `cgen-basic.json` (22), and `asn1-codecs.json` anew (35), all RED.
+
+- **2026-12-28 — IF-1, IF-4, IF-5, PORT-9: 3GPP's protocols are in the grammar corpus, both front ends say the
+  same of every module, and the generated C of each protocol is held to the oracle**
+  (`bcir/frontends/threegpp.py`, `bcir/frontends/asn1/{spec,corpus}.py`, `bcir/asn1/{cgen,cgen_der}.py`,
+  `tools/asn1/{corpus,codecs}.py`, CI `asn1-corpus`).
+  - **What is pinned.** 25 specifications in their newest versions, each the archive that 3GPP publishes, by URL,
+    length and SHA-256: RRC (TS 36.331, 38.331) and LPP (37.355), in unaligned PER; the 17 protocols of the radio
+    network's interfaces, S1AP, NGAP, RANAP and their kin, in aligned PER; MAP, CAP, the supplementary services and
+    Lawful Interception, in BER. 3GPP reserves the reproduction of its specifications. The tree holds their URLs and
+    digests, the names of their modules and the census's rows, and nothing else of them.
+  - **The reader.** A specification is a Word document in a zip archive. It marks its modules by `ASN1START`, by the
+    style of their paragraphs or by hidden `.$`, or puts them into files beside the document, and the manifest says
+    which. A module that is cut short, a mark that is not known, a header that has no name and is not expected is a
+    refusal. The reader of the archives is one for this corpus and for IF-13's. Of the one that IF-13 had, four things
+    were wrong, none of which its two documents show: a paragraph lost its text where it held another, text went
+    missing behind a `</w:moveFrom>` that nothing opened, a character reference past Unicode ended in a `ValueError`,
+    and members that are packed by bzip2 or lzma were unpacked with no bound.
+  - **The census.** 136 of the 185 modules compile, with 21,645 types, and among them is every module of the 20
+    protocols in PER. The C++ front end gives the same rows and the same inventories. Of the other 49, 48 import,
+    directly or through another, a module that the corpus does not have: ITU-T's (X.880, Q.773, Q.775), ETSI's (CS1,
+    CS2, HI2, the interception of IP access), and one that TS 29.002 imports and does not print. In the last, TS 29.078
+    begins a comment with a hyphen and a dash.
+  - **The generated C.** `tools/asn1/codecs.py` compiles all types of the modules that compile, not the PDUs alone,
+    under the rule that each specification names: a wrong element in a PDU's open type would stay octets there, and not
+    show. Of each type it takes two random values and four damaged copies of each value's octets, and the C and the
+    oracle must write the same octets, read the same, have as many open types as values, and refuse the same. 21,592
+    types, 43,178 values and 182,112 damaged copies agree now, over 140 MB of C, in ten minutes on one core.
+    Longer runs, with up to 24 values and 16 copies, found nothing more.
+  - **What was wrong in the generator**, each with the smallest input that shows it:
+    - Aligned PER read offsets that the range does not have. `INTEGER (0..4095)` read `1000` as 4096, a
+      value that it does not have (X.691 11.5.3), and `INTEGER (0..32767, ...)` read `008000` as 32768, a second
+      spelling of `8003008000`. The bound was left out where a range is a power of two: right for a bit field, which has room for
+      nothing larger, and wrong for the whole octets that aligned PER takes for 256 values and more. RANAP's `Cell-Id`
+      is such a type.
+    - The codec for DER and BER wrote and read a character string whatever its SIZE and its alphabet:
+      `PrintableString (SIZE (1..10))` read `1300`, and MAP's `Password`, four digits, `120430382032`. All other
+      strings, lists and numbers were held to theirs.
+    - PER's decoders called an encoding that was cut to no octets malformed where the value has no bits, and cut short
+      everywhere else.
+    - A constant for a value that C has as octets ended in a `TypeError` in a CHOICE. Three octets for an
+      `OCTET STRING (SIZE (4))` became four, the last a zero, and a number that its C type does not hold lost its high
+      bits.
+  - **What is not held.** 53 types are a NULL, which has no codec, and in RNSAP, NBAP and PCAP the table for `Outcome`
+    has no row to take a value from. RNSAP and NBAP keep their messages as octets in the PDU, since a procedure's key is a
+    SEQUENCE there, and RRC what its OCTET STRINGs contain; the messages are held as types of their own. The operations
+    of MAP and CAP wait for ITU-T's modules. And the generated C reads the canonical form of PER alone, where these
+    protocols are in BASIC-PER, which the entry above takes up.
+  - **CI.** The job `asn1-corpus` fetches the sources by their pins, derives the census anew, holds the C++ front end to
+    it, and runs the generated C of all 24 protocols, that of the seven smallest under ASan and UBSan as well.
+  - **Faults.** `asn1-3gpp.json` (69), `cgen-3gpp.json` (12) and `asn1-codecs.json` (32), all RED.
+
+- **2026-12-28 — IF-4, PORT-9: what the definitions of a module stand for has a bound, and is counted the same
+  in every order; the work to read a module is in proportion to it** (`bcir/frontends/asn1/`,
+  `bcir/asn1/{constraints,schema,values}.py`, `runtime/cpp/bcir_asn1_{model,parse,print}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Short modules had no end.** A line of a module may use the next one twice. Thirty such lines, of 800 to
+    2,800 octets, stand for more than any machine holds. Of fourteen ways to write them (actual parameters,
+    COMPONENTS OF, contained subtypes, value sets, alphabets, sizes, strings, object identifiers and others),
+    twelve still ran after 12 s on the front end as it was. Whoever may hand a module to a compiler could stop
+    it so.
+  - **What is built.** The front end counts the types, the values and the elements of constraints that it makes,
+    before it makes them. A module whose definitions stand for more than 524,288 of them is refused by name.
+    The largest protocol module that we know, 3GPP's NR RRC, comes to 46,846. The count is a matter of the
+    definitions alone. What is one is counted once, and what has to wait for something else is counted when it
+    has been read to its end. So a module is refused in every order of its assignments, or in none, and both
+    front ends count alike, to the one. LangRef 17.3 says what counts, and for which of several modules.
+  - **Other modules were read, slowly.** Names, tags, characters, enumeration items, ranges, rows and defined
+    syntax were searched for in lists, and what one type says was gone through again for each of its uses. So
+    the time grew with the square of the text. A library of 8,000 types used by 1,000 modules, 200 KB of text in
+    all, took the C++ census 21 s and 3.6 GB; it takes 0.2 s and 98 MB now. What is not counted is looked up and
+    not searched for, on both rails: constraints, components, classes, objects, tables, chains of definitions
+    and sets of modules. Alphabets are asked for each different character of a string, once.
+  - **A SET OF of many short elements beside a long one took their product in memory.** The Python codecs padded
+    every element to the longest one, to compare them as X.690 11.6 says. Reading 112,010 octets of DER took
+    1.3 GB. The octets without the zeros that they end with give the same order, and are the one key for it now
+    on every rail (111 MB, most of it the interpreter).
+  - **Found on the way, and right now.**
+    - A size below zero passed where it was an addition, excluded or cut off: `SIZE (0..5, ..., -1)`,
+      `SIZE (0..5 EXCEPT -1)`. A size is an INTEGER (0..MAX) (X.680 51.5.3). For the same reason `SIZE (N)`,
+      after `N ::= INTEGER (-1..3)`, is a legal one, of the sizes 0 to 3; it was refused.
+    - In `INTEGER (ALL EXCEPT (MIN..5)) (MIN<..10)` MIN is 6, the least value that is left (51.4.4), so 6 is
+      none of the type's. It was taken.
+    - An open end after values that are taken from the objects of an extensible set, as in
+      `INTEGER (S.&v) (MIN<..5)`, was read as if MIN were no bound, and the value that MIN is stayed in. Which value
+      that is cannot be known, since a later version may have more objects. It is refused by name now, as it was
+      for a REAL.
+    - A template, an object template, a value or a class that came to a module through two modules that import
+      from each other ended the Python census in an internal error, or counted for nobody.
+    - A name has at most 1,024 characters, where it could have any number.
+    - The tools that fetch the corpora and the pinned models named this project to each host they asked. They
+      give a neutral name now, and a test holds every download to that.
+  - **The inventory says a long part once.** The text by which one lowering is told from another wrote what types
+    share out for each of them, so it grew with the square of the module, or faster. What is longer than
+    1,024 octets stands in it once, and its digest where it is used. 23 of the 49 digests in the corpus census
+    moved for that alone: with the text as it was, none of them does.
+  - **Evidence.** `asn1_expansion_fixtures.py` has what every kind of definition counts, by hand; both front ends
+    are held to it, in other orders and with readings put off. Modules at the bound are read, and refused one
+    past it, whatever they are made of. For each kind of long part and each way to use it, each kind of chain and
+    each kind of set of modules, the steps of the Python front end are counted at three sizes, and the calls of the
+    C++ one: they may bend no more than the count does. A union of ranges, a defined syntax and the tags of a type
+    are held to what the clause says of them, over random ones. Random modules of links, objects, relations,
+    definitions and constraints are counted alike in every order and on both rails.
+  - **Faults.** 211 defects of the Python front end (`asn1-expansion.json`, `asn1-proportion.json`,
+    `asn1-look-ups.json` and five rows of `asn1-imports.json`) and 215 of the C++ one
+    (`cpp-asn1-expansion.json` and two rows of `cpp-asn1-front.json`) are each caught by the test that is named
+    for it. Lines that no test could tell from their absence had no effect, and are gone. Six older rows
+    of the C++ twin were caught by nothing any more: four have a case now, one points to the line that took the
+    place of its own, and one went with its code.
+
+- **2026-12-27 — IF-4, PORT-9: a value of one definition is a value of another only where the two are
+  one, by X.680 (02/2021) Annex C** (`bcir/frontends/asn1/lower.py`, `bcir/asn1/constraints.py`,
+  `runtime/cpp/bcir_asn1_{model,print}.hpp`, `bcir_asn1_lower.cpp`).
+  - **Wrong names passed, and right ones did not.** `DEFAULT v` may name a value of another type, and
+    `T (S)` may contain another type, where the two have the same values. Two types with parts, two lists and
+    two enumerations have them only if their definitions are identical (C.3, C.6.1). The front ends asked only
+    that both had parts. So after `A ::= SEQUENCE { i BOOLEAN }`, `B ::= SEQUENCE { i INTEGER }` and
+    `a A ::= {i TRUE}`, `SEQUENCE { x B DEFAULT a }` compiled, with a DEFAULT that B does not have, and an item
+    of one enumeration was the DEFAULT of another without such an item. A contained type was the other way
+    round: it was refused unless it was the very same object, so a definition written twice was none.
+    Of 3,000 random pairs, 745 are two definitions, and the code before took the value in 719 of them; 1,829
+    are one by the letter, and it refused the contained type in 1,583.
+  - **What is built.** What two types are at once, their kind, an enumeration's items, a list's name for its
+    element, is asked at once. What is in them is compared once all is read, when names, COMPONENTS OF,
+    selections, instances and automatic tags are worked out, which is most of what C.3.2 asks. Pairs that were
+    found to be alike are kept together, so types that lead back to themselves, or that hold others twice at
+    each level, are compared in proportion to their definitions. A refusal says where the two are apart, "at
+    s.e.y". A constraint or a tag on the two types themselves does not count (C.4.2, C.4.3).
+  - **Coarser than the letter in what is declared** (LangRef 17.3): what the front end does not keep, such as a
+    bracket's version number, and types that name a class or an object set, which C.3.3 takes for identical to
+    none. RFC 5911, RFC 5912 and RFC 8018 have named DEFAULTs of such types. Stricter in one thing: a time
+    written in two ways inside a DEFAULT with parts, or inside an inner type constraint.
+  - **A printed union was another union.** `(A | (B | C))` was printed as `(A | B | C)`, and the same for `^`.
+    The values are the same and the tree is not, and the C++ printer did it too. Two pinned digests moved with
+    it: that of SCVP-2009 in the corpus census, whose `CertChecks` is a union of two value sets, and that of a
+    module in the C++ harness, which has a value set with another in it.
+  - **Evidence.** `asn1_x680_rules.py` has a pair of definitions for each transformation of C.3.2, for each thing
+    that keeps two apart, and for each that is taken for one all the same, each asked three times: as a named
+    value, and as a contained type both ways. `asn1_definition_gen.py` makes random definitions, writes them in
+    another way or changes them, and works the standard's normal form out from the notation alone; the front
+    end agrees with it on every pair. Two that are identical by the letter also encode a value alike under
+    every rule that the letter leaves alone. The C++ twin is held to the oracle over all of it. None of the 829
+    modules collected from other projects is read otherwise than before.
+  - **Faults.** `asn1-definitions.json` (105) and `cpp-asn1-definitions.json` (69), and two more for the C++
+    printer. Nine rows of five tables moved with the code, and four are rows of the new tables now. All RED.
+
+- **2026-12-27 — IF-4, PORT-9: a module means one thing in whatever order its definitions, and the
+  modules beside it, are read** (`bcir/frontends/asn1/`, `bcir/asn1/{schema,admit}.py`,
+  `runtime/cpp/bcir_asn1_{model,parse}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The order decided.** X.680 lets definitions lead back to themselves (3.8.61) and says nothing of
+    their order. The front ends read them in turn, and where one needed something that was not read yet
+    they refused it, or went on with what they knew. Of 6,000 random modules, each in eight orders of its
+    assignments, 39 were read in some orders and refused in others, and 4 compiled to different types.
+  - **One of these wrote wrong octets and said nothing.** With `L ::= SEQUENCE OF R` before
+    `R ::= SEQUENCE { n INTEGER, kids L DEFAULT {} }`, the DEFAULT was read as a record of nothing, and not
+    as an empty list. A list that is empty was then encoded where it is to be left out (DER
+    `3005800101a100` for `3003800101`), and a decoder gave `{}` for one that was left out. None of the
+    3,399 DEFAULTs in the modules collected so far is such a one.
+  - **Another gave a type the bound of its neighbour.** Two references to a template are one type if their
+    actuals mean the same. Of a value set, that was asked of what had been read of it, and what a
+    `WITH COMPONENT` or `WITH COMPONENTS` says of a part may still wait. So `T {{WITH COMPONENT (0..v)}}` and
+    `T {{WITH COMPONENT (0..w)}}` were one type, with the bound of whichever was read first, if `v` and `w`
+    were known only later. Such a set is now told from another by its notation, with its module and what its
+    names stand for there.
+  - **What is built.** Each type, constraint, DEFAULT, value, object and set is read once. If it needs one
+    that is still being read, it is put off, and is read again once that is there. What needs itself is
+    refused by name, wherever the reading began. No reading goes on with less than it needs, so a refusal
+    is final and the verdict is the same in every order. Nor does it take over anything of the question that
+    came to it, such as which tags a type can have. Of several things that are wrong, the first that is come
+    to is told.
+  - **Modules that import from one another** say one thing in any order too. What one module's templates
+    make for another was checked only if the other was read first: tags that collide in an instance passed
+    in one order, and were laid to the wrong module in the other. Each module is told what is wrong in it;
+    one that needs a refused one is told which.
+  - **A DEFAULT without an end.** A component that is left out has its DEFAULT (25.12), so
+    `T ::= SEQUENCE { a T DEFAULT {} }` has no value that can be written down. It compiled, and is refused by
+    name. Where the octets of a DEFAULT hold the type again, decoders, the checker and the generator ran
+    without an end, or ended in a RecursionError. Such a component now stays left out, which says the same.
+    DEFAULTs of open types that are nested in one another are read once each, where n of them took 2^n.
+  - **Also read now**: a module without an IMPORTS clause takes from the modules that its external
+    references name (13.17), in the census and so on the C++ rail. And where a module is read without one
+    that it takes from, what nothing uses is passed over in two more forms: a name in capitals that leads
+    there by way of another, and an object in which braces follow a name from there. **Also held now**: the
+    fields and DEFAULTs of a parameterized class's instance that no object is of.
+  - **Evidence.** 667 of the 829 modules collected from other projects compile, one more than before. None
+    was lost, and none means anything else than it did. The rules of X.680 to X.683 are read in several
+    orders. Random modules, legal and not, are read in several orders, cut in two that import from each
+    other or only name each other, and with a third that is missing; the C++ front end is held to the oracle
+    over all of them. The rules' modules and random ones are also read with readings put off, at random,
+    that nothing has to wait for, and are what they are without that. It was this, and no order, that showed
+    the neighbour's bound. The C++ lowering needs 1.5 MB of stack at its depth bound now, where it needed 1;
+    2 MB are declared, and tested.
+  - **Faults.** `asn1-order.json` (101), a row more for X.683, and 40 for the C++ twin; 90 rows of 13 tables
+    moved with the code, and five went out with it. All RED.
+
+- **2026-12-27 — IF-4, PORT-9: every subtype constraint read by its own grammar, and every value held
+  to it, against X.680 (02/2021) 50 and 51** (`bcir/frontends/asn1/`, `bcir/asn1/`,
+  `bcir/contract/asn1_bridge.py`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`,
+  `bcir_asn1_lower.cpp`).
+  - **Wrong values passed, and right ones did not.** The front ends kept an inner type constraint, a
+    pattern and a value in braces as text, and the checker passed over that text. So
+    `(WITH COMPONENTS {..., a PRESENT})` took a value without `a`, and
+    `CHOICE {x INTEGER, y NULL} (WITH COMPONENTS {x (1)})` took `x : 2`. No constraint on a NULL was
+    ever asked. And a type constrained by itself, `IA5String (IA5String)`, had no value at all. Of 418
+    verdicts on values of 124 types, the code before took 96 values that the type does not have, and
+    refused 8 that it has.
+  - **The table.** `asn1_x680_rules.py` has 302 rows more, for each element of a constraint on each
+    kind of type. The front end took 141 of the 207 modules among them that X.680 forbids, and refused
+    8 of the 95 that it permits. Both front ends answer every row alike now.
+  - **What is read now**: component lists and constraints on elements, with whatever constrains a part
+    further in, CONTAINING included; types as constraints on an open type; patterns, as the strings
+    they are; and single values and ranges of every type, each in its type's notation. A constraint
+    names only values that the ones before it leave in the extension root (50.8, 50.10, 50.11), which
+    was asked of INTEGERs alone.
+  - **A constraint waits for the types that it needs**, and what needs the constraint waits for that.
+    How many bits `{x}` has, or of which base a REAL's DEFAULT is, had depended on the order of the
+    assignments: of the six orders of three lines two compiled and four were refused, or two of them
+    gave the DEFAULT another base.
+  - **A general constraint does not end an extension.** `INTEGER (0..7, ...) (CONSTRAINED BY {})` is as
+    extensible as the type before it (the NOTE of 50.11). UPER wrote 5 as `a0` and writes `50` now, and
+    OER wrote `05` and writes `0105`.
+  - **The checker is exact where it answers**, about EXCEPT with markers behind it, the size of a bit
+    string, and the characters that nested FROMs leave. Where the verdict turns on a PATTERN, a
+    property setting or a range of times it says that it cannot tell.
+  - **The generator aims at what a constraint says.** Its search has an end at any depth, and each row
+    of a table has a turn. Before, it gave values that broke a relation further in (43 of 60 seeds for
+    one small type) and found none for some types that have them.
+  - **A type and its subtypes of this kind are one type to the codecs**: one C struct, one name under
+    XER, the same encoding instructions. The contract bridge refuses by name a constraint that a
+    contract cannot say, where it had dropped it.
+  - **Refused by name, and in LangRef 17.3**: a string type that is left no character; two definitions
+    that read alike as one type (C.3); a subtype whose own inner constraint names it.
+  - **Evidence.** The table on both front ends, in other orders too. Random types that lead to one
+    another under constraints, random sets of strings and random related components, whose values are
+    known as they are drawn: the checker and the generator are held to them, and the C++ front end to
+    the oracle over them, over their other orders and over mutants. The generated C for the corpus is
+    the same, octet for octet. Of 829 modules collected from other projects 666 compile; it was 668.
+    Both that went out are asn1c's own tests: one has a table constraint on an INTEGER, which X.682
+    10.1 does not have, and one says PRESENT of a component with a DEFAULT, which 51.8.10.1 does not.
+  - **Faults.** `asn1-subtypes.json` (112), `asn1-subtypes-values.json` (80), and 52 rows for the C++
+    twin; 49 rows of 12 other tables moved with the code, and one more is in X.682's. All RED.
+
+- **2026-12-26 — IF-4: the generated C orders a SET OF by its elements' own encodings, at a cost that
+  the size of the set bounds** (`bcir/asn1/cgen.py`, `cgen_der.py`).
+  - **A legal message was refused.** A canonical rule puts the elements of a SET OF in the order of
+    their encodings, each by itself and from an octet boundary (X.691 11.1, 22.1). In a message, aligned
+    PER pads an element by where it stands. The generated APER decoder compared the bits as they stand
+    there, so that it could refuse what the oracle writes and reads. Of the 323 SET OFs in the corpus 16
+    have elements to which that can happen, all of them CMS's sets of certificates. The decoder and the
+    encoder note where an element's first padding begins now, and compare what the element is by itself.
+  - **An encoder's work was not bounded by the size of its value.** COER's and PER's found the next
+    element by encoding all that were left once more: some three times n encodings for a set of n, and
+    that for each level of sets within sets. DER's sorted by insertion, n^2 comparisons even for a set
+    in its order. Now each element is encoded once, and once more if a set is not in its order, and the
+    encodings are sorted by merging. A set in its order is written in one pass, and needs no room but its
+    encoding's. On one host (gcc 13, -O2) a reversed set of 2,000 INTEGERs took 4 to 27 ms by the rule,
+    and one of 70,000 takes 5 to 21 ms now; sets of two, ten deep in one another, took COER 1.5 ms, and
+    take 0.01 ms.
+  - **The room is a contract.** An encoder allocates nothing, so what a sort needs is taken from the
+    output buffer, behind what is written. The generated header says how much, and the answer is
+    `E_SPACE` with an octet less.
+  - **Evidence.** `test_asn1_set_order`: twenty types with sets, values drawn for each, the octets and
+    the refusals of the oracle on COER, UPER and APER; sets of up to 65,537 elements over their
+    fragments; encodings, comparisons and octets moved are counted, not timed; the least room of each
+    rule is found octet by octet. The sanitizers run over all of it. gcc 13, clang 18 and clang 23 compile
+    the generated C with `-Wall -Wextra -Wpedantic -Wshadow -Werror`, clang 23 also for 32-bit x86 and ARM.
+  - **Faults.** `asn1-set-order.json` (30), all RED.
+
+- **2026-12-26 — IF-4, PORT-9: table and contents constraints on both front ends and in every codec,
+  read against X.682 (02/2021)** (`bcir/frontends/asn1/`, `bcir/asn1/`,
+  `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The table.** `bcir/tests/asn1_x682_rules.py` holds X.682 clause by clause, as those of X.680,
+    X.681 and X.683 do. The front end took 104 of the 163 modules that it forbids, and refused 2 of
+    the 129 that it permits. Both front ends answer every row alike now.
+  - **An open type could have another component's type.** Of the names in an at-notation only the last
+    counted, and it was looked for beside the open type. Where `{@a.id}` stood next to a component
+    `id`, that one chose the row: a wrong value, and no refusal. Which component the names lead to is
+    settled in the front end now, by clauses 10.8 to 10.15.
+  - **Wherever that component is**, every codec, the checker and the generator resolve the open type:
+    beside it, further in, further out, in a SET, and through the lists and strings between. Two
+    at-notations on one column each count, where the second had replaced the first.
+  - **A string with a contents constraint** has in it an encoding by the rules of its message (11.4),
+    or by those that ENCODED BY names (11.6). ENCODED BY was passed over, and what a string contains
+    was read only under a component, and as DER under the text rules. XER writes the element of the
+    contained type now, JER the member `containing`, and a transcoder writes the string's contents by
+    the rules it writes the message by.
+  - **A DEFAULT with an open type in it** is a value and no rule's octets. The generated C had one
+    constant for all, in DER. So its COER, UPER and APER encoders sent such a component at its
+    DEFAULT, and its decoders took that second spelling. Seven DEFAULTs of the corpus have one,
+    RSASSA-PSS-params' among them. Each rule has its own constant now. Where nothing tells of which
+    type the open type is, only DER has octets for it, and a component left out stays left out under
+    every other rule, instead of being sent on as another value.
+  - **A canonical decoder compares the octets that it received.** Each encoded the value once more
+    that it had read. A later version's component was refused where it differed from the DEFAULT only
+    in an addition that this version does not know, by the generated C too, and so was a SET OF in
+    CANONICAL-PER whose order such an addition decided. And each level of nesting doubled the work, so
+    that a short message could keep a Python decoder busy for as long as its sender liked. Every part
+    is encoded once now, which a test counts.
+  - **One value, one verdict.** The checker holds a component that is left out to its relations at its
+    DEFAULT, says nothing of the rows of an extensible set but those it can tell (X.681 12.9), and
+    reads octets by the rule that they are of.
+  - **What is no value of its type** is refused by name on every rule: no encoder takes the names of a
+    mapping for the items of a list, and GSER writes neither `TRUE` nor `NULL` for anything else.
+  - **What is read beyond the standard, and what is refused by name**, are in LangRef 17.3. Two things
+    are known and next. The generated APER decoder compares a SET OF's elements where they stand,
+    their padding included, so it can refuse a legal one that the oracle reads. And a table constraint
+    on a type that is no field of a class is still kept as text.
+  - **Evidence.** The table on both front ends, each module with its assignments in other orders; 4,000
+    generated structures whose relations a second statement of clause 10 judges; values of each legal
+    one under every rule, and with one component changed, which the checker has to see. The comparison of
+    two values, which every differential asks, is held to what it must tell apart in each type. Of the
+    generated C for the corpus, 2,348 files, 2,062 are the same octet for octet, 274 differ by a pair
+    of parentheses, and 12 are the three types whose DEFAULTs changed. Of 829 modules collected from
+    other projects, 668 compile; it was 669. The one that went out is asn1c's own test of
+    `CONSTRAINED BY { ... }`, which 9.1 does not have.
+  - **Faults.** `asn1-x682.json` (71), `asn1-x682-values.json` (90), `asn1-canonical-octets.json` (16),
+    `asn1-open-defaults.json` (11), `asn1-value-model.json` (13), 6 new rows for the additions' table, 5
+    for the comparison of values and 39 for the C++ twin; 65 rows of 16 other tables moved with the
+    code. All RED.
+
+- **2026-12-25 — IF-4, PORT-9: parameterization on both front ends, read against X.683 (02/2021)**
+  (`bcir/frontends/asn1/`, `runtime/cpp/bcir_asn1_{parse,print,model}.hpp`, `bcir_asn1_lower.cpp`).
+  - **The table.** `bcir/tests/asn1_x683_rules.py` holds X.683 clause by clause, as those of X.680 and
+    X.681 do. The front end took 74 of the 184 modules that it forbids, and refused 45 of the 127
+    that it permits, and 11 of the 25 sets of modules. Both front ends answer every row alike now.
+  - **A template is judged where it is written.** Clause 8 asks things of the assignment itself: what
+    each dummy can stand for, by its spelling, its governor and its uses together; that it is used;
+    that nothing is defined by itself; that a type which leads back has an end. Little of that was
+    asked, and only where something instantiated the template.
+  - **Whose names.** A name in an actual is the one of the module that writes it (9.8). In a set of
+    values, in a contained subtype and in a component taken in by COMPONENTS OF it was looked for
+    where the template is, and was refused or was another module's.
+  - **One name, two things.** With `T {E : a} ::= SEQUENCE {x E DEFAULT a}` and an item `a` of E, the
+    DEFAULT is the item (8.4 NOTE). It was what the dummy stands for, a wrong value and no refusal.
+    A bit of a BIT STRING is named only in braces (X.680 22.9), so a value of its name is one.
+  - **Built:** parameterized classes, objects and object sets in every place X.681 has for one, a
+    dummy that governs another, a value set or a type for either, `Name {}` in EXPORTS and IMPORTS
+    (9.1), templates of two modules that hand a type to each other, an abstract syntax with a
+    parameter (10), and a tag over an instance that is still being built.
+  - **The two gaps that the X.681 slice named** are closed: a component that COMPONENTS OF takes from
+    another module governs a column as one written there does, and the names in an actual for a set of
+    REAL values are those of the module that writes it. A dummy named in a constraint has its governor
+    too, so a REAL's is no longer taken for an INTEGER's.
+  - **In proportion.** What holds a template to its rules reads it once for all its dummies, and the
+    ways that lead back are looked for once in a module. A test on each front end holds the cost of
+    2,000 templates in a row to that of 500.
+  - **What is read beyond the standard**, and the bound of 64 nested instances, are in LangRef 17.3.
+  - **Evidence.** The table on both front ends, each module with its assignments in other orders;
+    each instance against the same type written out, by hand and generated; 468 sets of types that
+    lead back to themselves by way of a template or an object, 142 of which were refused; rings of
+    generated templates against a second statement of 8.8. Of 829 modules collected from other
+    projects, 669 compile; it was 672. One came in, and of the four that went out three are asn1c's
+    own tests of a dummy that nothing uses (8.6), and the fourth imports from one of them.
+  - **Faults.** `asn1-x683.json` (110), 29 new rows for the C++ twin and two for X.680's and X.681's
+    tables; 34 rows of six other tables moved with the code. All RED.
+
+- **2026-12-25 — IF-4, PORT-9: the object layer of both front ends, read against X.681 (02/2021)**
+  (`bcir/frontends/asn1/`, `bcir/asn1/{schema,constraints,admit,generate}.py`, `runtime/cpp/`).
+  - **The table.** `bcir/tests/asn1_x681_rules.py` holds X.681 clause by clause, as the X.680 table
+    does. The front end took 132 of the 195 modules that it forbids, and refused 42 of the 126 that
+    it permits. Both front ends answer every row alike now.
+  - **A table could come out empty.** The type of an object may hold the set the object is in, as RFC
+    5652's content types do. The type read first then had every row and the next one none, so its open
+    type resolved to nothing. An object has one row now, its own, and gets its types once the module's
+    are built. IF-1's census had such an empty table; it has six rows.
+  - **Names handed on.** A class, its alias, or a dummy that reached another module's template was
+    read with that module's names, or refused. Each is read where it is written.
+  - **Built:** the columns of linked objects (13.2), DEFAULT cells, set arithmetic over objects,
+    information from objects of every kind in Table 1 (15), INSTANCE OF as Annex C has it, a class's
+    own syntax by clause 10 (`defined_syntax.py`), and a table constraint on a value field, which the
+    checker holds a value to and the generator draws from.
+  - **A type may have a name in capitals** (X.680 12.2). Such modules were refused; what a name is, its
+    assignment says now, wherever it stands.
+  - **What is read beyond the standard**, and two bounds of BCIR's own, are in LangRef 17.3.
+  - **Errata.** The corpus manifest quotes the RFC Editor's verified errata of the modules that are no
+    ASN.1 as they are printed (RFC 3281, 5911 and 8018). 49 of the 62 modules compile; it was 45.
+  - **A DEFAULT whose type is reached through a link** (9.8 b) was held to nothing. It is a value of
+    the type that the linked class's field has.
+  - **Whose refusal it is.** Of modules that import from each other, the one that came upon a wrong
+    type, value or object first was told of it, and the one that has it that an import of its own is
+    refused. Each is told what is wrong with itself now, in any order.
+  - **Evidence.** The table on both front ends; sets of modules that hand classes, types and dummies
+    on, or fail to, and generated object modules, each in every order; the checker and the generator
+    held to the columns; the modules whose meaning the Python tests work out by hand, in the C++
+    twin's parity test too, since five faults injected into the twin had gone unseen without them.
+  - **Faults.** `asn1-x681.json` (117), 31 new rows for the C++ twin and five for the corpus. All RED.
+
+- **2026-12-23 — IF-4, PORT-9: two instances of a template are one only where their actuals mean one
+  thing** (`bcir/frontends/asn1/lower.py`, `runtime/cpp/bcir_asn1_lower.cpp`,
+  `bcir_asn1_model.hpp`).
+  - **What was wrong, since the REAL slice below.** The constraint of a REAL is kept as text until
+    its type is known, and the key of an instance held that text without what its dummies stand for.
+    With `P {REAL : n} ::= Q {REAL (0.5..n)}`, the types `P {1}` and `P {2}` shared one instance of
+    `Q`, so the second had the bound of the first, on both front ends.
+  - **Now** the key holds each dummy the text names, with its value. A dummy it does not name is no
+    part of it, so a template that hands itself such an actual still ends.
+  - **One value, one key**, whichever module wrote it. RFC 5912's `DirectoryString {ub-name}`,
+    instantiated from two modules, is one type. The census moved by its label alone.
+  - **Evidence.** A test of three nested templates and one recursive one, two rows in
+    `asn1_x680_rules.py` that both front ends lower, and three faults on each. All RED.
+
+- **2026-12-23 — IF-4, PORT-9: the constraints of a REAL, read against X.680 (02/2021) 21 and 51 and
+  X.696 12** (`bcir/asn1/constraints.py`, `bcir/frontends/asn1/lower.py`, `runtime/cpp/`).
+  - **What was wrong.** The front end read one form, `WITH COMPONENTS` with a mantissa, base 2 and an
+    exponent, all closed ranges of literals; any other was kept as text and constrained nothing. And
+    it gave that form zero and the special values, which X.680 21.5 NOTE 2 says it does not have.
+  - **Now** each REAL constraint is read on both front ends: component lists in any part, single
+    values, ranges in the order of 51.4.2, set arithmetic, extension markers, and the dummies of a
+    parameterized type inside any of them. The bounds are exact whatever their size.
+  - **Two questions, two answers.** `real_seen` is what an encoding sees and what every codec holds a
+    value to; `RealComponents.known` is what the type holds, for the checker. OER's IEEE forms, JER's
+    bare base-10 number, the generated C and the layout report all come from the first.
+  - **Schemas change with it.** The comparator harness's `REAL` fields say `0 |` now, as the standard
+    asks.
+  - **NOT-A-NUMBER.** CANONICAL-OER wrote whichever NaN the host had. It writes and reads one now.
+  - **Evidence.** 41 new rows in `asn1_x680_rules.py` and the module `test_asn1_real_constraints.py`:
+    X.696 12's worked bounds, each value set against every spelling by brute force, and the generated
+    C with each special value alone in a type. The two front ends agree on 4,500 random REAL
+    constraints.
+  - **Faults.** `asn1-real-constraints.json` (52), and 19 rows of five other tables moved with the
+    code. All RED.
+
+- **2026-12-23 — IF-4: the OER rails read against X.696 (02/2021); one set of values on every rule**
+  (`bcir/asn1/oer.py`, `oer_time.py`, `cgen.py`, `runtime/c/bcir_emit.c`, `bcir_oer.c`).
+  - **Built, on every OER rail:** an untagged CHOICE as an alternative of a CHOICE, whose tag is
+    written twice (20.1 NOTE 3); tag numbers above 62 in the generated C and in the write plan
+    (8.7.2.3); OID-IRI and RELATIVE-OID-IRI (23, 24), EXTERNAL, EMBEDDED PDV and CHARACTER STRING (26,
+    25, 28); and, on the oracle, DATE, TIME-OF-DAY, DATE-TIME and DURATION (29). cgen compiles 583 of
+    the corpus's 587 types now, under every rule; the other four are a bare NULL.
+  - **Refused now, where it was read:** a second spelling of a tag, and a set unused bit in a BIT
+    STRING or a preamble. Both were taken for BASIC-OER options, and clause 31 lists neither.
+  - **Bounds.** The encoders wrote tag numbers past 32 bits that no decoder here reads; one function
+    writes a long tag for every rail and refuses them. A list of NULLs could ask a PER or OER
+    decoder for 2^32 elements in seven octets; a message has at most 2^20 such elements now.
+  - **Identifiers.** JER, XER and GSER read and wrote `3.1`, `1.40` and a single arc, which no BER,
+    PER or OER encoding holds, and the binary rules read a RELATIVE-OID of no arc. One predicate
+    decides for the front end, the checker and every rule, both ways.
+  - **A SEQUENCE with no components** made the generator write C that does not compile without
+    warnings. It compiles and round-trips under all four rules now.
+  - **Faults.** `asn1-x696.json` (37) and eleven new rows in `if4.json`, all RED.
+
+- **2026-12-23 — IF-4, PORT-9: the front ends read against X.680 (02/2021); an extensible type's
+  additions; the order of a SET and a CHOICE** (`bcir/frontends/asn1/`, `runtime/cpp/`,
+  `bcir/asn1/schema.py`).
+  - **The table.** `bcir/tests/asn1_x680_rules.py` holds X.680 clause by clause: a module for each
+    rule, read or refused with the words that name the clause. It also lists what is refused by name
+    although legal, and what is read although forbidden. The Python front end and its C++ twin
+    answer every row alike.
+  - **What changed most, on both rails:**
+    - tags are compared as clauses 25.6, 25.7, 27.3, 29.3 and 52.7 say, a later version's addition
+      included, and automatic tagging is decided and counted as 25.9 and 25.10 say;
+    - EXTENSIBILITY IMPLIED (13.4) reaches every SEQUENCE, SET, CHOICE and ENUMERATED;
+    - a value is held to its type wherever it is written, assigned or a DEFAULT, and a constraint to
+      a type it applies to;
+    - IMPORTS, EXPORTS and external references follow clauses 13 and 14, with three tolerances real
+      modules need;
+    - a contained subtype that contributes no value is refused (C.6.2), and one that is NULL prints
+      as `INCLUDES NULL`. Annex C's own examples found the first, and a stricter print test the
+      second.
+  - **Additions.** `schema.additions_violation` is the one predicate for which additions a value may
+    have (25.13, 25.15). Every encoder and decoder asks it, the generated C included. A value with an
+    addition but without a mandatory one before it was accepted on every rule, and BER read it back
+    as another value.
+  - **Order.** Canonical PER and OER sorted a SET's additions among its root, and ranked an untagged
+    CHOICE by its additions too. X.691 21 and 23.2 and X.696 18.2 sort the extension root alone. One
+    function now gives the order to every rail; asn1c numbers alternatives the same way.
+  - **BCIR-GEN's ASN.1 lexer (rung M4) follows.** `asn1_lexical.bgr` states the same clause, so it
+    has the same rules now: each newline of 12.1.6 ends a comment, the no-break space is white
+    space, a non-breaking hyphen is a hyphen in a name, a cstring holds no control character, and a
+    realnumber is a lexical item. The two lexers are held together over random strings of these.
+  - **Faults.** New tables `asn1-x680.json` (68) and `asn1-extension-additions.json` (38);
+    `asn1-imports.json` grows by 15, `cpp-asn1-lower.json` by 32, `cpp-asn1-front.json` by 18 and
+    `gen.json` by 6. Every row is RED.
+
+- **2026-12-23 — IF-4, PORT-9: time types, base-10 REAL, the PDV types, imports and canonical text**
+  (`e5c2eab2`; the second part of the audit against X.690 and X.691).
+  - DATE, TIME-OF-DAY, DATE-TIME, DURATION, TIME, OID-IRI and RELATIVE-OID-IRI have values, DEFAULTs
+    and constraints, each held to its own notation.
+  - A base-10 REAL is a `Decimal` and keeps its base on every rail, with X.690 11.3.2's NR3 contents.
+  - EXTERNAL, EMBEDDED PDV and CHARACTER STRING are the SEQUENCEs the standards give, under their own
+    tags.
+  - A name in IMPORTS comes from the module that lists it. The lookup tried each imported module in
+    turn, so a namesake in an earlier one changed a type's bounds without a word.
+  - CXER and CANONICAL-JER read one spelling only, the encoder's.
+  - The test that compiled the corpus's generated codecs is six tests: clang 23 needed over fifteen
+    minutes for all of them in one call.
+  - `7e38e015` then fixed a CMS test that expected a refusal which comes about 255 times in 256.
+  - **Faults.** `asn1-imports` 17, `asn1-pdv` 14, `asn1-time-types` 25, `asn1-real-bases` 18 and
+    `asn1-canonical-text` 14, all RED.
+
+- **2026-12-22 — IF-4, IF-8: the PER and DER rails read against X.691 and X.690 (02/2021), and
+  asn1scc in the comparator harness** (`c4f28d3b`).
+  - **PER.** One model of which constraints PER sees (X.691 10.3, Annex B); a constraint nobody
+    models is named, never guessed at. Named bits (16.2, 16.3), enumeration additions (14.1, 14.3),
+    list counts past 16K fragmented by the generated C (17.5 to 17.8, 11.9.3.8), preambles past 64K
+    bits (19.3), and which defaults BASIC-PER may omit (19.5).
+  - **DER.** A constructed UTCTime or GeneralizedTime is not DER (10.2), and every DEFAULT is
+    compared by its DER octets, so a SET OF or a REAL default is one value.
+  - **asn1scc 4.9.235.0** (`bcir/compare/`) joins the harness on x86-64, which is all its release is
+    built for. It allocates statically, so it runs bounded twins of the schemas, and BCIR runs the
+    same twins beside it.
+    - It does the same work as BCIR on five datasets: log, mesh, minecraft_savedata, mk48 and
+      canada. On log its octets are BCIR's; on the others its encoding is larger.
+    - twitter and citm_catalog are refused by name: their text is not ASCII, and it has no
+      UTF8String.
+    - It carries no claim, since a claim needs a row on both host classes. This closes IF-8.
+
+- **2026-12-22 — IF-13: the live differential against osmo-pcu, run by hand**
+  (`tools/csn1/live.py`, `tools/csn1/osmocom_driver.c`; the record's new section,
+  [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).
+  - **The run.** With the owner's approval, osmo-pcu 1.5.3's CSN.1 decoder was built and run once,
+    on 760 random members of BCIR's sent sets, 20 for each of the 38 resolved messages.
+  - **Rejections.** It rejected 238 blocks, all for parts it does not implement:
+    - 200 for message types it has no decoder for;
+    - the Packet Downlink Assignment's multi-carrier escape;
+    - PSI Status's instance-bitmap placeholders;
+    - reserved access technologies;
+    - the NC bitmap 44.060 prints unterminated.
+  - **Fields.** Of the 4,108 field names the two decoders both read in the other 522 blocks:
+    - 3,760 agree outright, and 253 differ only in how osmo-pcu reports them;
+    - 95 are misaligned, every one in a block that reaches one of seven places where osmo-pcu's
+      tables leave 44.060 V19. Examples: Packet Pause's 2-bit message type, HFN_LSB as 7 bits,
+      PSI13's PBCCH channel coded as SI13's, and an extra bit after the Extension Bits IE.
+  - **The finding.** No BCIR defect was found. `live.py compare` exits 0 only when every
+    rejection and difference is attributed.
+  - **Kept out of CI.** The run builds GPL code, so no gate or CI job runs it.
+  - **Faults.** `csn1.json` grows to 41 faults, all RED.
+
+- **2026-12-20 — IF-13: CSN.1, a bit-layout front end over TS 44.060 and TS 24.008**
+  (`bcir/frontends/csn1/`, `tools/csn1/corpus.py`, CI `csn1-corpus`; the record,
+  [`research/BCIR_IF13_CSN1_2026-12-20.md`](research/BCIR_IF13_CSN1_2026-12-20.md)).
+  - **The reader** reads TS 24.007 Annex B's rules and the constructions TS 44.060 adds:
+    - `=` and `< no string >`;
+    - `!`, `&`, `exclude`, `==`, `//` and `val()`.
+    It accepts the specifications' spellings of a definition. A construction it does not know,
+    such as a function in an exponent defined in prose, is a refusal naming it.
+  - **The extraction** reads the descriptions out of 3GPP's published archives:
+    - braces drawn from the Symbol font;
+    - descriptions continued over table rows, with bit diagrams and explanations beside them left out;
+    - TS 24.008's CSN.1 paragraphs outside any table.
+  - **The corpus**, fetched by pin and never vendored, has 19 errata quoting the printed text and a
+    supplement for what the specifications define in prose.
+    - 447 of 44.060's 535 definitions read, and 25 of 24.008's 26.
+    - 14 of 20 uplink and 24 of 48 downlink RLC/MAC messages resolve to the end.
+  - **The codec** decodes a message as a member of the received set and encodes over the sent set.
+    - It takes an error branch, or a part received but never sent, only when no other parse exists.
+    - It pads relative to the pattern and the message's offset, and cuts `//` groups on sending.
+    - Random members of every resolved message's sent set decode, re-encode and decode again to
+      the same parts.
+  - **The evidence:**
+    - Three fixtures are derived by hand from the descriptions and are bit-exact; one is octet for
+      octet the block osmo-pcu's own test decodes.
+    - Against osmo-pcu's published decoder results (read as data, never run), 375 fields agree and
+      none differ. 24 of 26 verdicts agree: the two others are BCIR refusing a prose function and a
+      vector osmo-pcu's own test calls malformed.
+    - The fault table `csn1.json` has 35 faults, all RED.
+
+- **2026-12-20 — IF-10 decided, and IF-9's certificate and JSON records** (from CI's two
+  `compare-harness` jobs on `238b3884`).
+  - **H2, a STOP** ([`research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md`](research/BCIR_IF10_SCHEMA_BOUND_JSON_2026-12-20.md)).
+    - **Size:** JSON text with zstd at level 19 is smaller than every uncompressed encoding on all
+      three corpora. Twitter's is 35,774 octets against BCIR UPER's 216,389. Uncompressed, BCIR's
+      best rule is the smallest encoding on twitter and canada.
+    - **Time:** Protocol Buffers decodes faster on twitter (0.894x and 0.933x BCIR's time) and
+      canada (0.527x and 0.633x), and slower on citm_catalog (2.062x and 2.885x). Each is resolved,
+      with A/A in band.
+    - **The outcome:** with H1, H2 and H3 STOP and H4 a GO, IF-10 is decided. No named BCIR profile
+      follows, and H4's canonical identity stands on its own.
+  - **The certificate workload**
+    ([`research/BCIR_IF9_CERTIFICATES_2026-12-20.md`](research/BCIR_IF9_CERTIFICATES_2026-12-20.md)):
+    OpenSSL's `d2i_X509` and `X509_verify` take 1.022x BCIR's time on x86-64 and 1.028x on aarch64.
+    Signature verification and validity are included, and A/A is in band; the crypto dominates, as
+    written down in advance. It is one claim, stated with its magnitude.
+  - **The JSON workload**
+    ([`research/BCIR_IF9_JSON_DOCUMENTS_2026-12-20.md`](research/BCIR_IF9_JSON_DOCUMENTS_2026-12-20.md)):
+    46 claims, each with its magnitude, and the losses beside them in the verdict table.
+    - simdjson takes 1.75x to 9.06x BCIR's time and yyjson 1.63x to 5.91x, by corpus and host.
+    - asn1c's canonical OER takes 23.4x on citm_catalog.
+    - Protocol Buffers wins twitter and canada on time.
+
+- **2026-12-20 — IF-9: selected-field access** (`bcir/compare/schema.py`, `drivers.py`,
+  `tools/compare/driver.h`, `compare.py`, `claims.py`).
+  - **The path.** Each benchmark dataset names one field of every element of its root list
+    (`schema.SELECT`): a log's size, a triangle's normal's z, a player's score, an update's score.
+    The path is resolved against the schema, so one that ends anywhere but at a scalar is refused.
+  - **The work.** A driver's new `select` mode decodes, then folds that field of each element: the
+    count, then each value.
+    - BCIR's rules, Protocol Buffers, FlatBuffers and Cap'n Proto emit the walk.
+    - Cap'n Proto's walk reads the list once, since each read is charged to its traversal limit.
+    - FlatBuffers' walk takes a struct field as a pointer or a reference with one helper.
+  - **Same work and timing.** Each selection is held to `schema.select_fold`, and a different
+    fold fails the run. Each is then paired against BCIR's reference rule as a whole process
+    (`select_process`), with its own A/A control.
+  - **The record.** `claims.py` reads the metric, scopes a claim to it with its magnitude, and
+    keeps the loss the roadmap wrote down in advance (formats that read in place win) as verdict
+    rows.
+  - **Locally:** `compare: PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99 selected=22
+    octets-equal=21`.
+  - **A defect the sweep found.** `dr_codec`'s new slot left every other driver's initializer one
+    field short, an error under `-Wextra -Werror`. Every emitter now spells it.
+  - **Faults.** `compare.json` grows to 57 with CM-53 to CM-57, all RED.
+
+- **2026-12-20 — IF-9: the certificate workload, and cgen's wide INTEGER** (`bcir/compare/certs.py`,
+  `tools/compare/cert_check.h`, `bcir/asn1/cgen.py`, `cgen_der.py`).
+  - **The wide INTEGER.** An X.509 serial number may take twenty octets; cgen carried every
+    unconstrained INTEGER as `int64_t`, and 93 of a CA bundle's 120 certificates stopped at
+    `E_LIMIT`. With `generate(..., wide=True)` an unconstrained INTEGER is `P_octets`: its minimal
+    two's complement octets, zero-copy where the rule allows.
+    - **Rules:** written and read on COER (X.696 10.4), UPER and APER (X.691 12.2.6, with APER's
+      alignment from the one `_aligned_calls` rewrite) and DER (X.690 8.3).
+    - **Held to the oracle:** for values past 64 bits, negative values and every octet boundary.
+    - **Refused:** a spelling with an octet too many, or none, is refused both ways (X.696 31.4
+      under canonical OER, X.690 8.3.2 under BER and DER).
+    - **Without `wide`:** a module's C is unchanged.
+    - **On real certificates:** every certificate in the bundle, and all 113 of Mozilla's roots,
+      decodes and re-encodes octet for octet.
+  - **The workload** (§4.2's certificates). The corpus is Mozilla's CA roots as certifi 2026.11.20
+    bundles them (MPL-2.0, its sdist pinned by SHA-256, never vendored), and the tape is the bundle
+    framed.
+    - **The work:** each certificate is parsed whole: version, serial, both signature algorithms,
+      issuer and subject by name attribute, validity, the key, and every extension. It is then
+      validated as far as a root is: its two algorithms are held equal, its signature is verified
+      under its own key, and its validity is judged at 2026-12-20T00:00Z.
+    - **BCIR's side** is cgen's DER decoder of RFC 5912's `Certificate`, verifying through
+      `cert_check.h` over libcrypto under the algorithm the signed part names, and over the signed
+      octets as received.
+    - **OpenSSL's side** is `d2i_X509` and `X509_verify`.
+    - **Same work:** both folds equal one the oracle's decode and pyca/cryptography compute, so
+      three readings are held to one and the verdicts are identical.
+    - **Scope:** path validation past a root stays IF-20's oracle's work.
+    - **Locally:** `compare: PASS datasets=10 codecs=18 same-work=109 refused=9 timed=99
+      octets-equal=21`. The record comes from CI's two jobs.
+  - **Witnesses.**
+    - A synthetic corpus made with pyca reaches every verdict: a twenty-octet serial, a
+      multi-valued RDN, a pre-2000 UTCTime, a GeneralizedTime past 2049, an expired root, a changed
+      signature octet, and two different signature algorithms.
+    - BCIR's driver verifies under the inner algorithm, so a dropped equality check would show.
+  - **Faults.** `certs.json` holds 17, all RED.
+    - The sweep found that APER's explicit alignment duplicated the shared rewrite: an equivalent
+      mutant, now removed.
+    - It found that the test's DER spellings used the universal INTEGER tag where AUTOMATIC TAGS
+      give `[0]`: a vacuous refusal, now corrected.
+
+- **2026-12-20 — IF-10b: the JSON corpora under contracts, in the harness; H3 measured**
+  (`bcir/compare/jsondocs.py`, `tools/compare/jsonfmt.py --h3`).
+  - **The contracts (H2's construction, §5's BCIR JSON contract).** Each corpus gets one, stating:
+    - which members an object has, and which may be absent and which null (one option each);
+    - each value's type at the width its source documents (Twitter's ids Int64, counts Int);
+    - each closed set of strings, as an enumeration;
+    - and, for GeoJSON, each object's one constant `type`.
+
+    Nothing is read off the values. Each contract compiles to the harness's neutral schema, inside
+    the shapes every comparator there takes: a fixed array as a struct, an array that may be absent
+    or sits in another array as a struct of one list, and a keyed object as a list of key and value.
+    The tape is held to carry the whole document back. A member the contract does not name, a
+    missing one, a null where none is allowed, or a value of another type or width is refused.
+  - **The JSON workload.** twitter, citm_catalog and canada are harness datasets. Their tapes are
+    built from simdjson-data, now pinned in `pins.json` and never vendored. They run against every
+    comparator on both host classes, and a local run is `PASS datasets=9 codecs=17 same-work=107
+    refused=9 timed=98 octets-equal=21`.
+    - Two names had to change for the comparators: Cap'n Proto refuses an underscore in an
+      enumerant, and Protocol Buffers' C++ lowercases accessors. So a field is the key in snake
+      case and an enumerant the string in camel case, with the JSON key and string kept in the
+      contract.
+    - asn1c's UPER decoder refuses its own octets, which equal BCIR's, on citm_catalog and canada
+      as on three of the benchmark's datasets; the census records both.
+    - Uncompressed, BCIR's smallest rule is the smallest encoding on twitter and canada; on
+      citm_catalog the contract's int64 costs it eight octets an integer.
+    - JSON text with zstd at level 19 is smaller than every uncompressed encoding on all three
+      corpora. H2's size condition therefore cannot hold; its record waits on CI's two jobs, and
+      `jsonfmt.py --h2-jobs` writes it. That tool requires one size per encoding on both hosts,
+      each of the same work. It also judges §5's time condition: a resolved loss to Protocol
+      Buffers, or a control out of its band, shows no "no slower".
+  - **H3, a STOP** ([`research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md`](research/BCIR_IF10_INFERRED_CONSTRAINTS_2026-12-20.md)).
+    - **Method.** Each corpus is split in alternating halves. The inferer proposes each integer
+      field's range and each list's size from the first half only, and each goes behind an
+      extension marker (`idl.asn1`'s new `refine`; without it the comparators' module is unchanged).
+    - **Measurement.** The oracle encodes the held-out half under H2's profile and H3's on COER,
+      UPER and APER, and decodes every encoding back: zero lossy cases.
+    - **Result.** The 10% margin, stated in advance, is met on citm_catalog alone (-64.21%). It is
+      not met on twitter (-2.67%), whose text dominates, or on canada (+0.00%), whose binary64
+      REALs have nothing to infer.
+    - **Aligned PER.** It is the smaller rule on citm_catalog: X.691 13.2.6 writes a value in a
+      range wider than 64K as its offset's minimum octets, and the ids crowd their lower bounds.
+      This was checked by hand against the clause.
+  - **Faults.** `jsonfmt.json` grows to 41:
+    - JF-19 to JF-29 for the contracts and the corpus pins;
+    - JF-30 to JF-37 for H3;
+    - JF-38 to JF-41 for H2's record.
+
+    Each is RED. JF-27 and JF-37 needed a witness that substitutes a lossy inverse.
+
+- **2026-12-20 — IF-10a: the compiled JSON investigation's H1 and H4** (`bcir/compare/jsonfmt.py`,
+  `tools/compare/jsonfmt.py`).
+  - **The value.** A JSON value has one normal spelling here, I-JSON's (RFC 7493): a number is a
+    double, so an integral value within 2^53 is an integer (`1.0`, `1e0` and `-0` included), any
+    other a binary64 REAL, and an integer past 2^53 the double nearest it. A duplicate key, a lone
+    surrogate and a non-finite number are refused. `JsonValue` is the schemaless type, a CHOICE of
+    null, boolean, integer, a binary64-bounded REAL, string, array and object; an object's members
+    are sorted by their keys' UTF-8 octets, so its canonical OER is one octet string per value.
+  - **The corpora.** simdjson-data's `twitter.json`, `citm_catalog.json` and `canada.json`, fetched
+    at a pinned commit and held to their SHA-256. They are read as data and never vendored.
+  - **H1, a STOP, as §5 expected.** Each form must decode back to the value it measures, or it is no
+    row. `JsonValue` under one of its rules is smaller than both CBOR and MessagePack on one corpus of
+    three: twitter, by 22 octets under unaligned PER. It is larger on citm_catalog (+3.59%) and canada
+    (+10.70%). The record says where, by an attribution of PER's octets against CBOR's that sums
+    exactly (`uper_over_cbor`). citm_catalog's loss is a length octet per integer and three choice
+    bits plus a length octet per container, where CBOR's one head octet carries kind and count;
+    canada's is mostly its 111,080 REALs, a length octet and X.690's contents each.
+  - **H4, a GO.** 20,000 generated values are respelled six ways each: members shuffled, every number
+    spelling RFC 8259 allows, optional and surrogate-pair escapes, and whitespace. Every value's texts
+    reach one digest. The digests (5,683) partition the values exactly as JCS's serializations do,
+    with keys chosen so UTF-8 and UTF-16 orders differ. JCS (RFC 8785) is implemented beside it:
+    ECMAScript's number serialization and RFC 8785's escapes.
+  - **The record** is the tool's output, never edited, and a test rebuilds it from its own H1 table
+    and a fresh H4 census.
+  - **Faults.** `jsonfmt.json` holds eighteen, all RED.
+  - **Also fixed.** CI's oracle runner has a system pyca/cryptography older than RFC 6979's
+    `deterministic_signing`. It is now refused as no provider for the ITS tapes (`its.available`),
+    rather than failing mid-build; CM-48 holds it.
+- **2026-12-20 — IF-9: the ITS workload measured, and every claim with its magnitude**
+  (`tools/compare/claims.py`).
+  - **The ITS record**, [`research/BCIR_IF9_ITS_SIGNED_2026-12-20.md`](research/BCIR_IF9_ITS_SIGNED_2026-12-20.md),
+    is written by `claims.py --datasets its` from CI's two `compare-harness` jobs on IF-9c.
+    - **Size:** BCIR's canonical OER on the TMSAO schema is 2.76% smaller than the study's V1.1.1
+      binary control (193,754 octets against 199,254).
+    - **Time:** decode with each signature verified, timed as a whole process. The control takes
+      1.003x BCIR's time on x86-64 (95% [1.001, 1.005]) and 1.003x on aarch64 ([1.002, 1.004]),
+      with A/A in band on both. As written down in advance, the signature dominates: the
+      difference resolves, and it is three parts in a thousand.
+  - **Every claim states its magnitude.** §4.3's rule decides whether a sentence may be written;
+    how large the difference is was left to the reader to find in the rows. Each claim now carries
+    its magnitude from the record's own rows: the comparator's ratio and interval on each host
+    class, or the two encodings' octets. A time claim on a workload whose decode holds more than
+    the codec names it: ITS's signature verification, S1AP's dispatch.
+    - The three records were regenerated from their recorded jobs; only their claim lines changed.
+    - A size claim over two hosts' different sizes is refused.
+    - `compare.json` grows to 52 with CM-49 to CM-52, all RED.
+
+- **2026-12-20 — IF-9c: S1AP measured, and the ITS workload with signatures** (`bcir/compare/its.py`,
+  `tools/compare/its_verify.h`, `tools/compare/claims.py`).
+  - **The S1AP record**, [`research/BCIR_IF9_TELECOM_S1AP_2026-12-20.md`](research/BCIR_IF9_TELECOM_S1AP_2026-12-20.md),
+    is written by `claims.py --datasets s1ap` from CI's two `compare-harness` jobs on IF-9b. The work
+    is decode plus dispatch to a typed handler, timed as a whole process. With the A/A control in its
+    band on both hosts, asn1c takes **4.33x** BCIR's time on x86-64 (95% [4.24, 4.41]) and **6.13x**
+    on aarch64 ([6.09, 6.17]). The two decoders do the same work, their folds equal the oracle's, and
+    asn1c's octets are BCIR's, so size is equal. It is the record's one claim under §4.3, and it is
+    scoped to this workload, this pair of APER codecs and this metric.
+  - **The ITS workload.**
+    - **The messages:** the ITS study's four envelopes, 250 messages of each.
+    - **The signatures:** each message is signed with ECDSA P-256 (RFC 6979, through
+      pyca/cryptography) over its own encoding, less the signature at its end. The suffix is 66 octets
+      for BCIR's canonical OER on the TMSAO schema and 67 for the study's V1.1.1 binary control,
+      generated by the same compiler. `SUFFIX` is checked against each signature's own encoding.
+    - **The tapes:** each codec has its own, pinned by digest: 193,754 octets for COER and 199,254 for
+      binary.
+    - **The work:** decode, rebuild the signer's key from the decoded certificate's compressed point
+      (or the one key the digest names), and verify through one OpenSSL function both drivers call
+      (`its_verify.h`).
+    - **Same work:** both drivers' folds equal the reference's, and a changed octet breaks the
+      verification.
+  - **Expected, and recorded as such.** The signature dominates the time, so the decode ratio is
+    expected near one. CI's `compare-harness` installs pyca/cryptography (pinned) and libssl-dev for
+    it, and measures it on both host classes.
+  - **Faults.** `compare.json` grows to 47 with ITS's seven. All are RED, CM-41 after `SUFFIX` was
+    held to the signature's own encoding.
+- **2026-12-20 — IF-9b: the telecom workload, S1AP against asn1c** (`bcir/compare/telecom.py`,
+  `tools/compare/compare.py`, `bcir/asn1/per.py`, `bcir/asn1/cgen.py`).
+  - **X.691 14.3, on the oracle and in cgen.** IF-3's generated S1AP values carry ENUMERATED
+    extension additions, and so does real S1AP traffic. The oracle's PER refused one by name, and
+    cgen's decoder called one a limit. An addition is now the extension bit and its index among the
+    additions as a normally small number (11.6), held to the oracle under UPER and APER both ways:
+    - the 64th addition takes 11.6.2's form;
+    - an index past this version's additions is one a newer version added, and is refused;
+    - a 6-bit index spelled long is refused, through one reader shared with CHOICE's extension
+      index.
+
+    The plan rail (`emit.py`) still refuses an addition by name; it writes no wrong octets.
+  - **The workload** is a tape pinned by digest, 179,825 octets: the nine nextepc captures, then
+    2,000 messages from IF-3's generator, each with every open type resolved (written as DER, read
+    back by the oracle's DER, wrapped as `Contained`). Each message is framed and in canonical
+    APER.
+  - **The work is decode plus dispatch to a typed handler** (§4.2). Every open type is resolved,
+    the procedure and each of its protocol IEs. The handler folds the alternative, the procedure
+    code, the criticality and whether it resolved, then each IE's id, criticality and resolution.
+    - **BCIR's handler** is a `switch` over cgen's `value_sel`.
+    - **asn1c's** is a `switch` over `value.present`, read from the headers asn1c writes.
+  - **Same work.** Both folds equal the oracle's over all 2,009 messages, and each driver writes
+    the tape back octet for octet. asn1c's canonical APER equals BCIR's.
+  - **Two of asn1c's habits are read rather than predicted:**
+    - It gives every extensible IE set an `asn1cUnknown` alternative for an id the set does not
+      name. That IE is unresolved, as BCIR's `_sel` 0 is.
+    - Its headers only declare the IE structs under `-fno-include-deps`, the flag its own S1AP
+      example builds with to break an include cycle.
+  - **Not measured yet.** This host's A/A control left its band, so there is no local verdict. CI's
+    `compare-harness` runs the workload on both host classes, and its record follows from their
+    logs (`claims.py --datasets s1ap`).
+  - **Faults.** `telecom.json` grows to 35 with 14.3's eight. IF-9a's TC-28 is renumbered TC-36.
+    `compare.json` grows to 40 with the workload's nine. All are RED.
+- **2026-12-20 — IF-9a: the general-serialization record, and what a telecom workload needs first**
+  (`tools/compare/claims.py`, `bcir/asn1/cgen.py`, `bcir/frontends/asn1/lower.py`,
+  `runtime/cpp/bcir_asn1_lower.cpp`).
+  - **The record.** `claims.py` reads the `row` lines both `compare-harness` jobs print and writes
+    [`research/BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md`](research/BCIR_IF9_GENERAL_SERIALIZATION_2026-12-20.md):
+    a verdict per dataset, comparator, metric and host class, and a sentence only where §4.3's
+    rule (`stats.claim`) allows one. A sentence names the dataset, BCIR's generated codec of the
+    rule the comparator was paired with, the comparator, and the metric as it was measured. The
+    record holds 53 such claims, each resolved the same way on x86-64 and aarch64.
+  - **The losses sit beside the wins.**
+    - FlatBuffers and Cap'n Proto decode and consume faster wherever both hosts resolve, as §4.3
+      expected.
+    - Protocol Buffers and XDR decode mesh faster.
+    - aarch64's A/A control leaves its band on the smaller datasets, and the record says so instead
+      of giving a verdict.
+    - Selected-field access is not measured.
+  - **The telecom workload: which module.** asn1c's examples carry 3GPP modules. RRC 7.1.0 says
+    "further use is strictly prohibited", so it is not used. S1AP 14.4.0 (TS 36.413) and nine real
+    APER captures from nextepc are read from asn1c's pinned checkout and never vendored.
+  - **Three things stood between S1AP and cgen:**
+    - **Class field types were resolved in the wrong module** (X.681 9.5). The front end resolved a
+      class's value-field type in the module that uses the class, not the one that defines it.
+      S1AP-PDU-Contents never imports ProtocolIE-ID. Fixed on both rails (`_class_home`). The
+      census holds on all 62 modules.
+    - **cgen carried every open type as octets.** A table-constrained open type keyed by INTEGER
+      siblings now decodes into `<field>_sel` and `<field>_val` exactly where the oracle resolves
+      it. Octets the selected type does not decode stay octets, and the attempt gives back its
+      arena. An encoder handed the contained value writes the oracle's octets. DER carries the TLV
+      and refuses a contained value.
+    - **cgen refused every extensible SIZE under PER** (X.691 16.6, 17.3, 20.4, 30.4), and every
+      3GPP module uses one. It is now built for BIT STRING, OCTET STRING, known-multiplier strings
+      and SEQUENCE OF, and held to the oracle inside and outside the root, with the second spelling
+      refused. COER's SEQUENCE OF no longer refuses one either, since OER does not see it.
+  - **Found on the way by ASan.** PER open types copied their encoding back over itself with
+    `memcpy`, and the ranges overlap past `P_open_gap`'s 24 octets. That is undefined for every
+    longer open type, extension additions included. It is now a `memmove`, and the contained-type
+    test holds it under the sanitizers.
+  - **Where S1AP stands.** cgen generates the whole S1AP-PDU for APER: 3.5 MB of C that compiles
+    under `-Werror`. All nine captures decode with their procedure resolved and re-encode octet for
+    octet under ASan and UBSan. Faults: `telecom.json` (27, all RED) and five more in
+    `compare.json`.
+- **2026-12-20 — IF-8c: asn1c, the other ASN.1 compiler, octet for octet** (`bcir/compare/drivers.py`,
+  `tools/compare/compare.py`).
+  - **asn1c** (the maintained fork, BSD-2-Clause) compiles the same module BCIR compiles. It runs on
+    canonical OER, unaligned and aligned canonical PER, and DER. The harness compares its octets with
+    BCIR's on the same rule, and they are equal on every row where both encode. That is 10 rows:
+    COER and DER on all four datasets, and APER on minecraft and mk48, IF-8a's IEEE and DER REALs
+    included. An independent compiler confirms BCIR's encoders.
+  - **asn1c's own limits, recorded in the census, not counted against it silently.**
+    - Its PER encoder refuses `INTEGER (0..18446744073709551615)` (log's u64) on both PER rules.
+    - Its unaligned PER decoder refuses its own encoding of mesh, minecraft and mk48. On mk48 that
+      encoding is octet for octet BCIR's canonical one. A bisection reads 200 updates and refuses
+      201, whichever 201 they are.
+    - Its COER and DER decoders keep TRUE as its octet, 0xFF, in a `BOOLEAN_t`, where APER keeps 1.
+      Both are TRUE in C, and the driver reads them so.
+  - **asn1c holds some mandatory members by pointer** (`struct Entity *e1`) by rules of its own.
+    The driver reads which from the headers asn1c writes (`asn1c_pointers`) rather than predict
+    them.
+  - **asn1scc is not built.** It allocates statically, so it needs a SIZE bound on every list and
+    string. That is another schema, and PER's octets with it; BCIR would have to run that schema too
+    for a fair row. Its release is an x86-64 .NET bundle, and running that downloaded binary was not
+    permitted in this session. It remains IF-8's open comparator.
+  - The harness prints every row to the job's log as well, since a CI log is readable where its
+    artifacts may not be.
+  - **Faults.** `compare.json` (26).
+- **2026-12-19 — IF-8b: the comparator harness** (`bcir/compare/`, `tools/compare/`; CI `compare-harness`
+  on x86-64 and aarch64).
+  - **The values.** The four datasets of the Rust serialization benchmark (log, mesh, minecraft save
+    data, mk48; MIT) are made by the benchmark's own generator at a pinned commit.
+    `tools/compare/rsb_dump` serializes each through serde as a *value tape*: leaves in declaration
+    order, floats by their bits. Each tape's size and SHA-256 are pinned, so every host measures one
+    set of values. `bcir.compare.schema` mirrors the Rust structs field for field. Its reader is the
+    proof of the mirror: it consumes every octet of each tape and writes it back identically.
+  - **One schema, every comparator's.** `idl` writes each comparator's schema language from the
+    neutral one with one mapping per field type: ASN.1 (the IF-8a REALs), proto3, FlatBuffers,
+    Cap'n Proto and XDR. `drivers` writes each driver: BCIR's generated codecs on COER, UPER, APER and
+    DER; Protocol Buffers (its message object); FlatBuffers and Cap'n Proto (built from plain C
+    structs, as the benchmark builds them from Rust's); msgpack-c and tinycbor (a struct as an array);
+    XDR through rpcgen and libtirpc; yyjson writing and reading, and simdjson reading (serde_json's
+    shape).
+  - **The same work, or no row.** Every decode is folded field by field into the fold `schema.fold`
+    defines (`tools/compare/driver.h`) and written back as a tape. Both must equal the dataset's: the
+    fold on every timed decode, the tape once. All 46 (dataset, codec) rows pass. Two are refused,
+    pinned by the census: mesh under UPER and APER, whose 125,000-element list needs X.691 11.9.3.8's
+    fragmentation, which cgen does not build. Every size matches the benchmark's own published size
+    where it has one (protobuf, FlatBuffers, Cap'n Proto, MessagePack and JSON on log; protobuf on
+    mesh). That is independent evidence the drivers carry the benchmark's values.
+  - **The measurement.** A timed row is paired: BCIR's reference rule (its smallest encoding of the
+    dataset), the comparator, then the reference again as the A/A control, in an order that
+    alternates by round. `bcir.compare.stats` gives the geometric-mean ratio, a Student-t interval
+    computed rather than tabled, and a verdict. The verdict is valid only with the control's interval
+    inside 1 +/- 5%. Decode is timed as a whole process (read, decode, consume), encode inside the
+    driver, sizes exactly. `stats.claim` is §4.3's rule: same work, a whole process, both host
+    classes resolved one way, and a scoped sentence or the reason there is none.
+  - **What the work found.** tinycbor 0.6 needs `cbor_value_begin_string_iteration` and `finish`
+    around the chunk calls; its doc example omits them, and without them a string's end corrupted
+    the iterator. Cap'n Proto's mesh is twice its float payload, as the benchmark's own schema makes
+    it: a struct-valued field is a pointer.
+  - **Faults.** `compare.json` (23).
+- **2026-12-19 — IF-8a: REAL within IEEE 754 bounds, on every rail** (`bcir/asn1/constraints.py`,
+  the front end and its C++ twin, `cgen.py`, `cgen_der.py`; the first part of IF-8, whose datasets
+  are mostly floats).
+  - **The oracle was wrong on the wire.** X.696 12.2 and 12.3 send a REAL whose WITH COMPONENTS
+    constraint holds base to 2 and its mantissa and exponent within IEEE 754 binary32's (or
+    binary64's) bounds as those four (eight) octets, as asn1c does. The parser consumed every inner
+    subtype constraint unmodelled, on the argument that an unmodelled constraint leaves OER in its
+    length-prefixed form, which carries every value. For REAL that form is a different encoding.
+  - **The model.** `RealComponents` keeps the mantissa and exponent bounds of a base-2 constraint.
+    Any other inner subtype constraint stays unmodelled, as do a base other than 2 and a bound
+    that is not an integer literal. A value is admitted when some spelling M x 2^E meets both
+    bounds (`real_components_admit`; X.680 21.1 makes the number the value, not its spelling). No
+    special value is admitted. `ieee_width` names the form, and the C++ front end
+    (`bcir_asn1_parse.hpp`, `bcir_asn1_model.hpp`, `bcir_asn1_lower.cpp`) models it the same way,
+    held by the census and tree parity.
+  - **Every rule holds the value set.** OER sends the IEEE octets and refuses an infinity, a NaN
+    and minus zero. PER, and OER's general form, refuse a value outside the bounds both ways. They
+    also refuse any spelling but X.690 11.3.1's binary one, since a base-2 value has no other. The
+    IF-3 checker admits by the bounds, and the generator draws a mantissa and an exponent within
+    them.
+  - **cgen translates such a REAL** as a C float or double. COER writes the IEEE octets, UPER and
+    APER write the canonical contents after a length, and DER writes them in a TLV. The DER rule
+    reads BER's every binary spelling (base 8 and 16, F, an unnormalized mantissa) as the oracle
+    reads them, and refuses a decimal spelling as a limit (`E_LIMIT`). Exact decimal arithmetic
+    is not carried, and that refusal is stated in the code. Nothing calls libm: the helpers split
+    and build a binary64 from its bits. Held to the oracle's octets both ways over generated
+    values and the extremes.
+  - **What the work found.** `83 01 FF 01` is 0.5 spelt with X.690 8.5.7.4 d)'s exponent count,
+    a second spelling of `80 FF 01`. The DER predicate and its C twin both read it, and both now
+    refuse a counted exponent of three octets or fewer. BER's own rule for that form (its first
+    nine bits not all zeros or all ones) was read by neither BER reader; both hold it now. The
+    sweep found a special-value test in cgen's value check that admission already makes, since an
+    infinity's bits split as a value past every bound. It went, with its fault.
+  - **Faults.** `real-ieee.json` (26); two of `if4.json`'s REAL faults re-anchored.
+- **2026-12-19 — IF-25: hosted transports and HTTP/1.1** (`bcir/net/http.py`, `bcir/hosted/net/`;
+  Stage F is complete).
+  - **HTTP/1.1, sans I/O, on IF-12's grammar.**
+    - The status line, every field line and every chunk's size and extensions are recognized by
+      RFC 9112's and RFC 9110's own vendored ABNF before a value is believed.
+    - The request target is checked against RFC 3986's grammar, transcribed rule for rule: the
+      nine IPv6address alternatives, IPvFuture, decimal octets. RFC 3986 predates the IETF
+      Trust's BSD terms and is not vendored.
+    - The framing is §6.3's: Transfer-Encoding with Content-Length is refused, the only coding
+      read is chunked, a Content-Length is one decimal number, HEAD, 1xx, 204 and 304 carry no
+      body, and a response without a length is read until close.
+    - Strict where RFC 9112 allows a choice: CRLF only, no obsolete folding, exactly one Host.
+      Every bound is checked where the octets arrive.
+  - **The hosted side.**
+    - TCP and UDP with a deadline on every operation: a stall is a `Timeout`, a reset a
+      `PeerReset`.
+    - HTTP served and asked for, pipelined, and over TLS 1.3 through IF-23's engine.
+    - io_uring through its own system calls and mapped rings, without liburing: a batch of sends
+      or receives in one `io_uring_enter`.
+  - **The gate** (`tools/net/transports.py`):
+    - 3,000 request targets agree with RFC 9112's `request-target` over the fetched RFC 3986;
+    - curl against the server, plain and over TLS 1.3, ten cases;
+    - the client against Python's `http.server` and, over TLS 1.3, against OpenSSL's
+      `s_server -WWW`;
+    - octet-at-a-time requests and responses, and a stall and a reset on each side;
+    - nine bounds, each answered with its status;
+    - 64 datagrams in one `io_uring_enter` each way.
+  - **What the work found.**
+    - The first request-target check was a set of character classes. Holding it to RFC 3986's
+      grammar made it a transcription: it had refused IP-literal hosts in absolute targets and
+      accepted a port with a colon in it.
+    - The session's proxy is in curl's environment, so every curl call in the gate says
+      `--noproxy '*'`.
+    - The fault sweep found two checks the grammars already make: a bare CR inside a line, and a
+      chunk size past 15 digits (the body's bound refuses it). They went, with their faults.
+  - **Faults.** `http.json` (48).
+- **2026-12-19 — IF-24: packet and name codecs** (`bcir/net/`, Stage F's first slice).
+  - **Written by ECN.** Nine encoding definition modules (`bcir/net/ecn/`) write Ethernet II,
+    IPv4 with its options, IPv6, UDP, TCP, ICMP and ICMPv6. Each checksum goes through IF-7's
+    `#BCIR-CHECKSUM`. UDP, TCP and ICMPv6 sit behind their pseudo-headers, so the checksum covers
+    what RFC 768, 9293 and 8200 say, and the writer strips the pseudo-header. A trailing
+    `#OCTETS` whose repetition space is "not needed" carries options and payload.
+  - **Read by bounded readers** (`packets.py`, `pcap.py`). These cover VLAN tags, IPv6
+    extension headers and fragments, libpcap and pcapng, and Ethernet, Linux cooked, loopback and
+    raw IP. A checksum is reported, and refused only when read strictly, since captures carry
+    the ones their senders' hardware fills in later. A checksum this side cannot compute (a
+    first fragment's, IPv4 UDP's zero) is written back as read.
+  - **DNS by hand** (`dns.py`), since a compression pointer is not an ECN construct:
+    - every pointer must point before the run of labels it ends, so a loop or a forward pointer
+      is refused (RFC 1035 §4.1.4's "prior occurrence"), and a chain is bounded;
+    - names are held to 255 octets and extended label types are refused;
+    - RDATA names are expanded for RFC 1035's types and SRV, and compressed only for RFC 1035's
+      (RFC 3597 §4);
+    - EDNS's OPT placement is checked.
+  - **The gate** (`tools/net/captures.py`) reads tcpdump 4.99.5's 696 test captures, by commit
+    and digest:
+    - every one of 9,571 frames is decoded or refused by a code, never a crash;
+    - 2,317 are written again octet for octet;
+    - 4,561 agree with dpkt field for field;
+    - 70 DNS messages agree with dnspython and are written again;
+    - 23 refusals.
+  - **What the first runs found.**
+    - A first fragment's UDP length is the reassembled datagram's, so the reader had refused
+      57 fragments of AFS and NFS traffic as truncated.
+    - A length octet of 64 is an extended label type, not a long label: a label past 63 can
+      only be written, never read.
+  - **Fewer checks.** The fault sweep found checks that a later bound always repeats: UDP's
+    `length < 8`, a DNS label past the message, a name past its RDATA, a short DNS header, a
+    short pcap record header and a short capture. They went, with their faults.
+  - **Faults.** `net.json` (60).
+- **2026-12-19 — IF-23: TLS 1.3 as a sans-I/O engine** (`bcir/tls/`, RFC 8446; research-grade until
+  an external review, so the production path stays the hosted provider's TLS).
+  - **The codecs** (`wire.py`): one reader holds every vector to the bounds RFC 8446's presentation
+    language gives it, and one table holds every extension to the messages §4.2 allows.
+  - **The key schedule** (`schedule.py`) runs over IF-19's contract, which gained HKDF-Extract and
+    HKDF-Expand apart, and ECDH over P-256 and P-384, for it.
+  - **The record layer** (`record.py`) checks bounds before a body is buffered.
+  - **The client and server** (`engine.py`): the full handshake, HelloRetryRequest with or without a
+    cookie, PSK resumption with (EC)DHE, 0-RTT accepted (single use, its age checked) or rejected
+    and skipped up to a bound, client authentication, compatibility mode, KeyUpdate, ALPN, SNI,
+    record_size_limit and the exporter; certificates through IF-20, which now marks an RSASSA-PSS
+    key apart from an rsaEncryption one, as TLS 1.3's schemes need. Every refusal sends RFC 8446's
+    alert and closes.
+  - **The gate** (`tools/tls/interop.py`, RFC 8448 by pin and digest):
+    - all five traces replayed in both roles: 41 records octet for octet, 124 secrets derived;
+    - the randomized signatures go through a signer that first verifies the RFC's signature over
+      the content the engine computed;
+    - the RFC's 1024-bit RSA key is used under a policy that differs from the production one only
+      in that floor;
+    - 29 refusals made from the traces;
+    - OpenSSL's `s_server` and `s_client` in both roles, 19 cases each.
+  - **What the first runs found.**
+    - RFC 8448's "construct a ClientHello" step shows the hello before its binders, so NSS's
+      padding is the plain pad-to-512 rule.
+    - RFC 8448 derives the early exporter secret beside the early traffic secret, and so does the
+      engine now.
+    - A recognized extension in the wrong message is illegal_parameter (§4.2), not
+      unsupported_extension.
+    - OpenSSL answers a requested KeyUpdate only on its next write.
+    - OpenSSL refuses `-early_data` with `-www`, so the 0-RTT case uses s_server's interactive
+      mode.
+  - **The unit tests** run everywhere against a labeled test double for the state machine, and over
+    OpenSSL where pyca/cryptography is installed.
+  - **Faults.** `tls.json` (75).
+- **2026-12-19 — IF-19 widened for TLS 1.3, and the hosted provider on an older pyca/cryptography.**
+  - **HKDF in two steps.** `hkdf_extract` and `hkdf_expand` join the contract, since RFC 8446's key
+    schedule runs RFC 5869's two steps apart. A PRK shorter than HashLen is refused. Every
+    Wycheproof HKDF vector now runs a second time through the two steps, and RFC 5869's A.1 and A.3
+    run through the contract's own composition on every host.
+  - **ECDH over P-256 and P-384** (`ecdh-p256`, `ecdh-p384`, named by the curve's OID) for TLS 1.3's
+    secp256r1 and secp384r1 shares. The peer's point must be uncompressed and on the curve
+    (RFC 8446 §4.2.8.2), and the scalar must be in [1, n-1]. These are held to Wycheproof's ECDH
+    point vectors and RFC 5903 §8.1. The vector gate now holds 27,232 vectors with 0 failures.
+  - **An older pyca/cryptography.** The hosted provider imported ML-KEM and ML-DSA unconditionally,
+    so on a distribution's pyca/cryptography (41.0.7 on the CI runners) the whole provider failed
+    to import, and four tests with it. Those four came from IF-21 and IF-22, and the runs that
+    would have shown them were cancelled by the next push. Now an older release serves every other
+    family, and the provider declares neither ML-KEM nor ML-DSA there.
+  - **Faults.** `crypto.json` CF-39 to CF-44.
+- **2026-12-19 — IF-22: S/MIME 4.0** (`bcir/smime/`, RFC 8551).
+  - **MIME** (`mime.py`), read and written:
+    - RFC 5322 header fields unfolded; the 998-octet line limit; field names and values held to
+      their sets; a field or a parameter twice refused;
+    - RFC 2045 parameters as tokens or quoted strings;
+    - RFC 2046 multiparts split at their delimiters, the CRLF before a delimiter its own, the
+      close delimiter required, a boundary of at most 70 characters;
+    - base64 and quoted-printable held to their alphabets (upper-case escapes, soft breaks
+      removed).
+  - **The three message forms** (`smime.py`):
+    - multipart/signed, its first part signed exactly as it stands between the delimiters and
+      `micalg` checked against the signer's digest;
+    - the opaque `signed-data` form;
+    - `enveloped-data` and `authEnveloped-data` through IF-21.
+
+    `smime-type` is optional, so the CMS content type decides the kind, and an `smime-type`
+    that names other content is refused.
+  - **IF-20 widened.** X25519 public keys (RFC 8410) are read, held to keyAgreement alone or with
+    encipherOnly or decipherOnly; `pkix.json` gains PX-20 to PX-22.
+  - **The gate** (`tools/smime/interop.py`), every RFC by pin and digest:
+    - RFC 9216's 8 end-entity paths validated to their example CAs, its 10 private keys read;
+    - RFC 4134's 19 example messages extracted as its Appendix A says and read. Their 2005
+      algorithms (DSA, SHA-1, RC2, 3DES) are refused as unsupported, never counted as verified;
+    - 35 Content-Type and Content-Transfer-Encoding values held to RFC 2045's own grammar through
+      IF-12's recognizer, with RFC 822's implied white space taken out, and the reader refusing
+      what the grammar refuses;
+    - 8 exchanges with OpenSSL's `cms` in S/MIME form, both ways;
+    - 10 negatives refused by their codes.
+
+    The first run found two things on the sources' side: RFC 9216's text begins with a byte-order
+    mark, and OpenSSL writes no `smime-type` for an AES-GCM envelope.
+  - **Faults.** `smime.json` (17). Two checks that repeated another's work went with their faults.
+- **2026-12-19 — IF-21: CMS, PKCS #8, PKCS #1 and PKCS #10** (`bcir/cms/`, UDSI-7).
+  - **SignedData**, verified and signed:
+    - over RFC 5911's module from IF-1's corpus;
+    - the outer structure read as BER, as CMS allows; the signed attributes held to DER and
+      signed as a SET (§5.4);
+    - contentType and messageDigest once each, and checked;
+    - signers found by issuer and serial number or by key identifier;
+    - RSA PKCS #1 and PSS, ECDSA, Ed25519 (RFC 8419) and ML-DSA through IF-19's providers;
+    - the signer's certificate path through IF-20.
+
+    A syntax-only read and a verification are reported apart.
+  - **EnvelopedData** (AES-CBC) and **AuthEnvelopedData** (AES-GCM, its authenticated attributes
+    under the same DER rule) to RSAES-OAEP and KEK recipients. Every failure to open is one refusal.
+    Key-agreement and password recipients are not yet implemented.
+  - **Key formats.** RFC 5958 key packages for every key family IF-19 registers, each octet for
+    octet with OpenSSL's and pyca's. PKCS #1 RSA keys with their CRT values checked. PKCS #10
+    requests with their proof of possession. The formats the corpus lacks are an attributed excerpt
+    (`BCIR-KeyFormats.asn1`), since RFC 8017's own module has the source defect IF-2's census
+    records.
+  - **IF-19 widened.** AES-CBC, AES key wrap and RSAES-OAEP, each under the vector gate (now 25,835
+    vectors), with five more faults in `crypto.json`.
+  - **SI-09** (`tools/cms/interop.py`), both ways against OpenSSL. 13 fixtures verified, 6 envelopes
+    opened, 33 negatives refused by their codes, 15 of this implementation's outputs accepted.
+    - The first run found three things on OpenSSL's side:
+      - its default PSS salt is past IF-19's policy (refused, now a negative);
+      - its 3.0 `cms` has no EdDSA (a declared skip there);
+      - its 3.0 `pkey` writes PKCS #1 and SEC 1, not PKCS #8.
+  - **Faults.** `cms.json` (16).
+- **2026-12-19 — IF-20: X.509 and PKIX path validation** (`bcir/pkix/`).
+  - **Read by the compiled backend.** RFC 5912's seven PKIX modules, from IF-1's corpus under its
+    pins, decode certificates and CRLs under DER. Each is re-encoded, so a BER-only spelling is
+    refused whatever the decoder tolerated. The host's whole trust store reads, each certificate to
+    its own octets. RFC 5280's profile is checked with a reason per refusal. Rules that bind the
+    CA and that §4 asks users to tolerate (a serial number of zero, a GeneralizedTime before 2050)
+    are notes, as NIST's PKITS requires. Names compare ASCII-first, as §7.1 asks.
+  - **§6.1 whole:**
+    - signatures through IF-19's providers, each a `Verified` in the result;
+    - the valid-policy tree with mappings and the three inhibit counters;
+    - name constraints over every name form, refusing a constrained form it cannot compare, with
+      OpenSSL's bound on their work;
+    - the CA, path-length and key-usage rules, and critical extensions.
+  - **Revocation.** CRLs (§6.3) with distribution-point scope, and signers of their own with paths
+    of their own to the same anchor. Delta and indirect CRLs are refused, fail closed.
+  - **Path building** inside a work budget. The server and client checks: RFC 6125 names, and EKU
+    nesting as Go, NSS and webpki apply it.
+  - **The gate** (`tools/pkix/conformance.py`). x509-limbo, certvalidator's PKITS table and pyca's
+    PKITS data are fetched by pin and held to one digest. limbo: 9,780 of 9,780 cases in the
+    declared subset, 8,844 of them rejections. PKITS: 232 of 232, 137 of them rejections.
+    - Outside the subset, by name and with reasons:
+      - 14 limbo divergences: two contradicted by PKITS or by another limbo case, twelve resting on
+        the CA/Browser Forum's rules;
+      - 15 PKITS tests refused as unsupported.
+    - The runs found:
+      - certvalidator's table leaves the anchor's CRL implicit;
+      - PKITS and limbo disagree on non-critical policyConstraints (PKITS kept);
+      - limbo's pathological pools needed the search budget and OpenSSL's name-constraint bound.
+  - **Faults.** `pkix.json` (55); `crypto.json` gains CF-33 for the RSA policy's whole-octet rule.
+- **2026-12-19 — IF-19: the cryptographic provider contract** (`bcir/crypto/`, Stage E's first slice).
+  - **The registry and the policy.** Every algorithm a provider may run is named once: digests
+    (SHA-2, SHA-3), HMAC, HKDF, AES-GCM, ChaCha20-Poly1305, X25519, Ed25519, ECDSA P-256/P-384,
+    RSA-PSS and PKCS #1 v1.5, ML-DSA and ML-KEM, each with its OID and standard. The key policy:
+    RSA moduli of 2048 to 8192 bits with a FIPS 186-5 exponent, 96-bit AEAD nonces and full tags,
+    PSS salts no longer than the digest with MGF1 over it, and every input bounded at entry. Its
+    digest covers every field and is recorded with each verification.
+  - **The contract.** Every public method admits the algorithm, checks each length and range the
+    algorithm defines, and only then calls the backend. A failure the adapter did not translate is
+    `provider-error`, never an acceptance. ECDSA signatures are read in DER only. A successful
+    verification is a `Verified` record naming the provider's identity (implementation, version,
+    a digest of the binary or sources) and the policy's digest.
+  - **The providers.**
+    - OpenSSL through pyca/cryptography: hosted, the reference.
+    - HACL\* as CPython builds it in: SHA-2, SHA-3 and, from 3.14, HMAC with HKDF over it.
+    - BCIR's own SHA-256, HMAC-SHA256 and Ed25519: the C units on one rail, the oracle's Ed25519 on
+      the other.
+
+    HACL\*'s other libraries (AEAD, X25519, Ed25519, P-256, RSA-PSS) need a build of its pinned
+    `dist/gcc-compatible`, which waits on the owner's approval to run that build here. libcrux's
+    ML-KEM and ML-DSA likewise.
+  - **The vector gate** (`tools/crypto/vectors.py`). Wycheproof and NIST's ACVP sample vectors are
+    fetched by commit and held to one digest: 15,957 vectors. No invalid case may be accepted, and
+    no valid one refused except by a declared policy reason. Every algorithm a provider declares is
+    exercised. The in-tree units equal every reference on seeded inputs.
+    - The first run found a defect in the runner itself: `"sha384".startswith("sha3")` sent
+      SHA-384's Monte Carlo test down SHA-3's procedure.
+    - A malleable C verifier, injected, accepts five Wycheproof invalid cases, and the run fails.
+  - **The constant-time gate** (`tools/crypto/constant_time.py`, `runtime/c/test_ct_secret.c`).
+    Every in-tree secret path runs under valgrind with its secrets marked undefined (the ctgrind
+    method), and through a dudect-style t-test below |t| 10, on gcc and clang 23. An early-exit
+    compare, injected, is a memcheck error and reaches |t| in the thousands.
+  - **Faults.** `crypto.json` (32). One of them first showed the provider reading a failed build of
+    the tree's own units as an absent compiler. It now raises `BuildFailed`.
+- **2026-12-19 — IF-11: the contract registry and the native BCIR JSON contract/value frontend**
+  (`bcir/contract/`, UDSI-0 and UDSI-1).
+  - **The typed model.** Bounded integers of any size, booleans, sized bytes and text,
+    enumerations, lists, records with field IDs and presence, choices, and references.
+    `validate` refuses names, IDs and bounds that are not, and a type with no finite value (a least
+    fixed point, no recursion over reference chains). `check` refuses a value by path.
+  - **Three identities.** A contract's digest, a typed value's, and a provider's wire octets'.
+  - **The native documents** (`document`, over a strict RFC 8259 reader). A contract, and a value
+    bound to its contract by name, revision and digest. Schema-known shorthand with one spelling:
+    integers as decimal strings, bytes as canonical base64. Duplicate and unknown members, and
+    fractions where integers are meant, are refused.
+    - It loads no ASN.1 module: a fresh interpreter holds that.
+  - **The ASN.1 bridge, both ways.** Member IDs are context tags.
+    - The hand-authored ASN.1 equivalent reads back equal.
+    - What a contract cannot say is refused by name: an untagged component, DEFAULT, an extension
+      marker, an unbounded type.
+    - The one value difference, an enumeration held as its number, is mapped.
+  - **Seven providers**, each with a mapping ledger (exact, validated, or unsupported with its
+    reason): BCIR JSON, DER, canonical JER, UPER, COER, XDR and Protocol Buffers. A contract a
+    provider cannot map is refused whole.
+    - The first runs found three defects. A Protocol Buffers optional list lost its absence; it is
+      now wrapped. XDR value paths through a type alias missed their definitions. The C binding's
+      value writer was created once per value.
+  - **The generated C binding.** cgen over the bridged types encodes, octet for octet, what the DER
+    provider does.
+  - **The registry.** Compatibility is value-set inclusion. Every incompatibility returns a witness
+    value that the writer admits and the reader refuses, and random pairs hold both directions.
+    `evolve` admits a revision under a backward, forward or full policy.
+  - **Service.** Methods are called directly and through a serialized loopback, whose frame is
+    itself a contract encoded by the same provider. Traces agree on every provider: retries,
+    unknown methods, malformed requests, and failing or misbehaving handlers.
+  - **Faults.** `contract.json` (25).
+- **2026-12-19 — IF-17: XML 1.0 (Fifth Edition) with Namespaces in XML 1.0** (`bcir/formats/xml10.py`),
+  a general bounded reader and writer beside XER.
+  - **The reader** is a non-validating processor over the document entity.
+    - It reads UTF-8 and UTF-16 (with its byte order mark), and US-ASCII and ISO-8859-1. A
+      declaration that contradicts the octets is a fatal error.
+    - Every production and well-formedness constraint the document entity can break is refused
+      by name and line.
+    - The internal subset's declarations are checked, its attribute defaults applied and attribute
+      values normalized by declared type, as §5.1 requires.
+  - **The profile's line.** Only the five predefined entities and character references are
+    expanded. Every other entity is refused with a reason code: declared, external, parameter, or
+    declared nowhere read. So billion-laughs and XXE inputs are refused before anything is
+    expanded or fetched. Namespaces in XML 1.0 are checked after well-formedness.
+  - **Bounds.** Octets, element depth (an explicit stack: 100,000 levels end in a refusal), content-model
+    depth, attributes and nodes. Adjacent text pieces are joined once, not concatenated: a witness
+    holds the time linear.
+  - **The writer** round-trips random trees. `canonical()` is James Clark's form, the suite's
+    expected outputs.
+  - **The gate: the W3C XML Conformance Test Suite.** www.w3.org is not reachable from this
+    host, so the suite comes from the copy Qt's qtbase carries (W3C Software License), fetched by
+    commit and held to a digest of its files. Qt keeps James Clark's tests zipped, and they are
+    extracted with zip-slip and size guards. `tools/formats/xml_conformance.py` runs it, and a new
+    CI job, `xml-conformance`, owns it.
+    - The declared subset has 1650 tests: those needing no external entity, of XML 1.0 and
+      Namespaces 1.0.
+    - No not-well-formed document is accepted, and 837 are refused. No valid or invalid document
+      is refused. All 228 expected outputs are given octet for octet. Every refusal outside the
+      profile carries a declared reason.
+    - Two rules come from the suite's own revisions. IBM's Appendix B tests check the Fourth
+      Edition's character classes, which the Fifth Edition replaced, so they are counted apart.
+      `xmltest_updates`' corrected outputs are the expectation for four tests with notations, and
+      the first run's second canonical form matched them octet for octet.
+  - **Faults.** `xml10.json` (38).
+- **2026-12-12 — IF-16: Protocol Buffers** (`bcir/formats/protobuf.py`).
+  - **The language.** proto2, proto3 and editions 2023 and 2024 are read into a pool by one
+    reader, following their imports and resolving names by the specification's scoping rule.
+    - Every field carries the edition features its wire behaviour needs: presence, open and closed
+      enums, packed and expanded encoding, UTF-8 validation, and length-prefixed and delimited
+      messages. proto2 and proto3 are read as the editions their specifications define them to be.
+    - What protoc refuses is refused by name, including a map whose enum value type does not
+      start at zero. All seven protos the conformance suite uses load, `descriptor.proto` among them.
+  - **The codec** is the binary wire format with the reference implementation's rules.
+    - Varints are at most ten octets and tags at most five. A known field met with the wrong wire
+      type is kept unknown, and packed and expanded encodings are read alike.
+    - A closed enum's unknown value is re-encoded from its int32 into the unknown fields. A map
+      entry is read as C++'s entry parser reads it, and MessageSet items are read and written.
+    - Writing is in field-number order with unknown fields after; `deterministic=True` orders map
+      entries by key.
+  - **The official conformance suite passes**, from protobuf v37.0's own runner built at a pinned
+    commit (BSD-3-Clause, never vendored). There were 1428 binary successes, no unexpected
+    failure, and no binary request skipped. JSON and text format are outside the declared subset.
+    `tools/formats/protobuf_conformance.py` builds and runs it, and a new CI job,
+    `protobuf-conformance`, owns it.
+  - **A differential against upb**, the protobuf package of the same release. protoc's descriptor
+    set loads into upb. Over 3000 random and mutated encodings the two agree on every verdict and,
+    where both accept, on each other's encodings.
+    - The first runs found two defects of this codec. A map's value message was delimited in a file
+      whose messages are delimited; map entries are never delimited. A closed enum's unknown value
+      was copied as octets where both reference implementations re-encode it.
+    - The runs also found three corners where C++ and upb differ from each other, confirmed in the
+      pinned sources: a map entry holding a field besides its key and value, a closed enum's
+      unknown value in a map entry, and an unknown enum value with bits past 32. The codec follows
+      C++ in all three. The differential checks only the verdict there, and counts the cases.
+    - The conformance suite's first run failed two tests, both a tag longer than five octets.
+  - **Faults.** `protobuf.json` (45). One fault was missed at first: the value model's rule that
+    an implicit field at its default is absent was masked by the writer's own check. A witness on
+    the value itself now catches it.
+- **2026-12-12 — IF-14: XDR (RFC 4506), a bounded control-message profile** (`bcir/formats/xdr.py`).
+  - **The language.** §6's grammar read into a schema, held to §6.2's tokens and §6.4's syntax
+    notes.
+    - A minus sign belongs to a decimal constant alone, and a constant runs into no letter.
+    - Constants, types and enumeration identifiers share one name space, and member names are
+      unique within a struct's or a union's scope.
+    - A size is an unsigned constant declared before it.
+    - A union switches on an integral type, and its case values are of that type.
+    - A type that embeds itself other than through optional data or a variable-length array has
+      no finite value, and is refused.
+    - quadruple is refused: this profile carries no binary128.
+  - **The codec.** Big-endian four-octet units with zero padding.
+    - A float is a binary32 value exactly: one binary32 does not hold is refused, not rounded, and
+      a NaN keeps its payload on the bits.
+    - An array count is bounded before it is read, by the smallest encoding of its item, known
+      from the schema. Zero-width items are held to `max_items`.
+    - Reading refuses non-zero padding, a bool or optional flag past 1, an undeclared enum value,
+      NUL in a string (§8's warning), a length past its maximum, an unselected arm, truncation
+      and trailing octets, each by name.
+  - **Interoperability with libtirpc, both ways.** `rpcgen` generates C from the same text.
+    - Random values of a schema using every supported type round-trip through libtirpc octet for
+      octet, and its octets read back to the value.
+    - A differential over mutated octets. What this reader accepts, libtirpc accepts and writes
+      back unchanged. Where libtirpc accepts what this reader refuses, the refusal is one of six
+      laxities the module declares, and the test holds that list closed: non-zero padding, a bool
+      or optional flag past 1, an undeclared enum value, NUL in a string, and an unbounded length
+      past this profile's bound.
+    - CI's oracle job now installs libtirpc and rpcgen, and requires them (`BCIR_REQUIRE_TIRPC`,
+      L2): there their absence fails rather than skips.
+  - **Faults.** `xdr.json` (30).
+- **2026-12-12 — IF-18: MessagePack and SDXF (RFC 3072).** Two small formats, pulled forward from
+  UDSI-9 at the owner's request, in `bcir/formats/`.
+  - **MessagePack** (`msgpack.py`, the specification at github.com/msgpack/msgpack, `spec.md`).
+    - The specification's Float is one type, "a IEEE 754 double precision floating point number",
+      and float 32 and float 64 are two of its formats. So the rule "serializers SHOULD use the
+      format which represents the data in the smallest number of bytes" covers Floats too. A Float
+      goes to float 32 when binary32 holds it exactly. A NaN goes there when its payload survives
+      the narrowing, decided on the bits rather than by the host's conversion. Many implementations
+      write every Float in float 64, and `LENIENT` reads them.
+    - The strict reader (the default) refuses every longer spelling: one value, one spelling. Map
+      keys compare as values by their smallest spelling, so a lenient reader cannot be passed one
+      key twice. Duplicates are refused, or first or last wins, per profile.
+    - The extension-type registry is per profile. The default admits the timestamp (-1) and the
+      application types 0..127, and refuses the reserved -128..-2.
+    - The gate: every format of the specification's table with its first byte, the timestamp's
+      three forms as the specification's pseudo-code chooses them, and random values whose
+      respellings read leniently and are refused strictly.
+  - **SDXF** (`sdxf.py`, RFC 3072).
+    - Chunks, structures, the flag byte of §2.5, short chunks (§2.6) and arrays (§7). §2.10's
+      forbidden combinations are refused by name. Compression is method 1, Run Length 1 (§5).
+      Deflate, the other compression method, and encryption (§6 names no algorithm) are refused.
+    - The writer is deterministic, but RFC 3072 defines no single spelling, so the reader does
+      not refuse a longer one.
+    - §5 lets a writer cut trailing blanks for the reader's `filler` (§8.2.1) to restore. Without
+      a filler, a decompression that falls short of its declared length is refused.
+    - Bounds (L3). Each chunk's declared original length bounds its output as the output is
+      produced. Every declaration is also charged against one budget for the whole read, because a
+      compressed structure of 16 MiB can hold a million compressed children, each declaring 16 MiB.
+    - A totality finding of the L1 class: an array whose elements are zero octets wide raised
+      Python's `ValueError` (a zero range step). It is now read as that many empty elements, and
+      the mutation seeds now include arrays and compressed chunks.
+  - **Faults.** `msgpack-sdxf.json` (32).
+- **2026-12-12 — IF-15: CBOR (RFC 8949) with CDDL (RFC 8610).** A new package for Stage D's
+  peer formats, `bcir/formats/`.
+  - **CBOR** (`cbor.py`). The data model: integers, with bignums only past 64 bits; strings;
+    arrays; maps as ordered pairs, since a key may be any item; floats; simple values and tags.
+    - Writing uses preferred serialization (§4.1): shortest heads, shortest exact floats, NaN as
+      `f97e00`. `deterministic=True` adds §4.2.1's sorted keys and refuses duplicates.
+    - Reading has the policies RFC 8949 leaves open declared in `Policy`: duplicates refused (or
+      first or last wins, as declared), the validity of §3.4's tags, depth and item bounds, and a
+      deterministic profile that refuses every second spelling.
+    - Diagnostic notation (§8) is read and written.
+    - The gate: all 81 Appendix A examples decode to their diagnostic values; the 64 written in
+      preferred form are what `encode` writes, and the 17 written otherwise (wide NaN and
+      infinity, indefinite lengths) decode and are refused by the deterministic profile. All 94
+      Appendix F.1 items are refused by name. Every respelled head of a random value reads to the
+      same value strictly and is refused deterministically.
+    - The vectors are extracted from the pinned RFC (`tools/formats/cbor_vectors.py`) with the
+      RFC's Revised BSD text.
+  - **CDDL** (`cddl.py`). (The reading of the syntax and the matching of arrays were corrected on 2026-12-28, above.)
+    - RFC 8610's Appendix B grammar is ambiguous and asks for a first-match reading ("preempted by
+      above") that the ABNF does not define. A hand parser was tried against it first, and the
+      differential found it wrong: greedy identifiers miss `H''.@5.40E09` (the control `.@5` and
+      the number `40E09`), and `0X`, `0B` and `E` are case-insensitive ABNF strings. The parser
+      is now a memoized all-ends parser that mirrors Appendix B rule by rule. Its language is the
+      ABNF's: on texts sampled from the vendored grammar (RFC 8610 joins the ABNF corpus) and their
+      mutations, it accepts exactly what ABNF-3 derives. For each end it keeps the parse the RFC
+      prefers.
+    - Literals the syntax admits and the meaning does not (`h'zz'`, `0x1.5`, `#9`, an unknown
+      escape) are refused at compile time.
+    - The validator, per Appendix C: maps in any order with occurrences and cuts, arrays with
+      backtracking, ranges (integers and floats apart, a fix the cases found), the controls of
+      §3.8, generics, sockets, unwraps spliced into the enclosing group (another fix), enumerations,
+      tags and Appendix D's prelude.
+  - **Faults.** `cbor.json` (12) and `cddl.json` (13).
+  - **An ABNF-1 fix the thorough tier found** (CI's oracle 2/2 shard on `02fdc419` and
+    `c49ed5a8`). The reader stopped at its first meaningless construct (an empty range such as
+    `%x41-5`), so a syntax error later in the text went unread, and a "meaning" refusal claimed a
+    well-formedness it had not checked. The reader now notes a meaningless construct and reads on.
+    A text refused for its meaning is well-formed to its end, and any syntax error is the refusal
+    instead. A cddl finding of the same class: a hexfloat past binary64 raised Python's
+    `OverflowError` (L1), and is now a compile-time refusal.
+- **2026-12-12 — IF-12, ABNF-9: qualification, and IF-12 is complete.**
+  - **HTTP/1.1 framing** (`bcir/frontends/abnf/framing.py`). RFC 9112 §6.3's body-length
+    decision runs after the grammar match and before anything reads the body, and it is strict:
+    every case RFC 9112 calls an error, or lets a recipient treat as one, is refused by name.
+    The framing corpus covers:
+    - TE with CL, Transfer-Encoding obfuscations, `chunked` twice or not last;
+    - Content-Length lists (refused even when the members agree), signs and duplicates;
+    - bare LFs, folds, a space before the colon;
+    - chunk-size overflow (16 hex digits at most) and chunk data off its size;
+    - truncated bodies held `incomplete`.
+
+    On every message the framer accepts, Python's `http.client` reads the same fields and the
+    same dechunked content.
+  - **Two more RFC ambiguities, found by ABNF-3.**
+    - RFC 9110's `field-value = *field-content` gives a plain `Host: example.org` head 400
+      derivations. The framer states the same language unambiguously, and a test holds the two
+      to one language over every short string.
+    - RFC 9112's `request-target` reads `e.org:443` as both an authority-form and an
+      absolute-form, since `e.org` is a valid scheme. The framer chooses the form by the method,
+      as RFC 9112 §3.2 does.
+  - **Qualification against independent parsers** (`tools/abnf/qualify.py --sources DIR`, the
+    record `testdata/corpus/QUALIFICATION.json`). Words sampled from each pinned RFC's own
+    grammar (`bcir/frontends/abnf/sample.py`):
+    - URI-reference against `urllib.parse.urlsplit`: 200 of 200 agree;
+    - dot-atom addr-specs against `email.utils.parseaddr`: 200 of 200;
+    - RFC 2045's Content-Type against `email`: 200 of 200;
+    - the framing corpus with RFC 3986's real rules: 81 of 81.
+
+    Offline the request target's URI rules are a stand-in, a subset written for framing, since
+    RFC 3986 is fetched and never vendored. `tree="any"` gives one derivation of an ambiguous
+    input, for a question every derivation answers alike.
+  - **Calibration**, INDICATIVE wall time on this host and never a gate: over chunked bodies,
+    ABNF-3's Python chart reads about 34 KB/s and ABNF-8's generated C about 281 MB/s.
+  - **Faults.** `abnf-qualify.json`, 10 faults.
+- **2026-12-12 — IF-12, ABNF-8: generated C recognition through BCIR-GEN.** GEN-18's ABNF
+  importer, first cut (`bcir/frontends/abnf/native.py`). A regular root (no recursion in its
+  closure) inlines to a BCIR-GEN regular expression and compiles as any BCIR-GEN lexer does:
+  Thompson NFA, subset construction, minimization, tables, and `bcir.gen.cemit`'s C, never
+  hand-written. The importer declares two token rules, the root's language and its non-empty
+  viable prefixes (a syntactic prefix closure), so the scanner's longest match ends exactly at
+  the first octet nothing can consume. The C entry point `<prefix>_abnf_recognize` over the
+  generated scanner answers in BCIR-GEN's statuses, fed in windows.
+  - **The gate.** The C equals the Python plan and ABNF-3's chart on every verdict and offset.
+    That holds over the vendored corpus's regular roots (RFC 9112's chunked bodies and status
+    lines, RFC 9110's media types and quoted strings, RFC 7468's strict PEM, JSON's numbers and
+    strings under the utf-8 profile, RFC 7405's char-val), the worked `READ` grammar and random
+    regular grammars, on sampled words, their mutations, their truncations and split windows.
+    The build is warning-free C11; ASan and UBSan join it in the thorough tier. The plan alone
+    agrees with ABNF-3 on every string up to a length for random regular grammars.
+  - **Stated limits.** The C rail decides membership. Derivation counts (`AMBIGUOUS`) and
+    captures for a binding stay on the reference rail until GEN-6's captures. A recursive root
+    (JSON-text, IMF's comments, ABNF's own groups) is refused at generation by name, and a
+    character-level LR import is GEN-18's next format.
+  - **Faults.** `abnf-native.json`, 8 faults.
+- **2026-12-12 — IF-12, ABNF-5 to ABNF-7: bindings, `ABNFBindingV1`, and GSER.**
+  - **ABNF-5, typed bindings** (`bcir/frontends/abnf/binding.py`). An ABNF match's captures
+    become an ASN.1 abstract value, kept beside the grammar and never inside it. A message is
+    accepted when V_grammar holds (one derivation) and then V_type (IF-3's checker admits the
+    value). `READ 42 7` is `Request {requestId 42, channel 7}`. `READ 99999 999` matches the
+    grammar and is refused by `INTEGER (0..65535)` and `(0..255)`. An ambiguous match is refused,
+    since its captures would be too, and so is a scalar capture that matched twice.
+  - **ABNF-6, the sidecar.** `ABNFBindingV1` (`bcir.abnf.binding/1`, proposed here, not a
+    standard) pins the grammar by SHA-256 and names the ASN.1 type, the fields and an optional
+    formatting profile. It compiles once into a frozen `Descriptor`, and the descriptor is what
+    executes. Refused at compile time, by name:
+    - an unknown key or format, and a stale grammar digest;
+    - a rule the root cannot reach, a rule bound twice, a mandatory component left unbound, and a
+      component the type lacks;
+    - a conversion the component's type cannot hold.
+
+    The conversions are integer, text, octets, boolean and enumerated tables, presence, nested
+    sequences and lists. A typed sink sees nothing of a refused message. `encode` refuses its own
+    output unless the grammar reads it back to the same value.
+  - **ABNF-7, GSER** (`bcir/asn1/gser.py`, RFC 3641). One spelling out, RFC 3641 §3's forms in:
+    - reals are read exactly and written as the shortest decimal that reads back; minus zero and
+      NaN have no RFC 3641 form, and both are refused by name;
+    - a component equal to its DEFAULT is left out;
+    - an open type is written by its specific type (RFC 3641 §3), resolved from the governing
+      siblings as JER does, SET OF elements included.
+
+    GSER is never canonical: no transcoder rule, realization or selection candidate names it.
+    `grammar_for(kind)` derives an ABNF grammar from the ASN.1 type (interoperability level A2).
+  - **The gate.** Every IF-3 value of every IF-1 corpus type goes ASN.1 -> GSER -> ASN.1 to the
+    same abstract value, in one spelling, and its derived grammar recognizes it. That is one
+    derivation except where an open type's table rows write alike, since a table is a context
+    no grammar sees. GSER refuses only where canonical JER also refuses: an open type no table
+    resolves.
+  - **What it found.** The derived grammar's first draft put RFC 3641's leading `sp` outside
+    the optional component list, so `{ }` had two derivations. ABNF-3 reported it as
+    `AMBIGUOUS`.
+  - **Faults.** `abnf-bind.json`, 18 faults.
+- **2026-12-12 — IF-12, ABNF-0 to ABNF-4: ABNF read, resolved and recognized.** RFC 5234 with
+  RFC 7405 as a peer front end to ASN.1 (`bcir/frontends/abnf/`), the first five of §3.1's ten
+  slices:
+  - **ABNF-0, the corpus.** Thirteen RFC grammars pinned by URL, length and SHA-256
+    (`testdata/corpus/MANIFEST.json`): ABNF itself (5234, 7405), URI (3986), HTTP (9110, 9112),
+    IMF (5322), MIME (2045, in RFC 822's notation, rewritten as its policy states), PEM (7468),
+    JSON (8259), LDAP (4512, 4514) and GSER (3641, 3642). The five published under the TLP are
+    vendored with their BSD text; the rest are fetched, never vendored (IF-1's rule).
+    `tools/abnf/corpus.py` pins, fetches and checks; the census records each root's verdict.
+  - **ABNF-1, the reader.** Every construct, each refusal named and classed (syntax, meaning,
+    limit). Read strictly, it accepts a text exactly when the recognizer running ABNF's own
+    grammar (`reader.ABNF_OF_ABNF`) derives it, on every vendored grammar and on mutations of
+    them. The printer round-trips.
+  - **ABNF-2, resolution.** Core rules, `=/`, imports and prose bindings, scoped per grammar.
+    A dangling reference, a duplicate, an unbound prose value and a rule deriving itself are each
+    refused by name.
+  - **ABNF-3, recognition.** An Earley chart over counted repetitions: every alternative
+    explored, derivations counted (an iteration past the minimum consumes an octet), and
+    `AMBIGUOUS` reported, never resolved. It is held to two oracles that share nothing with it
+    (`bcir/tests/abnf_oracles.py`): a span recursion and Brzozowski derivatives. On 241 random
+    grammars and 65,611 strings it agreed with both, 7,178 of them ambiguous.
+  - **ABNF-4, streaming.** BCIR-GEN's window protocol. `retain_from` is the cursor itself, since
+    Earley keeps no octet behind it. The verdict is the same for every split, and `NEED_INPUT`,
+    `SYNTAX` (invalid or truncated) and `STALE` are kept apart.
+  - **What it found.**
+    - RFC 9110's `Host` and RFC 3986's `host` are one name to case-insensitive ABNF, so a naive
+      `uri-host = host` binding is a cycle, which the acyclicity check refused. Bindings now name
+      one import's rule (`grammar.alias`).
+    - RFC 8259's JSON grammar is ambiguous about white space: after `:`, a space belongs to
+      `name-separator` or to `begin-array`, and `[ [ ] ]` has eight derivations.
+    - RFC 5234's grammar of ABNF is itself ambiguous about a trailing comment line.
+    - JSON's `%x5D-10FFFF` needed an encoding profile: `utf-8` matches scalar values as their
+      RFC 3629 octets (arithmetic only, surrogates skipped), checked over every scalar value.
+    - A grammar match is V_grammar and nothing more. RFC 9112's chunk-data length and RFC 7468's
+      matching labels are not grammar, so ABNF-9's framing checks hold them.
+  - **Faults.** `abnf.json`, 22 faults.
+- **2026-12-12 — IF-7c: the checksum, a BCIR ECN extension.** ACN's `post-encoding-function`
+  with `save-position` -- a field whose value covers the octets around it, which X.692 lacks --
+  as `#BCIR-CHECKSUM` in BCIR's own namespace (`bcir/asn1/ecn_bcir.py`), outside the X.692
+  conformance claim:
+  - **Refused unless enabled.** `ecn_syntax.parse_module` refuses any `#BCIR-` class by name,
+    citing the conformance claim, unless the caller passes `extensions={"checksum"}`; a module
+    that uses one says so in its canonical form (`bcir-extensions checksum`), so in its digest,
+    and a pure X.692 module's form is unchanged. cgen_ecn refuses an extension at generation, by
+    name (the C rail builds X.692 alone).
+  - **Semantics.** A structure field of class `#BCIR-CHECKSUM` takes no abstract value: its bits
+    are reserved where it sits (octet-aligned) and patched once every field is written, before
+    `#OUTER` -- `ALGORITHM internet-checksum` (RFC 1071, 16 bits) or `crc-32` (ISO-HDLC, 32),
+    `COVERS whole` (the complete encoding, the field zero: IPv4's header checksum) or `preceding`
+    (the octets before it: a frame check sequence). The hook in `ecn_user` is a duck-typed
+    `post_encoding` field and a deferred patch, so the X.692 rail imports nothing of the
+    extension. ECN here encodes only; the decoder's half is `checksum_holds`.
+  - **Held to the standards' worked examples:** RFC 791's 192.168.0.1 -> 192.168.0.199 header
+    carries `b861`, and a CRC-32 over "123456789" is the published check value `cbf43926`.
+  - **Faults.** `if7.json` IF7-C1 to C7. IF-7 is complete.
+- **2026-12-12 — IF-7b: the security-regression corpus.** `runtime/c/security-regression/<case>/`
+  in asn1scc's shape: a README naming the defect, its class, the input that showed it and what
+  holds now, and a `case.json` naming the manifest unit that runs it, the driver lines, today's
+  expected answer and the defect re-expressed against today's source (`pre_fix`, one edit). The
+  four defects the August sweep fixed (`7cbfc5cc`) are back-filled: a mid-octet PER string
+  reported at the octet holding it (silent corruption), 16.6's short string refused in ALIGNED
+  PER and the length determinant blind to 64K (false rejections), and a write past the bench's
+  `fields_hex` (memory safety). `tools/c/security_regression.py` builds each case from its
+  unit's own closure under ASan and UBSan and holds it to two facts: today's code passes it, its
+  pre-fix code fails it -- a case that cannot tell the defect from the fix, or whose pre-fix edit
+  no longer applies, is a finding. Faults `if7.json` IF7-B1 to B5: each defect re-introduced in
+  the tree, and the gate's vacuity check removed.
+- **2026-12-12 — IF-7a: the CLI and the bit-layout report.**
+  - **`tools/asn1/cli.py`** (`transcode`, `validate`, `layout`, `rules`) over `bcir/asn1/tool.py`:
+    twelve rules -- DER and BER (decode only), COER and BASIC-OER, the four PER variants, CXER
+    and BASIC-XER, CJER and BASIC-JER -- each the oracle's own encoder and decoder, a canonical
+    rule's decoder strict. A transcode carries a resolved open type as its contained value
+    (`as_contained`), so each rule writes it with its own rules. `validate` is the decode plus the
+    constraint checker. Every exit is a verdict: 0, 1 for a refused input, 2 for a request that
+    could not run (a closed output pipe included).
+  - **The gate:** every corpus type's value, written under each rule, transcoded into every
+    other -- canonical targets octet for octet, BASIC ones to the same value as canonical DER
+    says (64,740 pairs on the thorough tier, one source per type in rotation on the quick).
+  - **`bcir/asn1/layout.py`:** per field, the form UPER, APER or COER gives it (with its clause)
+    and its extent in bits -- exact where the rule makes it fixed-size, a sound range otherwise,
+    unbounded where the schema gives no bound. Held to every generated encoding of every corpus
+    type under the three rules (3,515 encodings inside their bounds). DER is not laid out: its
+    lengths describe themselves. `select_certified(..., layout=True)` puts the selected rule's
+    report in the certificate (`Certificate.layout`, additive like `realization`).
+  - **Oracle defect found by the transcode gate:** `holds_default` compared an open type a
+    reader resolved (`Contained(NULL)`) with its DEFAULT's octets (`05 00`) as unequal, so DER
+    wrote `RSAES-OAEP-params.hashFunc` equal to its DEFAULT (X.690 11.5) -- DER its own strict
+    decoder refused. Where either side holds a contained value the predicate now compares the
+    component's DER, which is canonical.
+  - **Faults.** `if7.json` IF7-A1 to A9, every one RED.
+- **2026-12-12 — IF-6: the generated codec in the artifact path.** A selection candidate is a
+  rule; `bcir/asn1/realization.py` names the code that executes it when that code is a codec cgen
+  generated for the schema:
+  - **The record** (`Realization`): the candidate and cgen rule, the prefix and roots, the
+    schema's digest, the **source digest** (SHA-256 over the header, the source and every
+    runtime/c unit the codec links -- a changed X.690 walker is a changed DER codec), and, when
+    built, the **object digest** with the toolchain line that built it.
+  - **The certificate** gains `realization` (the record's canonical JSON), set by
+    `select_certified(..., realizations={candidate: Realization})` for the candidate selected;
+    the decision is taken first and is the same with or without one, and a realization filed
+    under another candidate is refused. Additive: a certificate naming no codec serializes
+    without the key, so every earlier certificate keeps its digest.
+  - **The replay** (`replay`) regenerates the codec and checks the schema and source digests,
+    and the object digest only on the toolchain that built it (`None` elsewhere: not
+    replayable here, neither a pass nor a failure).
+  - **Generated against interpreted.** IF-3's cgen differential now drives the plan
+    interpreter `bcir_emit.c` over the same generated values and compares its octets with the
+    generated codec's directly -- COER, both CANONICAL-PER variants and DER, for every corpus
+    case whose plan the C twin reads -- where each had been held to the oracle separately.
+  - **Faults.** `if6.json` IF6-F1 to F7, every one RED.
+- **2026-12-12 — IF-5c: grouped fixed-width decode, hoisted bounds, typed sinks.** The October
+  assessment's decode work (`research/BCIR_GEMPLUS_ASN1_ML_PERFORMANCE_2026-10-10.md` §2), each
+  applied only where the schema proves it and refused (left on the old path) where it does not:
+  - **Grouped decode.** A SEQUENCE OF whose elements are one fixed-width field each -- a PER
+    constrained whole number in a bit-field (APER's below 256 values only), a COER integer word
+    -- is read as a run: its length checked against the input once, then under PER a 64-bit
+    window at the cursor yields (64 - 7) // w fields by shifts, under COER the words load
+    without a test each. Every element is held to its range exactly as before. An extensible
+    constraint, a SET OF (whose order a run would not check), APER's octet-aligned forms and the
+    byte rule keep the per-element path.
+  - **Hoisted bounds.** Two or more consecutive always-present fixed-size fields of a SEQUENCE
+    under COER or the byte rule (a BOOLEAN, a fixed OCTET STRING, a fixed-width integer word)
+    take ONE `P_HAVE`/`P_NEED` for the run; an OPTIONAL, DEFAULT or variable-size member ends it.
+  - **Typed sinks.** `generate(..., sinks={root: ctype})` adds `<rule>_decode_<T>_into` for a
+    SEQUENCE OF INTEGER root under COER, UPER and APER: the elements written straight into the
+    caller's array of that C type, with no arena and no intermediate array of the element's own
+    type. Its contract is in the code: capacity, no overlap with the input, nothing past `cap`,
+    `*count` set only on success. A sink type too narrow for the element's range, or a root that
+    is no SEQUENCE OF INTEGER, is refused at generation.
+  - **What changes for a refused input:** a run's truncation (or lack of space) is answered
+    before its first field is read, so an input both truncated and out of range inside a run now
+    reads as truncated; every refusal is kept.
+  - **Held:** `test_asn1_if5.py` (the oracle's octets for 1-, 2- and 8-octet words and 3-, 8-, 9-,
+    11- and 41-bit fields, every proper prefix a truncation, ranges refused inside a run, what is
+    not proven not grouped, the hoisted tests exactly where proven, the sink's values, limit and
+    refusals, a sanitized campaign); IF-3's cgen differential runs every compiled corpus type
+    over the new paths.
+  - **Indicative timing** (wall time, a shared virtualized 2.1 GHz Xeon, `-O2`, best of 15 x
+    200 decodes of 4096 elements, the same octets and values through the per-element and the
+    grouped path; not a claim, `INDICATIVE` in the GEM+ sense): UPER 9-bit fields 5683 -> 3429 ns,
+    3-bit 5132 -> 2152 ns, 16-bit 4421 -> 3772 ns; COER 2-octet words 2426 -> 1935 ns and 2435 ->
+    1223 ns, 1-octet 1825 -> 1420 ns.
+  - **Faults.** `if5.json` IF5-C1 to C9, every one RED. Two first drafts missed and were
+    replaced: dropping a signed word's sign extension changes nothing (the element's C type is
+    always the word's width, so the narrowing conversion already yields the value), and grouping
+    APER's 256-value field slipped past every run that started octet-aligned -- runs starting
+    mid-octet (`K`) now cover it.
+- **2026-12-12 — IF-5b: cgen's DER out, BER in.** `bcir/asn1/cgen_der.py` adds X.690's rule to
+  cgen, `der`: its encoder writes DER, `<prefix>der_decode_<T>` reads BER, and
+  `<prefix>der_decode_der_<T>` reads DER alone (BER's reading, then the value's DER compared with
+  the input).
+  - **Tags are flattened when the C is written** (`wire_tags`): a component's tag, the tags its
+    type carries through references and the universal tag compose by 8.14 into the wrappers an
+    encoder opens and the one tag the contents sit under, written as constant identifier octets.
+  - **The encoder writes forward and allocates nothing**: a constructed encoding reserves one
+    length octet and moves its contents up past a long form (`P_der_close`); a SET's components
+    are sorted by tag (10.3, an untagged CHOICE by the alternative it holds) and a SET OF's by
+    their octets (11.6) in the output, by an insertion sort of rotations.
+  - **The decoder reads through runtime/c's walker** (`bcir_asn1.h`), as views into the input;
+    it copies only to join a constructed string's segments, to clear a BIT STRING's padding, or
+    to respell an open type's lengths as the oracle's `encode_tlv` does. It reads what the
+    oracle's BER decode reads -- indefinite and over-long lengths, constructed strings, any
+    non-zero TRUE, a SET in any order, a DEFAULT sent at its value, BER's time spellings (new
+    `P_utc_ber_ok`/`P_gen_ber_ok` over the one calendar predicate) -- held to the constraints the
+    C type carries.
+  - **Oracle defects found, fixed on every rail:** a DER SET was sorted as a SET OF's octets,
+    so `SET { a [0] SEQUENCE, b [1] INTEGER }` wrote `b` first (X.690 10.3 orders by tag;
+    asn1tools 0.167.0 agrees), and the schema-free walk refused the right order; a SET OF under
+    an IMPLICIT tag escaped 11.6 under strict DER; a constructed NULL (`25 00`) read as NULL on
+    both strictnesses (8.8.1; `from_tlv` now refuses the constructed form for every type 8.x.1
+    makes primitive); DER out wrote an open type's octets as given (TRUE as `01`, constructed
+    strings), now refused. The schema-free walk gained a schema mode on both rails
+    (`der_violations(schema=True)`, `bcir_asn1_validate_der_typed`): a universal SET may close a
+    SET as well as a SET OF, and the schema-directed decode holds each to its own rule.
+  - **Held:** IF-3's cgen differential now runs COER, UPER, APER and DER over every compiled
+    corpus type, and reads each value's DER respelled in BER (`_ber_respell`) through both DER
+    decoders, against the oracle's BER and strict decodes; `test_asn1_if5.py` adds every tag
+    form, BER vectors under IMPLICIT tags, a mutation differential against the oracle and a
+    sanitized campaign.
+  - **Faults.** `if5-der.json` IF5-B1 to B19, every one RED. A twentieth, the DER-in decoder
+    skipping its walk over an open type's contents, was not caught: the walk was dead code (the
+    re-encoding it is compared with already refuses such contents), and it was removed.
+- **2026-12-12 — IF-5a: cgen's aligned PER.** cgen built COER and UNALIGNED PER; it builds
+  CANONICAL-PER ALIGNED now, as UPER's emitters with the differences X.691 makes:
+  - **Alignment** (11.1.4): before an unconstrained or semi-constrained number, a length or a
+    fragment header (APER's bodies call octet-aligned twins of those writers and readers,
+    `P_put_ulen_a` and the rest), an octet string past two octets, a BIT STRING past 16 bits, and
+    a string whose field may pass 16 bits; the pad bits written zero and, read, a set one
+    refused, as the oracle's `BitReader.align` refuses it.
+  - **Constrained whole numbers** (11.5.7): a bit-field below 256 values, one aligned octet at
+    256, two up to 64K, and past that a length counting the offset's octets, then they, aligned
+    and in the fewest (`per._minimal_unsigned`).
+  - **Characters** (30.5.2): widths rounded to a power of two, so an IA5String's 7 bits are 8
+    and a time's VisibleString characters too.
+  - **Refused by name:** a CHOICE or ENUMERATED past 255 root values, whose index takes the
+    aligned octet form; no corpus type has one.
+  - **Held:** IF-3's cgen differential runs COER, UPER and APER over every compiled corpus type
+    (578), and passed at the first build; libFuzzer found nothing in 500K runs.
+  - **Faults.** `if5.json` IF5-A1 to A8, RED; `its.json` RV32 re-anchored.
+- **2026-12-11 — IF-4g: an open type is its contained value, under each rule's own encoding.**
+  X.691 11.2 and X.696 30 put the contained value's encoding under the SAME rules inside an open
+  type. PER and OER carried whatever octets they were handed (DER's, out of a DER decode) and
+  resolved nothing; JER and XER read the octets as BER.
+  - **`Contained`** (`schema.Contained`) is the contained abstract value. Every rule resolves its
+    type through the table from the enclosing value's governing components (X.682 10.19,
+    `schema.selected_type`) and writes it with its own rules (`schema.open_type_octets`, one
+    helper for DER, PER and OER; JER and XER write it typed). A value no row names is refused
+    by name on every rule and by the constraint checker. Octets still pass through as they are.
+  - **Decoders.** PER and OER resolve an open type's octets under their own rules, held to one
+    complete encoding, beside them as `<name>.resolved` (`schema.resolve_open_type`, which the
+    DER resolver now calls too); octets after the contained value leave it unresolved.
+  - **Transcoding.** `schema.as_contained` turns a decode of any rule into a value every rule
+    writes: DER in, PER out, octet for octet what PER writes from the abstract value (IF-7's
+    `transcode` reads it).
+  - **cgen.** The generated C carries the rule's own octets; a caller fills them with the
+    contained type's generated codec, named as a root.
+  - **Faults.** `if4.json` IF4-M1 to M6, RED; `its.json` RV18 re-anchored.
+- **2026-12-11 — IF-4f: cgen's long enumerators and fragmented lengths.**
+  - **ENUMERATED past 127.** cgen refused any enumerator outside 0..127; a type with one is
+    carried in `int64_t` now, and COER writes X.696 11.4's long form, a count octet and the number
+    signed in the fewest octets. The decoder reads as CANONICAL-OER reads: a long form for 0..127,
+    or in more octets than the number needs, is refused. The ITS byte rule, whose ENUMERATED is
+    one octet, refuses such a type by name.
+  - **Fragmentation.** A count of 16K units or more goes in fragments (X.691 11.9.3.8): 64K, 48K,
+    32K or 16K units after `C4`..`C1`, as many blocks as are left, then the rest after an
+    ordinary length, zero when none is left. cgen's UPER refused every such length; it writes the
+    oracle's octets now for an OCTET STRING, a BIT STRING, a SIZE past 64K and an extension's open
+    type, and reads them into one run of the arena (consecutive allocations of one octet's
+    alignment). An open type's encoding starts in the output's free tail past the most fragment
+    headers the space left could need. A SEQUENCE OF past 16K elements stays `P_E_LIMIT`: its
+    elements vary in size, so no count is known before the last fragment.
+  - **One spelling of a fragmented count.** 11.9.3.8.1 takes as many blocks as are left, up to
+    four, so a fragment of fewer leaves fewer than 16K units and only the final length may
+    follow it. The PER oracle read a second such fragment (two 16K fragments for 32K units); it
+    and cgen refuse it now.
+  - **Found by CI (the ARM runner's libFuzzer).** The ITS codecs' fuzz target held every
+    accepted input to re-encode to itself, and since IF-4f's extension additions an ITS
+    encoding carrying an addition another version added decodes -- the addition skipped, as
+    the oracle skips it -- and re-encodes in this version's spelling. The target holds such
+    an input to the fixed point now (`its_native._FUZZ`), as the IF-4 campaign does; a
+    million local runs found nothing.
+  - **Faults.** `if4.json` IF4-L1 to L4 and IF4-F1 to F4, RED.
+- **2026-12-11 — IF-4f: cgen's extension additions and extension alternatives.** cgen now
+  compiles 578 of the 587 types; a NULL root (4) and an untagged CHOICE nested as an alternative
+  (5) are what it refuses.
+  - **Additions.** After a SEQUENCE's root, a presence bitmap of one bit per addition the type
+    has, then each present addition as an open type (X.696 16.4-16.5, X.691 19.7-19.9). A
+    version bracket is one addition, encoded as the SEQUENCE of its members; its members sit
+    flat in the struct, as in the oracle's value, each held as OPTIONAL is (`has_`) or, a
+    DEFAULT, as a root DEFAULT is. Each addition's encoding is a static function of its own,
+    so it runs on its open type's cursor: under COER written in place and its length moved in
+    front of it (`P_oer_wrap`); under UPER a complete encoding of its own in the output's free
+    tail, copied in after its length.
+  - **Alternatives.** An extension alternative's value is an open type after its tag (X.696
+    20.2) or after the extension bit and a normally small index (X.691 23.8). The UPER root
+    index now counts only the root alternatives.
+  - **The decoders read as the oracle reads.** An addition a newer version added is skipped;
+    a set extension bit over a bitmap naming none, a DEFAULT addition present and equal, a
+    bracket with every member absent or at its default, octets after an open type's value, a
+    pad bit set inside one, and an index or bitmap count spelled long where the short form
+    applies are refused. CANONICAL-PER read the empty bitmap, which CANONICAL-OER refused; one
+    rule holds both now.
+  - **Campaigns.** An extensible type's decoders read other versions' encodings (a bitmap of
+    fewer additions, an addition a newer version added), which its encoders write in this
+    version's spelling, so the first campaign over them aborted on an encoding of an older
+    version. Built `BCIR_VERSION_TOLERANT`, the campaign holds such a type's codecs to a fixed
+    point instead: what they write they read back to the same octets. Non-extensible types keep
+    the strict check.
+  - **Found by CI.** The C plan twin's new OER hold asked for a value's 64-bit magnitude, so
+    it refused `INTEGER (0..MAX)` values past 64 bits the Python rail writes (IF-3's plan
+    differential, which the quick tier skips for want of a compiler); a value past 64 bits is
+    past every bound the plan records on its own side only, and is held so now.
+  - **Faults.** `if4.json` IF4-X1 to X11 and IF4-V7, RED; IF4-D1 to D3 re-anchored.
+- **2026-12-11 — IF-4f: cgen's primitive roots; OER holds a value to the constraint that shapes
+  it.** cgen now compiles 475 of the 587 types.
+  - **Primitive roots.** `CMSVersion ::= INTEGER` and `Digest ::= OCTET STRING` take a struct of
+    one member, `value` (`CModel.root_type`): a SEQUENCE of one mandatory component and no
+    extension marker has no preamble (X.696 16.2, X.691 19.2), so its encoding is the
+    primitive's own, and the root reuses every struct path. A NULL root has no C value and is
+    refused by name.
+  - **OER's value holds.** The primitive-root witness found that OER's encoder wrote 21 as
+    `INTEGER (10..20)` and 3 as a three-item ENUMERATED, and its decoders read them (and 1001
+    as `INTEGER (0..1000)`), where PER refuses all of them and cgen's C refused the octets. The
+    plan rail and its C twin wrote the same octets. Every OER rail holds an INTEGER to the
+    effective bounds its form is chosen by, and a non-extensible ENUMERATED to its enumerators
+    (`oer._value_violation`, `emit._oer_hold`, `bcir_emit.c`'s `oer_hold`). An extensible
+    constraint still reads and writes what lies past its root, and a bare ENUMERATED with no
+    enumerators listed holds nothing.
+  - **The C plan twin read -2^64 as 0.** `per_int_magnitude` wrapped its magnitude, one past
+    `uint64_t`, to zero, so `INTEGER (-5..5)` wrote the offset of 0 for it.
+  - **Faults.** `if4.json` IF4-V1 to V6 and IF4-W1, RED; `if3.json` IF3-P3 now injects a root
+    named for its primitive rather than its struct.
+- **2026-12-11 — IF-4e: cgen's BIT STRING; a padding bit is no value on any rail.** cgen now
+  compiles 358 of the 587 types.
+  - **The oracle first.** A BIT STRING value with a bit past its last set was two values to
+    the rails: DER and PER cleared the bit, OER and the constraint checker refused the value,
+    JER wrote the bit into its hex (`"81"` of 4 bits), CANONICAL-JER read that back as a
+    second spelling, and BER handed the bit back set, a value no encoder then wrote.
+    `values.padding_set` is the one predicate: every encoder and the checker refuse such a
+    value, the canonical decoders refuse the octets, and the others clear the bit.
+  - **The model.** `P_bits`: the octets and `n`, the number of bits. COER writes a fixed size
+    as its bits padded to an octet and any other as a length, the unused-bit count and the
+    bits (X.696 13); UPER writes the bits and never the padding, bare for a fixed size below
+    64K and otherwise after a length counting bits (X.691 16). The UPER decoder copies into
+    the arena, since an unaligned run has no octet slice to point at.
+  - **Waiting.** cgen's REAL: no IF-1 type reaches one, and reading the DER decimal form into
+    the oracle's nearest binary64 needs a correctly rounded decimal reader in C.
+  - **GCC saw what Clang did not.** A `SIZE (0)` BIT STRING emitted `P_NEED(w, 0u)`, a
+    comparison `-Wtype-limits` calls always false; the IF-4e codecs now compile warning-clean
+    under every C compiler the host has.
+  - **Faults.** `if4.json` IF4-B1 to B11, RED.
+- **2026-12-11 — One DER spelling of a REAL, on the decoder and both checkers.** Sizing cgen's
+  REAL meant reading the oracle's DER REAL path closely. It had three defects:
+  - the DER decoder read X.690 §11.3.2.5 backwards. It asked for a digit after FULL STOP, so
+    it refused `1.E+1`, the spelling `encode_real_decimal` writes, and read `1.5E-1` and
+    `15,E-1`, which are not DER. `_DER_NR3` is the clause's grammar now: the mantissa's digits,
+    neither the first nor the last a 0, then FULL STOP and E, then an exponent with no PLUS
+    SIGN or leading zero unless it is `+0`;
+  - `der.is_der` asked the value decoder, and so called 2^2000's one spelling not DER because
+    binary64 cannot hold the value: a model limit reported as a clause-11 violation;
+  - the C DER checker (`bcir_asn1_check_der_node`) held a REAL to no clause-11 rule, so it
+    called `80 FF 02` (1.0 with an even mantissa) DER where the Python checker did not.
+
+  `values.real_der_violation` decides the spelling, and only the spelling, for the decoder
+  and both checkers; `bcir_asn1.c`'s `canonical_real` spells the same. `if4.json` IF4-N1 to
+  N8, RED.
+- **2026-12-11 — IF-4e: cgen's restricted strings and times; one calendar on every rail.** cgen
+  now compiles 301 of the 587 types.
+  - **The model.** A restricted string is its contents octets in C (UTF-8 for UTF8String and the
+    types X.680 does not fix a width for, big-endian code units for BMPString and
+    UniversalString), checked where it crosses the boundary: the UTF-8 types by the one UTF-8
+    rail, `bcir_utf8_valid` (`bcir_runtime.c`, which a codec now names in `CSource.links`), the
+    others by the repertoire `values.char_admitted` defines.
+  - **COER** sends the octets after a length, none for a fixed-size known-multiplier string
+    (X.696 §27.2). **UPER** packs each character in the effective alphabet's bits, an index
+    into a generated table when its codes do not fit (X.691 §30.5.4), and refuses an index past
+    it. A time is its DER spelling, sent as a VisibleString.
+  - **One calendar.** Every codec checked a time's spelling only: `991331235959Z` (month 13)
+    and `20240230000000Z` (30 February) were written and read by DER, PER, OER, XER and JER and
+    passed the C DER checker, while IF-3's constraint checker refused them. XER and JER held a
+    time to nothing at all. `values.time_violation`, moved out of `admit.py`, is the one
+    predicate now: month 1..12, the day within its month (Gregorian leap years; a UTCTime's YY
+    is 1950..2049), hour 0..23, minute and second 0..59. `bcir_asn1.c` and cgen's prelude spell
+    the same.
+  - **Refused.** An untagged CHOICE nested as an alternative, as the oracle's OER rail refuses
+    it: X.696's 2017 corrigendum settles the spelling, and the oracle takes it first.
+  - **Faults.** `if4.json` IF4-E1 to E12, RED.
+- **2026-12-11 — IF-4e's first step: every PER string held to its effective alphabet.**
+  Building cgen's strings meant reading the oracle's X.691 §30.5.4 code path closely. It had
+  three defects:
+  - a renumbered alphabet looked a character up unguarded, so a NumericString carrying `a`
+    raised KeyError while encoding;
+  - an unused code (NumericString's 11..15 in four bits, a `FROM` alphabet's) raised KeyError
+    while decoding a peer's octets;
+  - the natural-code path held a character only to the type's code range, so PrintableString,
+    spelled in 7-bit natural codes, carried `!` and `*` both ways.
+
+  `per.char_code` and `per.char_of` hold every character to the effective alphabet now. The
+  plan emitter shared the unguarded lookup, and its C twin wrote any natural code (a
+  VisibleString DEL, a PrintableString `!`); both take the same check. `if4.json` IF4-A1 to A3
+  and `per-alphabet.json` PA1 to PA3, RED.
+
+  The rails also disagreed on what a string type holds:
+  - the X.690 rail held VisibleString to 0..127 (so DER carried `\x01`, which PER refused), and
+    BMPString to whatever UTF-16 decodes (an astral character through a surrogate pair);
+  - PER read a lone surrogate into a BMPString or a UniversalString, and raised ValueError on a
+    UniversalString code past U+10FFFF.
+
+  `values.char_admitted` is the one repertoire predicate for DER, OER and PER now (IF-3's
+  independent checker already read X.680 this way). `if4.json` IF4-R5 to R8, RED.
+- **2026-12-11 — IF-4d: cgen's DEFAULT.** cgen now compiles 190 of the 587 types.
+  - **The model.** A DEFAULT member's C value is held always: no `has_` flag, and an absent
+    component is its default.
+  - **The encoder** compares the value with a generated constant and omits it when equal (X.696
+    §31.9, X.691 §19.5's canonical rule): a BOOLEAN by its truth, a SEQUENCE default (an
+    AlgorithmIdentifier, as RSASSA-PSS's) through static equality functions generated for the
+    types it reaches.
+  - **The decoder** fills the constant in when the component is absent, and refuses one present
+    and equal, the second spelling the canonical decoders refuse.
+  - **Refused.** A DEFAULT of a type holding a SET OF, whose C equality would depend on the order
+    its elements are held in.
+  - **Faults.** `if4.json` IF4-D1 to D5, RED.
+- **2026-12-11 — IF-4c: cgen's SET and SET OF.** SET and SET OF were the first refusal for
+  114 types; cgen now compiles 170 of the 587.
+  - **SET** encodes as the SEQUENCE of its components in X.680 §8.6's canonical tag order
+    (`oer._ordered`, which PER takes too).
+  - **SET OF, encoding.** A canonical SET OF is ascending by each element's own encoding,
+    zero-padded (X.696 §31.8, CANONICAL-PER). The encoders allocate nothing, so they sort by
+    selection, comparing encodings in the output's free tail: each round emits the least
+    (encoding, index) above the one emitted last, the oracle's stable sort.
+  - **SET OF, decoding.** The decoders refuse any other order, as the oracle does.
+  - **A defect it exposed.** Two roots naming one type (`DistinguishedName ::= RDNSequence`)
+    defined their codec's entry points twice, C that did not compile; `CModel.codec_roots`
+    gives one codec per type.
+  - **Faults.** `if4.json` IF4-T1 to T5, RED.
+- **2026-12-11 — The PER plan rail holds a SIZE past 64K.** X.691 §11.9.3.3's constrained
+  length is for an upper bound below 64K. At or past it (§11.9.1) the unconstrained form applies,
+  and the count is still held to the SIZE.
+  - **The encoders.** Both plan emitters, `emit.py` and its C twin `bcir_emit.c`, passed every
+    upper bound to the constrained form. So `SIZE (0..65536)` wrote a 17-bit length where the
+    oracle writes `03`, for an OCTET STRING, a known-multiplier string and a SEQUENCE OF alike.
+    The C twin also held no count below a lower bound on the unconstrained path. One step,
+    `_per_size_hold` and `per_size_hold`, now holds the count to the SIZE's own root, writes the
+    extension bit and makes the length's range one §11.9 can use.
+  - **The decoder.** The plan-driven decoder (`bcir_per_plan.c`) read a VAR_OCTETS field's `lb`
+    only for the constrained form. Its builder (`native_bench.per_fields_for`) wrote `lb` as zero
+    and no `ub` wherever the upper bound was absent or past 64K, so three octets read as a `SIZE
+    (5..MAX)` string the oracle refuses. The builder writes the SIZE whole now (`lb`, and `ub`
+    under `BCIR_PER_B_CONSTRAINED`), and the decoder holds it on every form.
+  - **Verification.** Witnesses in `test_c_emit` and `test_c_per_plan`; `per-plan-size.json`, 7
+    faults, RED; 300,000 libFuzzer runs on each of the two targets under ASan and UBSan.
+- **2026-12-11 — IF-4c's first step: one SET OF order for every canonical rail.** A SET OF
+  is unordered, so a canonical encoding fixes the order: each element's own encoding, ascending,
+  the shorter zero-padded (X.690 §11.6, X.696 §31.8, CANONICAL-PER). Every encoder sorted, and
+  CANONICAL-OER's decoder refused another order. CANONICAL-PER's decoder held none, so it read
+  `02 02 01` as `[2, 1]`, a second spelling of the `02 01 02` it writes. `values.set_of_order_break`
+  is the one comparison both decoders use now; the BASIC rules still read any order. `if4.json`
+  gains IF4-S5 and S6, RED. IF-4b's sanitized campaign now builds with the first compiler that
+  carries ASan and UBSan, where a clang without compiler-rt had failed it at the link.
+- **2026-12-11 — IF-4b: cgen's OBJECT IDENTIFIER, RELATIVE-OID and open types.** OBJECT IDENTIFIER was the
+  first refusal for 254 of the 587 compiled IF-1 types. cgen's C carries one as its X.690 contents
+  octets, a slice the decoder checks (zero copy under COER) and the encoder checks again. The slice
+  is held to what the oracle reads: every subidentifier in the fewest octets and closed, none past
+  2^128, an OBJECT IDENTIFIER's contents not empty. No arc is narrowed to a C integer, where IF-3
+  found the plan twin wrapping at 32 bits. That took cgen from 24 to 55 of the 587 types, and
+  left open types as the first refusal for 197 (every X.509 AlgorithmIdentifier). The oracle
+  passes an open type's octets through under an unconstrained length on both rules, resolving
+  nothing, so cgen carries one as a variable OCTET STRING with no SIZE. cgen now compiles 135,
+  each held to the oracle's octets over IF-3's values; SET and SET OF are the first refusal for
+  114.
+  `bcir/tests/test_asn1_if4.py` adds the witnesses and `_campaign`, a sanitized campaign any
+  construct can reuse: each input decoded under COER and UPER, and an accepted input held to
+  re-encode to itself, under ASan and UBSan everywhere and libFuzzer on the thorough tier.
+  `if4.json` gains IF4-G1 to G8 and H1 to H2, all RED.
+- **2026-12-11 — IF-4a: the oracle's own PER and OER for BIT STRING, REAL, RELATIVE-OID and the
+  time types.** IF-4's first half: the rails cgen's parity is defined against carry what IF-3's
+  census found them refusing, before cgen does.
+  - **The constructs.** BIT STRING (X.691 §16, X.696 §13: the bits and never a padding bit; PER's
+    fixed sizes unaligned to 16 bits and aligned below 64K, a length counting bits otherwise), REAL
+    (§15, §12: CER's contents octets after a length, on every rule), RELATIVE-OID on PER, and
+    UTCTime and GeneralizedTime as VisibleString, held to DER's spelling on the canonical rules.
+    Every vector agrees with asn1tools 0.167.0 where it follows the standard; where it does not
+    (an empty outermost encoding, REAL -0.0, a mantissa's leading zero octet, OER times not in
+    DER's spelling) the witness says so. IF-3's census rows for PER and OER emptied but one.
+  - **What it found, on rails that had shipped.** A sweep held each canonical decoder to the one
+    spelling its encoder writes. It found that the DER rail read `80 FF 02` as a REAL, 1.0 with an
+    even mantissa (`from_tlv` never passed `der`). `encode_real` wrote 2^-128's exponent as `FF 80`,
+    which DER then refused. `decode_real` raised OverflowError on a BER exponent past 2^1024 and
+    rounded one below 2^-1074 to zero; it now refuses a value no binary64 holds, by name. And every
+    PER decoder of an extensible SIZE or INTEGER read the extension bit set over a value inside the
+    root, a second spelling of every root value, which cgen's C already refused for INTEGER. §11.9's
+    length range, which forgets an upper bound at or past 64K, also wrote 80000 octets of `SIZE
+    (0..70000, ...)` with the bit clear, and read 80000 octets as a `SIZE (0..70000)` value. One
+    predicate (`per._size_verdict`) now holds every site. cgen's generated C read the same pair
+    for its value checks, so it let a count past `SIZE (0..70000)` through as well; it now
+    checks the SIZE's own bound.
+  - **Witnesses and faults.** `bcir/tests/test_asn1_if4.py`, and `tools/testing/faults/if4.json`
+    (19, all RED).
+- **2026-12-11 — IF-3: schema-driven random values, the constraint checker, and the every-rule,
+  every-rail differential.** The interface phase's third slice
+  ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md)).
+  - **The generator and the checker.** `bcir/asn1/generate.py`'s `random_value(type, seed)` makes
+    boundary-biased, budget-bounded, deterministic values of every construct the schema model
+    expresses, open types as the type their table's row selects. `bcir/asn1/admit.py`'s
+    `violations(type, value)` is the independent checker it is held to: X.680-X.683's constraints,
+    repertoires, calendars, enumerations, object identifiers, version brackets and table relations,
+    checking this version's value set (an extensible constraint's root and additions). All 587
+    compiled IF-1 types generate admitted values.
+  - **The differential.** Each value through nine oracle rules (DER; aligned and unaligned PER;
+    canonical and basic OER, XER and JER), the plan rail and its C twin, and cgen's codecs; what a
+    rule or rail refuses is pinned by construct in a census held both ways, IF-4's work list. The
+    X.690 libFuzzer target is seeded from the generated values (`tools/asn1/seeds.py`).
+  - **What it found, each fixed with a witness and a fault (`if3.json`, `if3-c.json`).**
+    - Oracle: the typed BER/DER rail refused every time value and accepted `991231235959Z\n` as
+      DER; PER, XER and JER decoded an OID as a plain tuple the DER encoder refused; DER, PER and
+      OER refused a decoder's `.resolved` enrichment (one predicate now, `unknown_components`) and
+      compared a DEFAULT with it present, writing non-canonical DER (`holds_default`); JER wrote a
+      TeletexString's octets in UTF-8, read them back as bytes, and lost the siblings at CONTAINING.
+    - Front end: `{ Module.Set, ... }` and `obj.&field` set elements, and a set written in an
+      imported class's DefinedSyntax, fell back to an empty, inextensible table (RFC 5911's
+      `DigestAlgorithmSet` and `SMimeCaps`, RFC 5912's `HashAlgorithms`); an open type behind
+      CONTAINING was left unbound (every X.509 `extnValue`). The census statuses held (45 of 62);
+      the digests moved. The C++ twin (PORT-9) reads and lowers the same three set elements and
+      binds the same open types; its census against the oracle is the gate that holds the two
+      together. That parity first missed the binding: the census inventory wrote no contents
+      constraint, so `OCTET STRING (CONTAINING T)` and a bare `OCTET STRING` had one inventory. It
+      now writes `CONTAINING` and `ENCODED BY` (X.682 §11) on both rails, and 34 modules' digests
+      moved.
+    - Plan rail: negative powers of two one octet too long; a CONTAINING octet string's JER written
+      as hex (plan version 7 marks it, and the JER emitter refuses it); the C twin wrapped an OID's
+      first subidentifier at 32 bits and refused COER's unsigned top bit.
+    - cgen generated uncompilable C for every primitive root (82 corpus roots) and reported
+      success; it refuses them by name, and compiles 25 of the 587 types.
+  - **The interface plan.** IF-12 (ABNF) is expanded into ten slices with GSER (RFC 3641/3642) as
+    its ASN.1 bridge, and the UDSI roadmap's §11 records the owner's 2026-12-11 blueprint (feature
+    tiers, minimal runtimes, IPC topologies, the lifecycle K_BCIR) as proposals.
+- **2026-12-05 — GEN-0 to GEN-5: BCIR-GEN, the grammar compiler's first milestone, with the parser rungs.**
+  One grammar compiler in place of Yacc/Bison, re2c, Ragel and ANTLR4. Its laws are decided before
+  cost. The program is [`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md),
+  owned by the interface phase as its Stage G.
+  - **The grammar (GEN-0, GEN-1).**
+    - The `.bgr` notation ([`languages/BCIR_GRAMMAR_LANGREF.md`](languages/BCIR_GRAMMAR_LANGREF.md))
+      is read by a bounded, total parser into the canonical Grammar IR, G = (Σ, T, N, P, S, A, M, C, Ω).
+    - Identities follow declaration order.
+    - `Grammar.digest` is invariant under spelling and moved by every semantic change: precedence,
+      priority, actions and budgets included.
+    - The GL1–GL16 registry is a candidate, separate from R1–R25. GEN-0 also wrote the threat model
+      and the compatibility inventory.
+  - **The lexer (GEN-2 to GEN-5).**
+    - A regular-expression core with one normal form and no backtracking construct.
+    - The coarsest octet partition; the Thompson NFA, subset construction and Moore minimization
+      from a partition by token kind; exact DFA equivalence by product walk.
+    - The backup bound, computed exact and tight. An unbounded one is refused under `backup =
+      bounded` (GL10); shadowed rules are refused (GL3); the generator has budgets of its own (GL16).
+    - A resumable scanner over caller-lent windows: absolute offsets, a monotone `retain_from`,
+      generations (`STALE`), sticky terminal statuses, modes with a bounded stack, and four budgets
+      that never change a tokenization (`LIMIT`, never `SYNTAX`).
+  - **The parser (GEN-7, GEN-9, GEN-12; GEN-8, GEN-10 and GEN-11 in part).**
+    - FIRST/FOLLOW/nullable fixpoints; LL(1) with conflict evidence; canonical LR(1); LALR(1) by
+      lookahead propagation.
+    - Yacc's precedence rules, with every resolution recorded. Unresolved shift/reduce and every
+      reduce/reduce conflict are refused (GL5). There are no default reductions.
+    - A bounded push parser builds trees from typed, linear actions (GL12). `parse_bytes` is the
+      fused pipeline.
+    - Generated LL(1) C (GEN-8b) and IELR(1) (GEN-10b) are recorded decisions to defer.
+  - **The C rail (GEN-4, GEN-12).** `bcir.gen.cemit` emits one freestanding unit per grammar
+    ([`languages/BCIR_GRAMMAR_ABI.md`](languages/BCIR_GRAMMAR_ABI.md), ABI version 1, its statuses
+    frozen). The unit:
+    - includes `<stddef.h>` and `<stdint.h>` only, has no allocation and no global mutable state;
+    - has table or switch dispatch, an LR push parser and a caller-owned arena;
+    - is strict C11 and C2x on GCC and Clang, deterministic, and content-addressed.
+  - **Evidence.**
+    - The C rail equals the Python rail on every token, status, offset, tree and retained length:
+      six grammars, both layouts, three chunk schedules, every budget at four arena capacities, and
+      the IF-1 ASN.1 corpus.
+    - Both rails are held to an independent restatement of the scanning rules by
+      regular-expression derivatives (`bcir/tests/gen_oracles.py`).
+    - The arithmetic grammar is held to Python's `Fraction` arithmetic, and the JSON grammar to
+      `json.loads` on mutated documents (M0, M3's scalar half).
+    - X.680's lexical items are held to the hand-written front-end lexer over every corpus module,
+      in any split (M4).
+    - The thorough tier runs an ASan/UBSan differential with exactly-sized window copies and a
+      libFuzzer target for chunk independence (GL11).
+    - The fault tables `tools/testing/faults/gen.json` and `gen-c.json` (the C table under
+      `--require`) are all RED.
+  - **Found by the work.**
+    - A writable `static` table that `-O2` placed in read-only storage. The object's symbols could
+      not show it, so the gate now reads the emitted source and builds at `-O0` too.
+    - A parser-stack witness the lexer's own mode budget had masked; right recursion now drives the
+      C parser to `stack_depth`.
+    - A GL16 witness that the lexer-wide check after the subset construction satisfied; the
+      refusal must come from inside the construction.
+  - **Not claimed.** No speed or size comparison with any other tool was measured. No production
+    front end uses generated code yet; the hand-written ASN.1 lexer is still the front end's. No
+    Unicode profile is admitted (GL13, waiting on UC-n). The MLIR projection onto the existing
+    `bcir.parse.*` and `bcir.fsm.*` ops is deferred.
+
 - **2026-12-05 — N3 and N13 complete: ECN-defined encodings as generated C, and the Redfish report read natively.**
   The native port audit's last two rows that need no hardware and no measured STOP.
   - **N3: ECN's executable codecs, generated.** `bcir/asn1/cgen_ecn.py` is cgen's ECN backend. It compiles an X.692

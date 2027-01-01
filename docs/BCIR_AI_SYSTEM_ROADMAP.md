@@ -340,6 +340,10 @@ event, rights, ordering, failure policy)`, admitted once:
   - **Requests and completions are new kinds**: a lookup, a text batch, a build. They are
     appended in a v2 of the record, as the frozen-ABI rule requires, fixed-size like v1's, and
     carry content digests, region offsets and a lease id (proposed, AIS-6).
+  - **Which rule a record or a shard has** where it is an ASN.1 type is in the placement record
+    ([`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)):
+    COER for a fixed record on a ring, UPER for a shard of tokens that is stored or sent, DER for what is
+    signed, and the native layout where a loop reads words in place.
 - **Bulk data** sits in **shared regions**:
   - generations mapped read-only into every reader;
   - batch and result buffers leased with a transfer-of-ownership record.

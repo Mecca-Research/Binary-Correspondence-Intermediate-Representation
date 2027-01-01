@@ -1,0 +1,586 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_cddl:test_each_construct_admits_its_instance_and_refuses_the_other",
+  "bcir.tests.test_cddl:test_a_group_is_matched_as_the_reference_matches_it",
+  "bcir.tests.test_cddl:test_each_refusal_is_named",
+  "bcir.tests.test_cddl:test_what_no_verdict_is_given_for_is_refused_by_name",
+  "bcir.tests.test_cddl:test_what_is_asked_twice_is_answered_once",
+  "bcir.tests.test_cddl:test_a_value_that_is_no_data_item_is_refused",
+  "bcir.tests.test_cddl:test_the_prelude_is_rfc_8610_appendix_d",
+  "bcir.tests.test_cddl:test_the_reader_takes_what_rfc_9682s_grammar_has_by_first_match",
+  "bcir.tests.test_cddl:test_a_name_a_number_and_an_occurrence_are_whole",
+  "bcir.tests.test_cddl:test_what_is_read_ends_where_the_text_does",
+  "bcir.tests.test_cddl:test_a_type_is_read_once_wherever_brackets_may_stand_around_it"
+ ],
+ "faults": [
+  {
+   "label": "CDDL-D4 a map entry's minimum occurrence not required",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        return self.cut(e, scope) and count >= e.lo\n",
+   "new": "        return self.cut(e, scope)\n"
+  },
+  {
+   "label": "CDDL-D5 a cut ignored",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if not e.key[1] or (who, \"cut\") in self.next:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "CDDL-D6 another alternative tried where what follows the first that matches fails",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                choice.locked = True\n                hold.bar(choice.cuts)\n                if ways[-1] is choice:\n                    ways.pop()\n",
+   "new": "                hold.bar(choice.cuts)\n"
+  },
+  {
+   "label": "CDDL-D7 an integer matched against a float range",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if type(item) is not type(lo):\n",
+   "new": "            if not _number(item):\n"
+  },
+  {
+   "label": "CDDL-D8 an unwrapped array not spliced into its enclosing group",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                return None if type(of) is TTag else (of.group, scope)\n",
+   "new": "                return None\n"
+  },
+  {
+   "label": "CDDL-D9 a socket's later /= replacing the earlier",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "items[0] if len(items) == 1 else TChoice(items)",
+   "new": "items[-1]"
+  },
+  {
+   "label": "CDDL-D10 an unknown control taken at compile time",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if node.op not in _CONTROLS:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CDDL-D11 a literal the syntax admits and the meaning does not taken",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if isinstance(node.value, Invalid):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "CDDL-D12 a rule defined twice",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if repr(r) == repr(had[0]):\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "CDDL-D13 an unsigned integer's .size not bounded",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if any(kind is int and n >= octets for kind, n in literals):\n",
+   "new": "        if any(kind is int for kind, n in literals):\n"
+  },
+  {
+   "label": "CDDL-D14 an occurrence in an array takes no more than it must",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        while at < end and holds(e.type, items[at], scope, self.depth):\n",
+   "new": "        while at < min(end, self.taken + e.lo) and holds(e.type, items[at], scope, self.depth):\n"
+  },
+  {
+   "label": "CDDL-D15 an occurrence in an array past its greatest number",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            end = min(end, at + e.hi)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CDDL-D16 an occurrence of a group that takes nothing goes on for ever",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                if count and hold.taken == at:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "CDDL-D17 a group that leads back to itself with nothing taken goes on for ever",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                elif _begun(calls, sub, hold.taken):\n",
+   "new": "                elif False:\n"
+  },
+  {
+   "label": "CDDL-D18 `:` without the cut that it implies",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "else (TValue(key[1]), True)\n",
+   "new": "else (TValue(key[1]), False)\n"
+  },
+  {
+   "label": "CDDL-D19 a cut that does not hold what its entry leaves",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        self.bar([(i, who) for i in mine])\n",
+   "new": ""
+  },
+  {
+   "label": "CDDL-D20 a member that an entry with a cut gave back is free again",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            self.bar([(i, who)])  # should it be given back, no later entry may take it\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CDDL-D21 the cuts of an alternative that failed bind the next one",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            self.k += 1\n            return ((\"entries\", seq, 0, self.scope, self.calls, self.then),), []\n",
+   "new": "            self.k += 1\n            hold.bar(self.cuts)\n            return ((\"entries\", seq, 0, self.scope, self.calls, self.then),), []\n"
+  },
+  {
+   "label": "CDDL-D22 the cuts of the alternatives that failed forgotten once another matched",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                hold.bar(choice.cuts)\n",
+   "new": ""
+  },
+  {
+   "label": "CDDL-D23 the cuts of the alternatives that failed forgotten where the choice may be left out",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        hold.bar(self.cuts)\n        return self.skip, []\n",
+   "new": "        return self.skip, []\n"
+  },
+  {
+   "label": "CDDL-D24 a member with a cut's key and a value of another type let through",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        return set(mine) <= set(fit)\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "CDDL-D25 an entry that several members would do for takes the first of them for good",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if e.hi is None or len(fits) <= e.hi:\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "CDDL-D26 a map with one key twice taken for valid",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        self.valid = len(self.at) == len(pairs)",
+   "new": "        self.valid = True"
+  },
+  {
+   "label": "CDDL-D27 members that no entry takes let through",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        ways.append(way)\n        return _FAILED\n\n    def whole(self) -> bool:\n        return self.taken == len(self.items)\n",
+   "new": "        ways.append(way)\n        return _FAILED\n\n    def whole(self) -> bool:\n        return True\n"
+  },
+  {
+   "label": "CDDL-D28 an entry without a key matches a member",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            return e.lo == 0  # an entry without a key matches no member (Appendix C)\n",
+   "new": "            return True\n"
+  },
+  {
+   "label": "CDDL-D29 .eq tells 1 from 1.0",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    return a == b if _number(a) and _number(b) else B.identity(a) == B.identity(b)\n",
+   "new": "    return B.identity(a) == B.identity(b)\n"
+  },
+  {
+   "label": "CDDL-D30 .eq does not tell 1 from 1.0 within an array",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    return a == b if _number(a) and _number(b) else B.identity(a) == B.identity(b)\n",
+   "new": "    return a == b\n"
+  },
+  {
+   "label": "CDDL-D31 .default lets the default value through",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            return _equal(item, v) == (op == \"eq\")\n",
+   "new": "            return op == \"default\" or _equal(item, v) == (op == \"eq\")\n"
+  },
+  {
+   "label": "CDDL-D32 .bits counts from an octet's greatest bit",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "if item[n >> 3] >> (n & 7) & 1)",
+   "new": "if item[n >> 3] >> (7 - (n & 7)) & 1)"
+  },
+  {
+   "label": "CDDL-D33 .bits of an integer in the other order of its octets",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                item = item.to_bytes((item.bit_length() + 7) // 8, \"little\")\n",
+   "new": "                item = item.to_bytes((item.bit_length() + 7) // 8, \"big\")\n"
+  },
+  {
+   "label": "CDDL-D34 a text's .size in characters",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                octets = item if isinstance(item, bytes) else item.encode(\"utf-8\", \"surrogatepass\")\n",
+   "new": "                octets = item\n"
+  },
+  {
+   "label": "CDDL-D35 a range as an integer's .size counted by its lower end",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "octets <= (hi if x.inclusive else hi - 1):",
+   "new": "octets <= lo:"
+  },
+  {
+   "label": "CDDL-D36 an exclusive range has its upper end",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            return lo <= item <= hi if t.inclusive else lo <= item < hi\n",
+   "new": "            return lo <= item <= hi\n"
+  },
+  {
+   "label": "CDDL-D37 #m.24 to #m.27 taken for the number itself",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    return ai is None or (n == ai if ai < 24 else n < _BEYOND.get(ai, 0))\n",
+   "new": "    return ai is None or n == ai\n"
+  },
+  {
+   "label": "CDDL-D38 #7.25 and #7.26 take a float of any width",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "{2: (25, 26, 27), 4: (26, 27), 8: (27,)}[len(B.encode(item)) - 1]\n",
+   "new": "(25, 26, 27)\n"
+  },
+  {
+   "label": "CDDL-D39 an integer past 64 bits is no bignum",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    if _whole(item) and not -(1 << 64) <= item < 1 << 64:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CDDL-D40 an integer past 64 bits is an #0",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        return _whole(item) and 0 <= item < 1 << 64 and _carries(ai, item)\n",
+   "new": "        return _whole(item) and 0 <= item and _carries(ai, item)\n"
+  },
+  {
+   "label": "CDDL-D41 an argument that names a parameter read without the rule around it",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            t, at = a.type, scope if a.open else 0\n",
+   "new": "            t, at = a.type, 0\n"
+  },
+  {
+   "label": "CDDL-D42 a parameter taken for the rule of its name",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if node.name in params:\n            if node.args:\n",
+   "new": "        if node.name in params and node.name not in self.rules:\n            if node.args:\n"
+  },
+  {
+   "label": "CDDL-D43 a socket that nothing plugs refused",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if rules is None and not node.name.startswith(\"$\"):\n",
+   "new": "        if rules is None:\n"
+  },
+  {
+   "label": "CDDL-D44 a name that is defined nowhere taken",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if rules is None and not node.name.startswith(\"$\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CDDL-D45 /= taken on a group",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "                if any(r.op == \"/=\" for r in rules):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "CDDL-D46 another name of a group taken for a type",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                len(own) == 1\n",
+   "new": "                False\n"
+  },
+  {
+   "label": "CDDL-D47 too few arguments taken",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if rules is not None and len(rules[0].params) != len(node.args):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CDDL-D48 what a control is given looked at only when an item is there",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            self.closed.append((ask, made))\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CDDL-D49 an item with items asked again by each way that leads to it",
+   "expects": "test_what_is_asked_twice_is_answered_once",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if key not in self.told:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "CDDL-D50 matching nests as deep as the item does",
+   "expects": "test_what_no_verdict_is_given_for_is_refused_by_name",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if depth >= MAX_DEPTH:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CDDL-D51 a dict matches nothing without a word",
+   "expects": "test_a_value_that_is_no_data_item_is_refused",
+   "path": "bcir/formats/cddl.py",
+   "old": "            raise CddlError(f\"no data item of cbor.py's is a {kind.__name__}\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CDDL-D52 members told apart by their keys alone",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                    for much, found in enumerate(self.matching(e, scope), 1):\n",
+   "new": "                    for much, found in enumerate(self.matching(e, scope)[:1], 1):\n"
+  },
+  {
+   "label": "CDDL-D57 a blank within h'' or b64'' refused",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    digits = re.sub(r\"[ \\r\\n]|;[^\\n]*\", \"\", body)\n",
+   "new": "    digits = body\n"
+  },
+  {
+   "label": "CDDL-D58 base64url's two characters refused",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "    return binascii.a2b_base64(padded.replace(\"-\", \"+\").replace(\"_\", \"/\"))\n",
+   "new": "    return binascii.a2b_base64(padded)\n"
+  },
+  {
+   "label": "CDDL-D60 a text with half a surrogate pair ends in Python's own error",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "    except UnicodeEncodeError:\n        raise CddlError(\"a CDDL text is UTF-8",
+   "new": "    except AssertionError:\n        raise CddlError(\"a CDDL text is UTF-8"
+  },
+  {
+   "label": "CDDL-D61 .cbor lets octets behind the item through",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                inside = B.decode(item) if op == \"cbor\" else B.decode_sequence(item)\n",
+   "new": "                inside = B.decode_sequence(item)[0] if op == \"cbor\" else B.decode_sequence(item)\n"
+  },
+  {
+   "label": "CDDL-D62 ~ on a name for what another ~ left refused",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        while type(of) is TLayer:\n",
+   "new": "        while False:\n"
+  },
+  {
+   "label": "CDDL-D63 an enumeration's groups not gone into",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                todo.extend((e.type, at) for e, at in self.entries(t.group, scope))\n",
+   "new": "                todo.extend((e.type, scope) for seq in t.group.seqs for e in seq if type(e) is GEntry)\n"
+  },
+  {
+   "label": "CDDL-D1 a name that ends at its first dot",
+   "expects": "test_a_name_a_number_and_an_occurrence_are_whole",
+   "path": "bcir/formats/cddl.py",
+   "old": "_NAME = re.compile(f\"[{_LETTER}](?:[-.]*+[{_LETTER}0-9])*+\")\n",
+   "new": "_NAME = re.compile(f\"[{_LETTER}](?:-*+[{_LETTER}0-9])*+\")\n"
+  },
+  {
+   "label": "CDDL-D2 0x and 0b read case-sensitively",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "_NUMBER = re.compile(f\"(-?)({_UINT})(\\\\.[0-9]++)?(e[+-]?[0-9]++)?\", re.IGNORECASE | re.ASCII)\n",
+   "new": "_NUMBER = re.compile(f\"(-?)({_UINT})(\\\\.[0-9]++)?(e[+-]?[0-9]++)?\", re.ASCII)\n"
+  },
+  {
+   "label": "CDDL-D3 a tab read as white space",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "_SPACE = re.compile(f\"(?:[ \\n]++|",
+   "new": "_SPACE = re.compile(f\"(?:[ \\t\\n]++|"
+  },
+  {
+   "label": "CDDL-D53 a single quote's escape read between double quotes",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if m and m[1] and (m[1] != \"'\" or quote == \"'\"):\n",
+   "new": "        if m and m[1]:\n"
+  },
+  {
+   "label": "CDDL-D54 the two halves of a character past U+FFFF left apart",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            low = _LOW.match(self.s, end) if m[3] and 0xD800 <= number < 0xDC00 else None\n",
+   "new": "            low = None\n"
+  },
+  {
+   "label": "CDDL-D55 a byte string's own line end kept as it is written",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            out.append(m[0].replace(\"\\r\\n\", \"\\n\"))\n",
+   "new": "            out.append(m[0])\n"
+  },
+  {
+   "label": "CDDL-D56 a decimal number past binary64's range read as infinity",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if value in (float(\"inf\"), float(\"-inf\")):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CDDL-D59 a number of any length read",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        elif m.end() - i > MAX_NAME:\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "CDDL-D64 a comment that no line end follows read as one",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "]*+\\r?\\n)*+\")\n_NAME",
+   "new": "]*+\\r?\\n?)*+\")\n_NAME"
+  },
+  {
+   "label": "CDDL-D65 the control characters above U+007E read in a text",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "_PLAIN = \"\\\\xa0-",
+   "new": "_PLAIN = \"\\\\x7f-"
+  },
+  {
+   "label": "CDDL-D66 a rule's right side never read as an entry where a type begins it",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if kind and not (entry and entry[0] > kind[0]):\n",
+   "new": "            if kind:\n"
+  },
+  {
+   "label": "CDDL-D67 half a surrogate pair read as a character",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if number <= 0x10FFFF and not 0xD800 <= number < 0xE000:\n",
+   "new": "            if number <= 0x10FFFF:\n"
+  },
+  {
+   "label": "CDDL-D68 a tag's number held to no type",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            fits = t.number is None or self.holds(t.number, tag[0], scope, depth)\n",
+   "new": "            fits = True\n"
+  },
+  {
+   "label": "CDDL-D69 a simple value from 32 on without the 24 that it is written with",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "        return (item.value, 24) if item.value >= 32 else (item.value,)\n",
+   "new": "        return (item.value,)\n"
+  },
+  {
+   "label": "CDDL-D70 a float of the least width that holds it alone",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "{2: (25, 26, 27), 4: (26, 27), 8: (27,)}",
+   "new": "{2: (25,), 4: (26,), 8: (27,)}"
+  },
+  {
+   "label": "CDDL-D71 a simple value past 31 refused",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "                most, what = 255, \"a simple value",
+   "new": "                most, what = 31, \"a simple value"
+  },
+  {
+   "label": "CDDL-D72 a text without a rule compiled",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "    if not own:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CDDL-D73 brackets that nest without a bound",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if self.depth > MAX_DEPTH:\n",
+   "new": "        if self.depth > 16 * MAX_DEPTH:\n"
+  },
+  {
+   "label": "CDDL-D74 a type read anew for each way that asks for it",
+   "expects": "test_a_type_is_read_once_wherever_brackets_may_stand_around_it",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if i not in self.known:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "CDDL-D75 a comma asked for between two entries",
+   "expects": "test_what_is_read_ends_where_the_text_does",
+   "path": "bcir/formats/cddl.py",
+   "old": "                i = i if k is None else self.space(k)\n            seqs",
+   "new": "                if k is None:\n                    break\n                i = self.space(k)\n            seqs"
+  },
+  {
+   "label": "CDDL-D76 an occurrence without the number behind its star",
+   "expects": "test_a_name_a_number_and_an_occurrence_are_whole",
+   "path": "bcir/formats/cddl.py",
+   "old": "_OCCURS = re.compile(f\"({_UINT})?\\\\*({_UINT})?|",
+   "new": "_OCCURS = re.compile(f\"({_UINT})?\\\\*(!)?|"
+  },
+  {
+   "label": "CDDL-D77 a type for the number of a major type that is no tag's",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "        if digit == \"6\":\n            k = self.sign(end, \"(\")\n",
+   "new": "        if digit == \"6\" and self.s.startswith(\"(\", end):\n            k = self.sign(end, \"(\")\n"
+  },
+  {
+   "label": "CDDL-D78 the type of a tag's number not linked",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            if not (number is None or type(number) is int):\n                number = self.linked(number, params)\n",
+   "new": ""
+  },
+  {
+   "label": "CDDL-D79 a type for a simple value not held to it",
+   "expects": "test_each_construct_admits_its_instance_and_refuses_the_other",
+   "path": "bcir/formats/cddl.py",
+   "old": "            return any(self.holds(t.ai, number, scope, depth) for number in _heads(item))\n",
+   "new": "            return bool(_heads(item))\n"
+  },
+  {
+   "label": "CDDL-D80 a type for the number behind any major type",
+   "expects": "test_each_refusal_is_named",
+   "path": "bcir/formats/cddl.py",
+   "old": "            elif digit in \"67\" and self.s.startswith(\"<\", end + 1):\n",
+   "new": "            elif self.s.startswith(\"<\", end + 1):\n"
+  },
+  {
+   "label": "CDDL-D81 the prefix of a byte string read case-sensitively",
+   "expects": "test_the_reader_takes_what_rfc_9682s_grammar_has_by_first_match",
+   "path": "bcir/formats/cddl.py",
+   "old": "_BYTES = re.compile(\"(h|b64)?'\", re.IGNORECASE | re.ASCII)\n",
+   "new": "_BYTES = re.compile(\"(h|b64)?'\", re.ASCII)\n"
+  }
+ ]
+}

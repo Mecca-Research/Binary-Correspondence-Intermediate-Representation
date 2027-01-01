@@ -1,29 +1,35 @@
 """ASN1-B: semantic bounds on canonical JER, derived at the point of application.
 
 The 2026-10-06 audit (items 19 and 20) found no schema-derived memory bound for JER: the J2 plan
-compiler bounds only BOOLEAN, NULL, ENUMERATED and a fixed-size BIT STRING (`jer_plan._bounded`),
-because X.697 §7.2.2 makes a value constraint invisible to the ENCODING -- `INTEGER (0..255)` and
-`INTEGER` produce the same JSON for the same value. True, and beside the point for a memory
-guarantee: a value constraint restricts the VALUES, so under BCIR's canonical profile
-(`JerRules.CANONICAL`: shortest spellings, minimal escapes, no whitespace) every VALID value of
-`INTEGER (0..255)` encodes in at most 3 octets, and every valid `OCTET STRING (SIZE (4))` in
-exactly 10. This module derives that bound for a type, and for a parameterized type at the point
-it is applied -- after X.683 substitution, so `Bounded {9}` and `Bounded {99999}` get 1 and 5.
+compiler bounds only BOOLEAN, NULL, ENUMERATED and a fixed-size BIT STRING
+(`jer_plan.PlanNode.bounded_octets`), because X.697 §7.2.2 makes a value constraint invisible to
+the ENCODING -- `INTEGER (0..255)` and `INTEGER` produce the same JSON for the same value. True,
+and beside the point for a memory guarantee: a value constraint restricts the VALUES, so under
+BCIR's canonical profile (`JerRules.CANONICAL`: shortest spellings, minimal escapes, no
+whitespace) every VALID value of `INTEGER (0..255)` encodes in at most 3 octets, and every valid
+`OCTET STRING (SIZE (4))` in exactly 10. This module derives that bound for a type, and for a
+parameterized type at the point it is applied -- after X.683 substitution, so `Bounded {9}` and
+`Bounded {99999}` get 1 and 5.
 
-`max_octets(kind)` is the largest canonical JER encoding, in octets, of any value of `kind` that
-satisfies its constraints, or None where no finite bound follows from the type. `witness(kind)`
-is a valid value whose encoding is exactly that long: the bound is a maximum, never a guess,
-and a test holds both to the encoder (`test_asn1_jer_bounds.py`).
+No value of `kind` that satisfies its constraints has a longer canonical JER encoding than
+`max_octets(kind)` octets, which is None where no finite bound follows from the type. `witness(kind)`
+is a valid value whose encoding is exactly that long, so that the bound is a maximum and no guess;
+a test holds both to the encoder (`test_asn1_jer_bounds.py`). The derivation follows ranges, sizes
+and alphabets. A value that another constraint leaves out -- an exception, a single value, an inner
+type constraint -- is no witness, and is refused as one: the bound holds there, and may not be reached.
 
 **What bounds a value**, case by case (the encoder's spellings are in `jer.py`):
 
 * BOOLEAN 5 (`false`), NULL 4; ENUMERATED its longest identifier, quoted (root and extension
-  additions -- the encoder spells only known identifiers);
+  additions of this version: an item or an alternative that a later one added is no value of the
+  type here, `admit.violations`);
 * INTEGER: the root value range, when it is not extensible and both ends are finite -- the
   longer of `str(lo)` and `str(hi)`, since an integer's spelling grows with its magnitude;
 * OCTET STRING: the root SIZE's upper end, two hexadecimal digits an octet, quoted;
-* BIT STRING: a fixed size is §24.2's hexadecimal string; any other bounded size is §24.3's
-  `{"value":"…","length":n}` at the upper end;
+* BIT STRING: a size that JER holds to one length (`jer._bitstring_size`, §7.2.8) is §24.2's
+  hexadecimal string, of a series of constraints with an extensible one at its end too, whose
+  marker JER does not see; any other bounded size is §24.3's `{"value":"…","length":n}` at the
+  upper end;
 * the character strings: the root SIZE's upper end times the longest JSON spelling of one
   character the type admits -- its X.680 repertoire (PrintableString and NumericString 1 octet;
   VisibleString 2, for `\\"` and `\\\\`; IA5String, BMPString, UniversalString and UTF8String 6,
@@ -39,8 +45,10 @@ encoding instruction reshapes (instructions are not derived here).
 
 from __future__ import annotations
 
+from .admit import violations
 from .codec import NULL, BitString
-from .constraints import root_alphabet, root_size_bounds, root_value_bounds
+from .constraints import root_size_bounds, root_value_bounds, type_alphabet
+from .jer import _TEXT_STRINGS, _bitstring_size
 from .schema import (
     Choice,
     OpenType,
@@ -50,21 +58,15 @@ from .schema import (
     SequenceOf,
     Set,
     SetOf,
+    holds_default,
 )
 from .tags import Universal
+from .values import char_admitted, clear_padding
 
-#: X.680 §41 Table 8/10: the characters each restricted string type admits (the ranges are the
-#: type's repertoire; PermittedAlphabet narrows it).
-_PRINTABLE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '()+,-./:=?")
-_NUMERIC = frozenset("0123456789 ")
-_RANGES = {
-    Universal.IA5_STRING: (0x00, 0x7F),
-    Universal.VISIBLE_STRING: (0x20, 0x7E),
-    Universal.BMP_STRING: (0x00, 0xFFFF),
-    Universal.UNIVERSAL_STRING: (0x00, 0x10FFFF),
-    Universal.UTF8_STRING: (0x00, 0x10FFFF),
-}
-_FIXED = {Universal.PRINTABLE_STRING: _PRINTABLE, Universal.NUMERIC_STRING: _NUMERIC}
+#: A character of each length that one has in a JSON string, escaped or in UTF-8. The longest
+#: spelling of a type's characters is that of one of these, of those that the type has
+#: (`values.char_admitted`); every type has SPACE.
+_WIDTHS = ("\x00", '"', " ", "\x80", "\ufffd", "\U0010ffff")
 _JSON_ESCAPES = {'"': 2, "\\": 2, "\b": 2, "\f": 2, "\n": 2, "\r": 2, "\t": 2}
 
 
@@ -78,38 +80,17 @@ def char_octets(character: str) -> int:
     return len(character.encode("utf-8"))
 
 
-def _repertoire_max(universal: int) -> tuple[int, str] | None:
+def _repertoire_max(universal: int) -> tuple[int, str]:
     """(the longest one-character spelling, a character that has it) over the type's whole
-    repertoire, without enumerating a million code points: the extremes are a control
-    character (6), an escaped quote (2), and the widest UTF-8 the range reaches."""
-    if universal in _FIXED:
-        best = max(sorted(_FIXED[universal]), key=char_octets)
-        return char_octets(best), best
-    span = _RANGES.get(universal)
-    if span is None:
-        return None
-    low, high = span
-    candidates = [chr(low), chr(high)]
-    if low <= 0x1F:
-        candidates.append("\x00")
-    if low <= 0x22 <= high:
-        candidates.append('"')
-    for edge in (0x7F, 0x7FF, 0xFFFF, 0x10FFFF):
-        if low <= edge <= high and not 0xD800 <= edge <= 0xDFFF:
-            candidates.append(chr(edge))
-    best = max(candidates, key=lambda c: (char_octets(c), -ord(c)))
+    repertoire, without enumerating a million code points."""
+    best = max((c for c in _WIDTHS if char_admitted(universal, ord(c))), key=char_octets)
     return char_octets(best), best
 
 
 def _string_char(kind: Primitive) -> tuple[int, str] | None:
     """(the longest one-character spelling a value of `kind` can contain, that character)."""
-    alphabet = root_alphabet(kind.constraint)
+    alphabet = type_alphabet(kind.universal, kind.constraint)
     if alphabet is not None:
-        if kind.universal in _FIXED:
-            alphabet = alphabet & _FIXED[kind.universal]
-        elif kind.universal in _RANGES:
-            low, high = _RANGES[kind.universal]
-            alphabet = frozenset(c for c in alphabet if low <= ord(c) <= high)
         if not alphabet:
             return None
         best = max(sorted(alphabet), key=char_octets)
@@ -181,7 +162,7 @@ def _components(kind, stack) -> tuple[int, dict] | None:
         if inner is None:
             return None
         octets, item = inner
-        if comp.has_default and item == comp.default:
+        if holds_default(comp, item):
             return None  # the longest value is the default, which the profile omits
         members.append(len(_quoted(comp.name).encode("utf-8")) + 1 + octets)
         value[comp.name] = item
@@ -197,13 +178,11 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
     if u == Universal.NULL:
         return 4, NULL
     if u == Universal.ENUMERATED:
-        names = [n for n, _v in (kind.enumeration or ())] + [
-            n for n, _v in (kind.enum_extension or ())
-        ]
-        if not names:
+        items = kind.enum_items()
+        if not items:
             return None
-        best = max(names, key=len)
-        return len(_quoted(best).encode("utf-8")), best
+        name, number = max(items, key=lambda item: len(item[0]))
+        return len(_quoted(name).encode("utf-8")), number
     if u == Universal.INTEGER:
         (low, high), extensible = root_value_bounds(kind.constraint)
         if extensible or low is None or high is None:
@@ -216,16 +195,18 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
             return None
         return 2 + 2 * high, b"\xff" * high
     if u == Universal.BIT_STRING:
-        low, high = _root_size(kind)
-        if high is None:
+        (low, high), extensible = root_size_bounds(kind.constraint)
+        fixed = low is not None and _bitstring_size(kind) == (low, low)
+        if high is None or (extensible and not fixed):
             return None
         octets = (high + 7) // 8
-        value = BitString(b"\xff" * octets, 8 * octets - high)
-        if low == high:  # §24.2: the fixed-size hexadecimal string
+        # every bit set, and the padding clear: a set padding bit is no value (padding_set)
+        value = BitString(clear_padding(b"\xff" * octets, 8 * octets - high), 8 * octets - high)
+        if fixed:  # §24.2: the hexadecimal string alone
             return 2 + 2 * octets, value
         # §24.3: {"value":"…","length":n}, at the upper end
         return len('{"value":"') + 2 * octets + len('","length":') + len(str(high)) + 1, value
-    if u in _FIXED or u in _RANGES:
+    if u in _TEXT_STRINGS:
         _low, high = _root_size(kind)
         if high is None:
             return None
@@ -238,19 +219,26 @@ def _primitive(kind: Primitive) -> tuple[int, object] | None:
 
 
 def max_octets(kind) -> int | None:
-    """The largest canonical JER encoding, in octets, of any value of `kind` its constraints
-    admit; None where none follows from the type (module docstring)."""
+    """A number of octets that the canonical JER encoding of no value of `kind` exceeds; None where
+    none follows from the type (module docstring)."""
     found = _bound(kind, ())
     return None if found is None else found[0]
 
 
 def witness(kind):
     """A value of `kind` its constraints admit whose canonical JER encoding is `max_octets`
-    long. Raises ValueError where the type is unbounded."""
-    found = _bound(kind, ())
+    long. Raises ValueError where the type is unbounded, and where a constraint that the derivation
+    does not follow leaves out the value that it found."""
+    found, name = _bound(kind, ()), getattr(kind, "name", kind)
     if found is None:
-        raise ValueError(f"{getattr(kind, 'name', kind)!r} has no finite canonical JER bound")
-    return found[1]
+        raise ValueError(f"{name!r} has no finite canonical JER bound")
+    octets, value = found
+    outside = violations(kind, value)
+    if outside:
+        raise ValueError(
+            f"no value of {name!r} is known to reach its {octets} octets: {outside[0]}"
+        )
+    return value
 
 
 __all__ = ["char_octets", "max_octets", "witness"]

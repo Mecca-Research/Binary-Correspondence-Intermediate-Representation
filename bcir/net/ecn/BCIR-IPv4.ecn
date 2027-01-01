@@ -1,0 +1,25 @@
+-- BCIR-IPv4.ecn: an IPv4 header (RFC 791 section 3.1, DSCP and ECN per RFC 2474 and RFC 3168), options last
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIR-IPv4 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  version #INT (0..15), ihl #INT (0..15), dscp #INT (0..63), ecn #INT (0..3), totalLength #INT (0..65535),
+  id #INT (0..65535), flags #INT (0..7), fragOffset #INT (0..8191),
+  ttl #INT (0..255), protocol #INT (0..255), checksum #BCIR-CHECKSUM,
+  src #OCTETS (SIZE (4)),
+  dst #OCTETS (SIZE (4)),
+  options #Rest }
+
+-- Each number has the bits that its bounds need. `options` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
+END

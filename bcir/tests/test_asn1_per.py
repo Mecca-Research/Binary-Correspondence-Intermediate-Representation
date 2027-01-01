@@ -1,14 +1,11 @@
 """X.691 PER conformance.
 
-The load-bearing tests here are the Annex A ones. A round trip only proves the encoder and
-decoder share an interpretation -- if both read a clause the same wrong way, it still
-passes. Annex A gives the standard's OWN octets for a worked value, so comparing against
-them is the check that a round trip cannot make: it caught a real bug in the front-end
-(serial constraint application dropping a permitted alphabet) that every round-trip test in
-this file was blind to.
-
-A.1 (no constraints) and A.2 (subtype constraints) are reproduced for both variants. The
-ASN.1 modules and expected octets below are the ones printed in X.691 (2021) Annex A.
+The tests that matter most here are those of whole records. A round trip only proves that the
+encoder and the decoder share an interpretation -- if both read a clause the same wrong way, it
+still passes. The octets of `asn1_loan`'s records are what other implementations write for them,
+which is the check that a round trip cannot make: one like it caught a bug in the front-end
+(serial constraint application dropping a permitted alphabet) that every round-trip test in this
+file was blind to.
 """
 
 from __future__ import annotations
@@ -29,244 +26,92 @@ from bcir.asn1.per import (
 from bcir.asn1.schema import Component, Primitive, Sequence, SequenceOf
 from bcir.asn1.tags import Universal
 from bcir.frontends.asn1.lower import compile_module
+from bcir.tests.asn1_loan import DESK, LENT, LENT_WORN, MODULE, OPEN, TIGHT, VISITS
 
-# --- X.691 Annex A ---------------------------------------------------------------------
+# --- whole records ---------------------------------------------------------------------
 
-_A1_MODULE = """
-AnnexA1 DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name,
-      title [0] VisibleString,
-      number EmployeeNumber,
-      dateOfHire [1] Date,
-      nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE OF ChildInformation DEFAULT {} }
-  ChildInformation ::= SET { name Name, dateOfBirth [0] Date }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName VisibleString, initial VisibleString, familyName VisibleString }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString
-END
-"""
-
-# A.2 differs only in that the strings carry permitted-alphabet and size constraints.
-_A2_MODULE = """
-AnnexA2 DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name,
-      title [0] VisibleString,
-      number EmployeeNumber,
-      dateOfHire [1] Date,
-      nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE OF ChildInformation DEFAULT {} }
-  ChildInformation ::= SET { name Name, dateOfBirth [0] Date }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName NameString, initial NameString (SIZE(1)), familyName NameString }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString (FROM("0".."9") ^ SIZE(8))
-  NameString ::= VisibleString (FROM("a".."z" | "A".."Z" | "-.") ^ SIZE(1..64))
-END
-"""
-
-_PERSONNEL_RECORD = {
-    "name": {"givenName": "John", "initial": "P", "familyName": "Smith"},
-    "title": "Director",
-    "number": 51,
-    "dateOfHire": "19710917",
-    "nameOfSpouse": {"givenName": "Mary", "initial": "T", "familyName": "Smith"},
-    "children": [
-        {
-            "name": {"givenName": "Ralph", "initial": "T", "familyName": "Smith"},
-            "dateOfBirth": "19571111",
-        },
-        {
-            "name": {"givenName": "Susan", "initial": "B", "familyName": "Jones"},
-            "dateOfBirth": "19590717",
-        },
-    ],
-}
-
-#: A.1.3.1 / A.1.4.1 hexadecimal views.
-_A1_ALIGNED = bytes.fromhex(
-    "80044a6f686e015005536d6974680133"
-    "084469726563746f7208313937313039"
-    "3137044d617279015405536d69746802"
-    "0552616c7068015405536d6974680831"
-    "3935373131313105537573616e014205"
-    "4a6f6e6573083139353930373137"
-)
-_A1_UNALIGNED = bytes.fromhex(
-    "824adfa3700d005a7b74f4d002661113"
-    "4f2cb8fa6fe410c5cb762c1cb16e0937"
-    "0f2f20350169edd3d340102d2c3b3868"
-    "01a80b4f6e9e9a0218b96add8b162c41"
-    "69f5e787700c20595bf765e610c5cb57"
-    "2c1bb16e"
-)
-#: A.2.3.1 / A.2.4.1 hexadecimal views.
-_A2_ALIGNED = bytes.fromhex(
-    "864a6f686e5010536d69746801330844"
-    "69726563746f72197109170c4d617279"
-    "5410536d697468021052616c70685410"
-    "536d6974681957111110537573616e42"
-    "104a6f6e657319590717"
-)
-_A2_UNALIGNED = bytes.fromhex(
-    "865d51d2888a5125f180998444d3cb2e"
-    "3e9bf90cb8848b867396e8a88a5125f1"
-    "81089b93d71aa2294497c632ae222222"
-    "985ce521885d54c170cac838b8"
+#: What PER writes of each value of `asn1_loan`, ALIGNED and UNALIGNED: the octets of asn1tools 0.167, and for the
+#: first two and for `Visit` Erlang/OTP 25's too. That one writes no `OPEN`, and it puts the four digits of `code` on
+#: an octet boundary in the ALIGNED variant, where 30.5.6 has a string of a fixed 16 bits go on from where it is.
+_RECORDS = (
+    (
+        MODULE,
+        "Loan",
+        LENT,
+        "8003416461014b044c696e640153044d61707308323032363039313702426f0154044c696e6402034361690154044c"
+        "696e64083138393830343134034469610142044d6f6f72083139363330393236",
+        "81c1c984065824cd3bb200a9824dc3c39843260c9b3072c5b8142de035012669dd90080e1e1d2035012669dd90218b"
+        "872e183462d00e269c20308126efdfc8218b96ccd83964d8",
+    ),
+    (
+        TIGHT,
+        "Loan",
+        LENT,
+        "884164614b184c696e640153044d6170732026091708426f54184c696e64021043616954184c696e64189804141044"
+        "696142184d6f6f7219630926",
+        "88075a2865c53ba02a609370f0e6404c122e10684c65c53ba04209a89319714ee8c4c020a08389a04665145632c612"
+        "4c",
+    ),
+    (
+        OPEN,
+        "Loan",
+        LENT_WORN,
+        "41004164614b0c4c696e64000053044d617073002026091702426f540c4c696e640040436169540c4c696e64001898"
+        "041482446961420c4d6f6f720019630926010140",
+        "4100eb45065c53ba14c126e1e1cc404c122e041a130cb8a7740104d449865c53ba18980414820e26810cca28ac32c6"
+        "124c020280",
+    ),
+    (DESK, "Visit", VISITS[0], "9f0001800103989bc0", "9f0003000207313780"),
+    (DESK, "Visit", VISITS[1], "7e0107020068006903457665", "7e01070200680069038bdb28"),
+    (DESK, "Visit", VISITS[2], "c10202017801007a0103555080", "c1020403e00200f40206aaa100"),
 )
 
 
-# A.3 adds extension markers throughout: an extensible SET, extensible SEQUENCEs, an
-# extensible INTEGER constraint, and extensible SIZE constraints.
-_A3_MODULE = """
-AnnexA3 DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name,
-      title [0] VisibleString,
-      number EmployeeNumber,
-      dateOfHire [1] Date,
-      nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE (SIZE(2, ...)) OF ChildInformation OPTIONAL,
-      ... }
-  ChildInformation ::= SET {
-      name Name,
-      dateOfBirth [0] Date,
-      ...,
-      sex [1] IMPLICIT ENUMERATED {male(1), female(2), unknown(3)} OPTIONAL }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName NameString, initial NameString (SIZE(1)), familyName NameString, ... }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER (0..9999, ...)
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString (FROM("0".."9") ^ SIZE(8, ..., 9..20))
-  NameString ::= VisibleString (FROM("a".."z" | "A".."Z" | "-.") ^ SIZE(1..64, ...))
-END
-"""
-
-_A3_RECORD = {
-    "name": {"givenName": "John", "initial": "P", "familyName": "Smith"},
-    "title": "Director",
-    "number": 51,
-    "dateOfHire": "19710917",
-    "nameOfSpouse": {"givenName": "Mary", "initial": "T", "familyName": "Smith"},
-    "children": [
-        {
-            "name": {"givenName": "Ralph", "initial": "T", "familyName": "Smith"},
-            "dateOfBirth": "19571111",
-        },
-        {
-            "name": {"givenName": "Susan", "initial": "B", "familyName": "Jones"},
-            "dateOfBirth": "19590717",
-            "sex": 2,
-        },
-    ],
-}
-
-# A.4 is the extension-addition-GROUP case: version brackets in a SEQUENCE and in a
-# CHOICE, an extension marker PAIR with root components written after it, AUTOMATIC TAGS.
-_A4_MODULE = """
-AnnexA4 DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-  Ax ::= SEQUENCE {
-      a INTEGER (250..253),
-      b BOOLEAN,
-      c CHOICE { d INTEGER, ..., [[ e BOOLEAN, f IA5String ]], ... },
-      ...,
-      [[ g NumericString (SIZE(3)), h BOOLEAN OPTIONAL ]],
-      ...,
-      i BMPString OPTIONAL,
-      j PrintableString OPTIONAL }
-END
-"""
-
-# The CHOICE component is the `(alternative, value)` pair every rail in this
-# projection uses -- PER used to be the one encoder that demanded a mapping.
-_A4_RECORD = {"a": 253, "b": True, "c": ("e", True), "g": "123", "h": True}
-
-_A3_ALIGNED = bytes.fromhex(
-    "40c04a6f686e5008536d697468000033"
-    "084469726563746f720019710917034d"
-    "6172795408536d697468010052616c70"
-    "685408536d6974680019571111820053"
-    "7573616e42084a6f6e65730019590717"
-    "010140"
-)
-_A3_UNALIGNED = bytes.fromhex(
-    "40cbaa3a5108a5125f180330889a7965"
-    "c7d37f20cb8848b819ce5ba2a114a24b"
-    "e30113727ae3542294497c6195711118"
-    "22985ce521842eaa60b832b20e2e0202"
-    "80"
-)
-_A4_ALIGNED = bytes.fromhex("9e000180010291a4")
-_A4_UNALIGNED = bytes.fromhex("9e000600040a4690")
+def _records():
+    """Each record's type, its value, and its octets in each variant."""
+    for module, name, value, *octets in _RECORDS:
+        kind = compile_module(module, "<record>").module.types[name]
+        for variant, each in zip((PerVariant.ALIGNED, PerVariant.UNALIGNED), octets, strict=True):
+            yield kind, value, variant, bytes.fromhex(each)
 
 
-def _encode_annex(module: str, variant: PerVariant) -> bytes:
-    lowered = compile_module(module, "<annex>")
-    return encode_per(
-        lowered.module.types["PersonnelRecord"],
-        _PERSONNEL_RECORD,
-        variant=variant,
-        rules=PerRules.CANONICAL,
-    )
+def test_each_record_is_written_as_other_implementations_write_it():
+    """Constraints and variants tell the length of one value: 79 and 71 octets where nothing is constrained, 59 and 48
+    where a name has letters alone and a day eight digits, against DER's 120 of either.
+
+    `OPEN` pins X.680 50.11: `middle Called (SIZE (1))` is constrained once more, so the marker in the size of `Called`
+    does not count, and it is written with NO extension bit and NO length -- while `given`, of the same type as it is,
+    has both. `DESK` has three rules at once: a version bracket of a SEQUENCE is one open type that holds a SEQUENCE of
+    its members (19.9); one of a CHOICE has no effect, and its members are extension alternatives like others (23.8,
+    NOTE); and `remark` and `clerk`, after the SECOND marker, are of the extension ROOT (19.9, NOTE 2)."""
+    for kind, value, variant, octets in _records():
+        got = encode_per(kind, value, variant=variant, rules=PerRules.CANONICAL)
+        assert got == octets, (kind.name, variant, got.hex(), octets.hex())
 
 
-def test_annex_a1_aligned_matches_the_specification_octets():
-    """A.1.3: the unconstrained record, ALIGNED. 94 octets, as the clause states."""
-    got = _encode_annex(_A1_MODULE, PerVariant.ALIGNED)
-    assert len(got) == 94, f"A.1.3 is 94 octets, got {len(got)}"
-    assert got == _A1_ALIGNED, f"\n got {got.hex()}\n exp {_A1_ALIGNED.hex()}"
-
-
-def test_annex_a1_unaligned_matches_the_specification_octets():
-    """A.1.4: the same value UNALIGNED is 84 octets -- ten fewer, all of it padding."""
-    got = _encode_annex(_A1_MODULE, PerVariant.UNALIGNED)
-    assert len(got) == 84, f"A.1.4 is 84 octets, got {len(got)}"
-    assert got == _A1_UNALIGNED, f"\n got {got.hex()}\n exp {_A1_UNALIGNED.hex()}"
-
-
-def test_annex_a2_aligned_matches_the_specification_octets():
-    """A.2.3: constraints shrink the same value from 94 to 74 octets."""
-    got = _encode_annex(_A2_MODULE, PerVariant.ALIGNED)
-    assert len(got) == 74, f"A.2.3 is 74 octets, got {len(got)}"
-    assert got == _A2_ALIGNED, f"\n got {got.hex()}\n exp {_A2_ALIGNED.hex()}"
-
-
-def test_annex_a2_unaligned_matches_the_specification_octets():
-    """A.2.4: 61 octets, against BER's 136. This is the compaction PER exists for."""
-    got = _encode_annex(_A2_MODULE, PerVariant.UNALIGNED)
-    assert len(got) == 61, f"A.2.4 is 61 octets, got {len(got)}"
-    assert got == _A2_UNALIGNED, f"\n got {got.hex()}\n exp {_A2_UNALIGNED.hex()}"
-
-
-def test_annex_records_round_trip_in_both_variants():
-    for module in (_A1_MODULE, _A2_MODULE):
-        lowered = compile_module(module, "<annex>")
-        kind = lowered.module.types["PersonnelRecord"]
-        for variant in (PerVariant.ALIGNED, PerVariant.UNALIGNED):
-            data = encode_per(kind, _PERSONNEL_RECORD, variant=variant)
-            assert decode_per(data, kind, variant=variant) == _PERSONNEL_RECORD
+def test_each_record_comes_back():
+    for kind, value, variant, octets in _records():
+        assert decode_per(octets, kind, variant=variant) == value, (kind.name, variant)
 
 
 def test_serial_constraint_application_keeps_the_inner_permitted_alphabet():
-    """X.680 §50.11 / X.691 §10.3.20, the bug Annex A.2 caught.
+    """X.680 §50.11 / X.691 §10.3.20, the bug that whole records caught.
 
-    `initial NameString (SIZE(1))` constrains an already-constrained type. The outer SIZE
-    narrows the length; NameString's 54-character alphabet must survive, because it is what
-    fixes each character at six bits instead of VisibleString's seven. Overwriting the
-    inner constraint is invisible to DER and OER and silently changes every PER width.
+    `middle Called (SIZE (1))` constrains an already-constrained type. The outer SIZE narrows
+    the length; the 52 letters of `Called` must survive, because they are what fixes each
+    character at six bits instead of VisibleString's seven. Overwriting the inner constraint is
+    invisible to DER and OER and silently changes every PER width.
     """
-    lowered = compile_module(_A2_MODULE, "<annex>")
-    name = lowered.module.types["Name"]
-    initial = next(c for c in name.components if c.name == "initial")
+    lowered = compile_module(TIGHT, "<record>")
+    name = lowered.module.types["Person"]
+    middle = next(c for c in name.components if c.name == "middle")
     from bcir.asn1.constraints import effective_size_constraint
 
-    low, high = effective_size_constraint(initial.type.constraint)
+    low, high = effective_size_constraint(middle.type.constraint)
     assert (low, high) == (1, 1), "the outer SIZE(1) must win for the length"
-    alphabet = initial.type.constraint.alphabet()
-    assert alphabet is not None and len(set(alphabet)) == 54, (
-        "NameString's permitted alphabet must survive serial application"
+    alphabet = middle.type.constraint.alphabet()
+    assert alphabet is not None and len(set(alphabet)) == 52, (
+        "the permitted alphabet of `Called` must survive serial application"
     )
 
 
@@ -453,18 +298,18 @@ def test_canonical_per_refuses_a_present_addition_its_encoder_omits():
     """§19.5 and §19.9 under CANONICAL-PER: the encoder leaves out an addition equal to its
     DEFAULT and a version bracket whose members are all absent or at their defaults
     (`_supplied`), so either, sent anyway, spells the value without it a second way. The
-    root's presence bits were held to that (§18.2's check in `_decode_sequence`); the
-    additions' bitmap was not. BASIC-PER lets a sender keep a DEFAULT (BCIR's BASIC encoder
-    does), so it reads both spellings as the one value."""
+    root's presence bits were held to that (§19.5's check in `_decode_sequence`); the
+    additions' bitmap was not. BASIC-PER lets a sender keep a composite type's DEFAULT (BCIR's
+    BASIC encoder does), so it reads both spellings as the one value."""
     kind = compile_module(
         """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
-      V ::= SEQUENCE { a INTEGER (0..255), ..., b INTEGER (0..255) DEFAULT 5,
+      V ::= SEQUENCE { a INTEGER (0..255), ..., b SEQUENCE OF INTEGER (0..255) DEFAULT {5},
                        [[ c BOOLEAN OPTIONAL, d INTEGER (0..255) DEFAULT 3 ]],
-                       f INTEGER (0..255) DEFAULT 9 }
+                       f CHOICE { g INTEGER (0..255) } DEFAULT g : 9 }
     END""",
         "t.asn1",
     ).module.types["V"]
-    full = {"a": 1, "b": 5, "d": 3, "f": 9}
+    full = {"a": 1, "b": [5], "d": 3, "f": ("g", 9)}
 
     def refused(octets: bytes) -> str:
         try:
@@ -475,7 +320,7 @@ def test_canonical_per_refuses_a_present_addition_its_encoder_omits():
 
     canonical = encode_per(kind, {"a": 1})
     assert decode_per(canonical, kind) == full
-    for value in ({"a": 1, "b": 5}, {"a": 1, "f": 9}):
+    for value in ({"a": 1, "b": [5]}, {"a": 1, "f": ("g", 9)}):
         basic = encode_per(kind, value, rules=PerRules.BASIC)  # the DEFAULT kept, as sent
         assert basic != canonical
         assert decode_per(basic, kind, rules=PerRules.BASIC) == full
@@ -587,65 +432,18 @@ def _int_range(low: int, high: int) -> Primitive:
     return Primitive(Universal.INTEGER, "INTEGER", ValueRange(low, high))
 
 
-def test_annex_a3_matches_the_specification_octets_in_both_variants():
-    """A.3: extension markers on the SET, the SEQUENCEs, the INTEGER and the SIZEs.
-
-    83 and 65 octets. This is the vector that pins X.680 50.11: `initial NameString
-    (SIZE(1))` is serially constrained, so the parent's extension marker is erased and it
-    encodes with NO extension bit and NO length -- while its sibling `givenName`, the same
-    base type left unconstrained, keeps both.
-    """
-    for variant, expected, octets in (
-        (PerVariant.ALIGNED, _A3_ALIGNED, 83),
-        (PerVariant.UNALIGNED, _A3_UNALIGNED, 65),
-    ):
-        got = _encode_named(_A3_MODULE, "PersonnelRecord", _A3_RECORD, variant)
-        assert len(got) == octets, f"{variant} is {octets} octets, got {len(got)}"
-        assert got == expected, "A.3 " + variant.value + ": " + got.hex() + " != " + expected.hex()
-
-
-def test_annex_a4_matches_the_specification_octets_in_both_variants():
-    """A.4: extension addition GROUPS (version brackets) and an extension marker pair.
-
-    Both variants are 8 octets. Three separate rules land at once: a group in a SEQUENCE
-    encodes as one open type holding a SEQUENCE of its members (19.9); a bracket in a
-    CHOICE has no effect and its members are ordinary extension alternatives (23.8 NOTE);
-    and `i`/`j`, written after the SECOND marker, are extension ROOT components (19.9
-    NOTE 2), not additions.
-    """
-    for variant, expected in (
-        (PerVariant.ALIGNED, _A4_ALIGNED),
-        (PerVariant.UNALIGNED, _A4_UNALIGNED),
-    ):
-        got = _encode_named(_A4_MODULE, "Ax", _A4_RECORD, variant)
-        assert len(got) == 8, f"A.4 is 8 octets, got {len(got)}"
-        assert got == expected, "A.4 " + variant.value + ": " + got.hex() + " != " + expected.hex()
-
-
-def test_annex_a3_and_a4_round_trip_in_both_variants():
-    for module, name, value in (
-        (_A3_MODULE, "PersonnelRecord", _A3_RECORD),
-        (_A4_MODULE, "Ax", _A4_RECORD),
-    ):
-        lowered = compile_module(module, "<annex>")
-        kind = lowered.module.types[name]
-        for variant in (PerVariant.ALIGNED, PerVariant.UNALIGNED):
-            data = encode_per(kind, value, variant=variant)
-            assert decode_per(data, kind, variant=variant) == value, (name, variant)
-
-
 def test_serial_application_erases_the_parent_extension_marker():
-    """X.680 50.11, isolated from the Annex A.3 vector that exposed it."""
+    """X.680 50.11, apart from the record of `OPEN` whose octets show it."""
     from bcir.asn1.constraints import root_size_bounds
 
-    lowered = compile_module(_A3_MODULE, "<annex>")
-    name = lowered.module.types["Name"]
-    given = next(c for c in name.components if c.name == "givenName")
-    initial = next(c for c in name.components if c.name == "initial")
-    assert root_size_bounds(given.type.constraint) == ((1, 64), True), (
-        "the plain reference keeps NameString's extensible SIZE(1..64, ...)"
+    lowered = compile_module(OPEN, "<record>")
+    name = lowered.module.types["Person"]
+    given = next(c for c in name.components if c.name == "given")
+    middle = next(c for c in name.components if c.name == "middle")
+    assert root_size_bounds(given.type.constraint) == ((1, 30), True), (
+        "the plain reference keeps the extensible SIZE (1..30, ...) of `Called`"
     )
-    assert root_size_bounds(initial.type.constraint) == ((1, 1), False), (
+    assert root_size_bounds(middle.type.constraint) == ((1, 1), False), (
         "the serially constrained one is fixed at 1 and NOT extensible"
     )
 
@@ -685,8 +483,3 @@ def test_half_open_integer_range_encodes_semi_constrained():
         for value in (0, 5, 300, 70000):
             data = encode_per(kind, {"v": value}, variant=variant)
             assert decode_per(data, kind, variant=variant) == {"v": value}
-
-
-def _encode_named(module: str, name: str, value, variant: PerVariant) -> bytes:
-    lowered = compile_module(module, "<annex>")
-    return encode_per(lowered.module.types[name], value, variant=variant, rules=PerRules.CANONICAL)

@@ -8,6 +8,8 @@
  * including the invalid UTF-8, lone surrogates and truncated escapes that are the point.
  *
  *   scan <strict> <hex>        stage 1: the 4.3 limits, in one octet pass
+ *   under <field> <value> <hex>  stages 1 and 3 with one limit tightened to <value> and the
+ *                              others at their defaults, the third with no sink: two lines
  *   utf8doc <hex>              stage 2: 7.6.2's encoding, over the whole document
  *   parse <strict> <hex>       stage 3: the grammar, printing the event trace
  *   unescape <cap> <hex>       decode one string literal's CONTENTS (cap 0 measures)
@@ -199,6 +201,27 @@ int main(void) {
         else printf("OK\n");
         printf("END\n");
       }
+      continue;
+    }
+
+    if (strcmp(op, "under") == 0) {
+      char field[64];
+      unsigned long long value = 0;
+      uint64_t nodes = 0;
+      if (sscanf(line, "%31s %63s %llu %s", op, field, &value, hex) != 4 ||
+          tighten(field, value, &limits) != BCIR_JER_OK ||
+          (len = unhex(hex, input, sizeof(input))) < 0) {
+        printf("ERR %d -1 0\nERR %d -1 0\n", (int)BCIR_JER_INVALID, (int)BCIR_JER_INVALID);
+        continue;
+      }
+      if (bcir_jer_scan(input, (size_t)len, &limits, stack, MAX_DEPTH, &nodes, &diag) !=
+          BCIR_JER_OK)
+        print_err(&diag);
+      else printf("OK %llu\n", (unsigned long long)nodes);
+      if (bcir_jer_parse(input, (size_t)len, &limits, stack, MAX_DEPTH, scratch,
+                         sizeof(scratch), 0, 0, &diag) != BCIR_JER_OK)
+        print_err(&diag);
+      else printf("OK\n");
       continue;
     }
 

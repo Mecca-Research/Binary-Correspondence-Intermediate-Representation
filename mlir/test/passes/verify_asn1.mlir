@@ -50,7 +50,7 @@ bcir.asn1.module @cer_module attributes {
 }
 
 // -----
-// (3 -- NEGATIVE) X.690 8.19.4 NOTE: only three values are allocated from the root node.
+// (3 -- NEGATIVE) X.690 8.19.4 NOTE: the root has the arcs 0, 1 and 2 alone.
 // expected-error @+1 {{R24: ASN.1 module bad_root object identifier root arc 3 is not 0, 1 or 2 (X.690 8.19.4)}}
 bcir.asn1.module @bad_root attributes {
   oid = array<i64: 3, 1>,

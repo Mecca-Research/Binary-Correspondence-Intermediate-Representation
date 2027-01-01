@@ -33,6 +33,7 @@ from each.
 
 from __future__ import annotations
 
+from .tags import Asn1Error
 from .ecn_props import (
     AlternativeDetermination,
     ConcatenationAlignment,
@@ -892,6 +893,14 @@ def generate(objects, cls, *, outer=None, prefix: str = "ecn") -> str:
     takes it; nothing is refused here that the oracle would not refuse when it writes."""
     if not prefix.isidentifier():
         raise ValueError(f"cgen_ecn: the prefix {prefix!r} is not a C identifier")
+    extension = next((o for o in objects.values() if getattr(o.spec, "post_encoding", False)), None)
+    if extension is not None:
+        # BCIR's ECN extensions (`ecn_bcir`) are the oracle's alone: refused here by name, at
+        # generation, rather than generated as a run-time refusal the oracle never makes (IF-7).
+        raise Asn1Error(
+            f"cgen_ecn: {getattr(extension, 'name', '') or 'an object'} is a BCIR extension "
+            f"({extension.spec.describe()}), which the C rail does not build"
+        )
     g = _Generator(prefix)
     obj = objects.get(cls)
     root = "NULL"

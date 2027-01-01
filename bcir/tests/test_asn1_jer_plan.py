@@ -4,7 +4,8 @@
 descriptor regeneration; unsupported schema/instruction refusal; Python table-driven/direct
 traces agree." Each has a section below, and §5.1's three properties — byte-identical
 compilation, fail-closed on unknown features, and "descriptors are data; they contain no
-process pointers or executable callbacks when serialized" — are pinned directly.
+process pointers or executable callbacks when serialized" — are pinned directly. That a
+descriptor is enough to read and to write with is `test_asn1_jer_peer`'s.
 
 The most informative test is `test_almost_nothing_is_statically_bounded_and_that_is_what_
 jer_is`. §5.1 asks for static capacity "where statically derivable", and for JER that is
@@ -15,10 +16,24 @@ runtime limits and J3's C interface must take its capacity from the caller.
 from __future__ import annotations
 
 import hashlib
+import json
+from decimal import Decimal
+from functools import partial
 
-from bcir.asn1.codec import Asn1Error
+from bcir.asn1.codec import NULL, Asn1Error
 from bcir.asn1.constraints import Size, ValueRange
-from bcir.asn1.jer import Array, JerInstructions, JerRules, Name, NameKeyword, Unwrapped, encode_jer
+from bcir.asn1.jer import (
+    Array,
+    Base64,
+    JerInstructions,
+    JerRules,
+    Name,
+    NameKeyword,
+    ObjectAs,
+    Text,
+    Unwrapped,
+    encode_jer,
+)
 from bcir.asn1.jer_bounded import JerBoundedError, JerErrorCode
 from bcir.asn1.jer_plan import (
     FAMILY,
@@ -33,6 +48,8 @@ from bcir.asn1.jer_plan import (
 from bcir.asn1.schema import (
     Choice,
     Component,
+    Contained,
+    Later,
     ObjectSetTable,
     OpenType,
     Primitive,
@@ -40,7 +57,10 @@ from bcir.asn1.schema import (
     SequenceOf,
 )
 from bcir.asn1.tags import Universal
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1.lower import compile_module
+from bcir.tests.asn1_jer_peer import load, nesting, tree
+from bcir.tests.asn1_x697_rows import instructed, types
 
 #: The ASN.1 schema for `channel.json`, whose fields are the ones
 #: `runtime/c/bcir_channel.c` reads today. §5.4 names it as the first integration target,
@@ -90,6 +110,13 @@ def _channel_plan(kind=None, **kwargs):
         source=CHANNEL_MODULE,
         **kwargs,
     )
+
+
+def _plan(body: str, at: tuple = ()):
+    """The plan of the type `T` of a module's `body`, with the instructions `at` their places."""
+    named = types(body)
+    instructions = instructed(named, at)
+    return compile_plan(named["T"], module="M", type_name="T", instructions=instructions)
 
 
 def _refuses(action, needle: str) -> None:
@@ -162,6 +189,79 @@ def test_a_serialized_descriptor_holds_no_process_pointer():
         assert leak not in text, leak
 
 
+def test_types_that_a_text_has_other_values_of_have_other_descriptors():
+    """§5.1: a descriptor names all that a decode needs. The two of a pair read some text as other values, or one of
+    them refuses it."""
+    for one, other in (
+        ("SEQUENCE { a INTEGER DEFAULT 1 }", "SEQUENCE { a INTEGER DEFAULT 2 }"),
+        ("SEQUENCE { a INTEGER DEFAULT 1 }", "SEQUENCE { a INTEGER OPTIONAL }"),
+        ("SEQUENCE { a INTEGER }", "SEQUENCE { a INTEGER, ... }"),
+        ("SEQUENCE { a INTEGER, ... }", "SEQUENCE { ..., ..., a INTEGER }"),
+        ("SEQUENCE { ..., b BOOLEAN }", "SEQUENCE { ..., b BOOLEAN OPTIONAL }"),
+        ("SEQUENCE { ..., b NULL }", "SEQUENCE { ..., b NULL OPTIONAL }"),
+        ("SEQUENCE { ..., b BOOLEAN }", "SET { ..., b BOOLEAN }"),
+        ("SEQUENCE { ..., [[ b NULL, d NULL ]] }", "SEQUENCE { ..., b NULL, d NULL }"),
+        ("SEQUENCE { c CHARACTER STRING }", "SEQUENCE { c EMBEDDED PDV }"),
+        ("SEQUENCE OF NULL", "SET OF NULL"),
+        ("ENUMERATED { a(0), b(1) }", "ENUMERATED { a(0), b(2) }"),
+        ("IA5String", "NumericString"),
+        ("DATE", "TIME"),
+        ("REAL", "REAL (WITH COMPONENTS {..., base (10)})"),
+        ("REAL (0)", "REAL (0 | MINUS-INFINITY)"),
+        ("REAL (PLUS-INFINITY)", "REAL (MINUS-INFINITY)"),
+        ("BIT STRING", "BIT STRING { x(0) }"),
+        ("BIT STRING { x(0) }", "BIT STRING { x(0) } (SIZE (1..8))"),
+        ("BIT STRING { x(0) } (SIZE (1..8))", "BIT STRING { x(0) } (SIZE (1 | 8))"),
+        ("BIT STRING (SIZE (4))", "BIT STRING (SIZE (8))"),
+        ("OCTET STRING", "OCTET STRING (CONTAINING NULL)"),
+        ("OCTET STRING (CONTAINING INTEGER)", "OCTET STRING (CONTAINING IA5String)"),
+        ("OCTET STRING (CONTAINING NULL)", "OCTET STRING (CONTAINING NULL ENCODED BY {2 1 1})"),
+    ):
+        plans = [_plan(f"T ::= {body}").serialize() for body in (one, other)]
+        assert plans[0] != plans[1], (one, other)
+
+
+def test_no_name_writes_a_line_of_the_descriptor():
+    """An identifier, a NAME, a module's name and a builder's are words of one line each, whatever characters they
+    have, and a reader has the same ones again."""
+    integer = Primitive(Universal.INTEGER, "INTEGER")
+    plain = compile_plan(
+        Sequence((Component("a", integer),)), module="M", type_name="T"
+    ).serialize()
+    for name in (
+        "x\ndispatch . z 0",
+        "x y",
+        'q"r',
+        "\\",
+        "\u2028",
+        "",
+        "a=b",
+        "-",
+        ";",
+        "[]",
+        "\u00e9",
+    ):
+        kind = Sequence((Component(name, integer), Component("b", integer, tag=0)))
+        plan = compile_plan(
+            kind,
+            module=name,
+            type_name=name,
+            direct_builder=name,
+            instructions=JerInstructions().assign(kind.components[1], Name(name + "!")),
+        )
+        octets = plan.serialize()
+        # A dispatch, a member and a node more than with the one component.
+        assert octets.count(b"\n") == plain.count(b"\n") + 3, name
+        head, nodes = load(octets)
+        assert (head["module"], head["type"], head["direct-builder"]) == (name, name, name)
+        assert nodes["."].dispatch == {name: 0, name + "!": 1}, (name, nodes["."])
+        assert [(member.id, member.name) for member in nodes["."].members] == [
+            (name, name),
+            ("b", name + "!"),
+        ]
+        assert all(nodes[member.at].kind == "integer" for member in nodes["."].members), name
+
+
 # --- gate 2: unsupported schema and instruction refusal (fail closed) --------------------
 
 
@@ -188,11 +288,21 @@ def test_an_open_type_is_refused_because_a_static_plan_cannot_name_it():
         (Component("id", Primitive(Universal.INTEGER, "INTEGER")), Component("body", opened))
     )
     _refuses(lambda: compile_plan(kind, module="M", type_name="T"), "41 encodes an open")
+    # What a string contains is JER's too, by X.682 11.4, and another rule's octets are the value.
+    for contents, refused in (("", True), (" ENCODED BY {2 1 1}", False)):
+        for string in ("OCTET STRING", "BIT STRING"):
+            body = f"T ::= SEQUENCE OF {string} (CONTAINING EXTERNAL{contents})"
+            if refused:
+                _refuses(partial(_plan, body), "41 encodes an open")
+            else:
+                assert "encoded-by=2.1.1" in _plan(body).root.element.constraint
+    for body in ("T ::= EXTERNAL", "T ::= INSTANCE OF TYPE-IDENTIFIER"):
+        _refuses(partial(_plan, body), "41 encodes an open")
 
 
 def test_two_members_sharing_a_json_name_after_a_rename_are_refused():
-    """§16.2 — the final set of names "shall not contain two identical strings". A dispatch
-    table with a duplicate key is not a dispatch table."""
+    """§16.2 — a type's components have names that differ. A dispatch table with a duplicate key is not a
+    dispatch table."""
     integer = Primitive(Universal.INTEGER, "INTEGER")
     kind = Sequence((Component("a", integer), Component("b", integer, tag=0)))
     instructions = JerInstructions().assign(kind.components[1], Name("a"))
@@ -202,12 +312,8 @@ def test_two_members_sharing_a_json_name_after_a_rename_are_refused():
 
 
 def test_an_unwrapped_choice_that_cannot_be_discriminated_is_refused_when_planned():
-    """§19.2.2, moved forward to compile time.
-
-    `jer.py` reports this at decode, which is right for a decoder — §6.6 makes the *final*
-    instructions decide conformity. A plan is a contract, though, and a contract that can
-    never be decoded is better refused when it is written than when it is used.
-    """
+    """§19.2.2: a plan is a contract, and one that can never be decoded is refused when it is written, by
+    the predicate that the encoder and the decoder ask (`JerInstructions.hold`)."""
     integer = Primitive(Universal.INTEGER, "INTEGER")
     kind = Choice((Component("i", integer, tag=0), Component("j", integer, tag=1)))
     _refuses(
@@ -263,6 +369,26 @@ def test_the_trace_follows_the_value_not_the_schema_for_absent_members():
     plan = compile_plan(kind, module="M", type_name="T")
     assert "member ./y" not in trace_of(plan, {"x": 1})
     assert "member ./y" in trace_of(plan, {"x": 1, "y": 2})
+
+
+def test_the_trace_goes_on_behind_what_a_later_version_added():
+    """The plan has no node for such an alternative (`schema.Later`, X.680 6): the trace says that one is there. An item
+    that one added is a value like another."""
+    text = "T ::= SEQUENCE { c CHOICE { a INTEGER, ...%s }, e ENUMERATED { a, ...%s } }"
+    modules = (
+        compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN {text % more} END").module
+        for more in (("", ""), (", k INTEGER", ", k"))
+    )
+    old, new = (module.types["T"] for module in modules)
+    plan = compile_plan(old, module="M", type_name="T")
+    value, trace = decode_with_plan(plan, encode_jer(new, {"c": ("k", 7), "e": 1}))
+    syntax = "CANONICAL-JER"
+    assert value == {"c": (Later(syntax, "k"), b"7"), "e": Later(syntax, "k")}
+    want = (
+        "enter . sequence", "member ./c", "enter ./c choice", "later ./c", "leave ./c",
+        "member ./e", "enter ./e enumerated", "value ./e enumerated", "leave ./e", "leave .",
+    )  # fmt: skip
+    assert trace == trace_of(plan, value) == want, trace
 
 
 def test_a_plan_driven_decode_refuses_exactly_what_the_bounded_oracle_refuses():
@@ -324,6 +450,41 @@ def test_recursion_bounds_are_derived():
         type_name="T",
     )
     assert flat.root.max_depth == 2
+
+
+def test_a_bound_is_that_of_the_longest_and_of_the_deepest_text():
+    """The value of each row has a text that meets the bounds of its type, in octets and in nesting: a name counts by
+    the octets of its JSON string (§27.3.2), an element of an array has none (§27.2.1), and a value that has an object
+    of its own (§23.4, §24.3, §24.4, §25.4) nests one deeper."""
+    held = "T ::= SET OF SEQUENCE { key IA5String, held SEQUENCE OF NULL }"
+    for body, at, value, depth, octets in (
+        ("T ::= SEQUENCE { }", (), {}, 1, 2),
+        ("T ::= SEQUENCE { b BOOLEAN }", (), {"b": False}, 2, 11),
+        ("T ::= SEQUENCE { b BOOLEAN }", (("T.b", Name("\u00e9\n")),), {"b": False}, 2, 14),
+        ("T ::= SEQUENCE { e E OPTIONAL, b BOOLEAN }\nE ::= ENUMERATED { x }", (("T", Array()),),
+         {"b": False}, 2, 12),
+        ("T ::= SEQUENCE { e E, b BOOLEAN }\nE ::= ENUMERATED { x }", (("T", Array()),),
+         {"e": 0, "b": False}, 2, 11),
+        ("T ::= CHOICE { b BOOLEAN, n NULL }", (), ("b", False), 2, 11),
+        ("T ::= CHOICE { b BOOLEAN, n NULL }", (("T", Unwrapped()),), ("b", False), 1, 5),
+        ("T ::= ENUMERATED { a, b }", (("T", Text((("b", "\u00e9\u00e9"),))),), 1, 1, 6),
+        ("T ::= BIT STRING (SIZE (12))", (), BitString(b"\xa0\xf0", 4), 1, 6),
+        ("T ::= BIT STRING", (), BitString(b"", 0), 2, None),
+        ("T ::= OCTET STRING (CONTAINING BOOLEAN)", (), Contained(False), 2, 20),
+        ("T ::= BIT STRING (CONTAINING SEQUENCE OF NULL)", (), Contained([NULL]), 3, None),
+        ("T ::= REAL", (), Decimal(5), 2, None),
+        ("T ::= REAL (WITH COMPONENTS {..., base (10)})", (), Decimal(5), 1, None),
+        (held, (), [{"key": "k", "held": [NULL]}], 4, None),
+        (held, (("T", ObjectAs()),), [{"key": "k", "held": [NULL]}], 3, None),
+        ("T ::= SEQUENCE { t T OPTIONAL }", (), {"t": {}}, None, None),
+    ):  # fmt: skip
+        named = types(body)
+        instructions = instructed(named, at)
+        root = compile_plan(named["T"], module="M", type_name="T", instructions=instructions).root
+        assert (root.max_depth, root.bounded_octets) == (depth, octets), (body, at, root)
+        text = encode_jer(named["T"], value, instructions=instructions)
+        assert depth is None or nesting(tree(text.decode())) == depth, (body, text)
+        assert octets is None or len(text) == octets, (body, text)
 
 
 def test_almost_nothing_is_statically_bounded_and_that_is_what_jer_is():
@@ -399,10 +560,51 @@ def test_instructions_are_resolved_into_the_plan_and_hashed():
     assert renamed.root.kind == "array" and "ARRAY" in renamed.root.instructions
 
 
+def test_a_node_contains_a_value_where_the_encoder_writes_the_member_containing():
+    """§24.1 and §25.1 ask, in this order, for BASE64 or a size that is one number of bits, for a JER-visible contents
+    constraint (§7.2.1 e: with no `ENCODED BY`), and for nothing. The plan's node says of each string what its JSON is."""
+    kind = compile_module(
+        """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+T ::= SEQUENCE { o OCTET STRING (CONTAINING INTEGER), b BIT STRING (CONTAINING INTEGER),
+  by OCTET STRING (CONTAINING INTEGER ENCODED BY {2 1 1}), no OCTET STRING, u BIT STRING }
+END"""
+    ).module.types["T"]
+    fixed = Primitive(
+        Universal.BIT_STRING,
+        "Fixed",
+        constraint=Size(ValueRange(8, 8)),
+        contains=kind.components[0].type.contains,
+    )  # which no notation writes (X.682 11.3)
+    kind = Sequence((*kind.components, Component("f", fixed)), "T")
+    five = b"\x02\x01\x05"
+    value = {
+        "o": five,
+        "b": BitString(five, 0),
+        "by": five,
+        "no": five,
+        "u": BitString(five, 0),
+        "f": Contained(5),
+    }
+    for instructions, want in (
+        (None, {"o", "b"}),
+        (JerInstructions().assign(kind.components[0].type, Base64()), {"b"}),
+        (JerInstructions().assign(kind.components[2].type, Base64()), {"o", "b"}),
+    ):
+        plan = compile_plan(kind, module="M", type_name="T", instructions=instructions)
+        said = {m.name for m in plan.root.members if "containing" in m.node.constraint.split(";")}
+        document = json.loads(encode_jer(kind, value, instructions=instructions))
+        written = {
+            name
+            for name, part in document.items()
+            if isinstance(part, dict) and "containing" in part
+        }
+        assert said == written == want, (said, written, want)
+
+
 def test_the_instruction_hash_is_over_the_resolved_set_not_the_assignment_order():
-    """§13.3 makes a later assignment of a category REPLACE an earlier one, and §7.5.4 says
-    the order in which instructions join the set "is not significant". Hashing the resolved
-    set is what makes both true of the descriptor as well.
+    """§13.3 makes a later assignment of a category REPLACE an earlier one, and the order in which
+    instructions join the set has no meaning (§7.5.4). Hashing the resolved set is what makes both
+    true of the descriptor as well.
     """
     kind = _channel()
     once = JerInstructions().assign(kind.components[0], Name("label"))
@@ -419,6 +621,29 @@ def test_the_instruction_hash_is_over_the_resolved_set_not_the_assignment_order(
         _channel_plan(kind, instructions=once).serialize()
         == _channel_plan(kind, instructions=twice).serialize()
     )
+
+
+def test_the_hash_and_the_descriptor_say_what_each_instruction_does():
+    """§5.1's "instruction set, and instruction hash": a string of a TEXT and the name of a NAME are as much of it as
+    the category."""
+    body = "T ::= SEQUENCE { a INTEGER, e E }\nE ::= ENUMERATED { red, blue }"
+    hashes, octets = [], []
+    for at in (
+        (),
+        (("T", Array()),),
+        (("T.a", Name("b")),),
+        (("T.a", Name("c")),),
+        (("T.e", Name("b")),),
+        (("E", Text((("red", "x"),))),),
+        (("E", Text((("red", "y"),))),),
+        (("E", Text((("blue", "x"),))),),
+    ):
+        plan = _plan(body, at)
+        hashes.append(plan.instruction_hash)
+        octets.append(plan.serialize())
+    assert len(set(hashes)) == len(set(octets)) == len(hashes), hashes
+    # §16.1.4: the name that a component has without one.
+    assert _plan(body, (("T.a", Name("a")),)).instruction_hash == hashes[0]
 
 
 def test_a_plan_with_instructions_still_round_trips_through_its_own_decode():

@@ -210,6 +210,12 @@ add_target oer "X.696 OER decoder" "-max_len=4096" \
 add_target perplan "X.691 plan-driven PER decoder" "-max_len=4096" \
   "${C}/fuzz_per_plan.c" "${C}/bcir_per.c" "${C}/bcir_per_plan.c"
 
+# The codecs of X.692 from tables: a message read by one of the fixtures' specifications, which together have all that
+# a table can have, by scratch memory of a size that the input chooses. What was read is written again without what the
+# decoder marks, and what the encoder writes has to be the same value, written the same way a second time.
+add_target ecn_codec "X.692 codecs from tables" "-max_len=4096" \
+  "${C}/fuzz_ecn_codec.c" "${C}/bcir_ecn_codec.c"
+
 # The plan-driven ENCODER (E2). Its descriptor is fuzzed alongside its value stream, for the
 # same reason the OER target fuzzes its plan: a descriptor and a value that came from
 # different places is the ordinary case, not the exotic one. Two hangs were found this way
@@ -443,6 +449,16 @@ then
   exit 1
 fi
 
+# The ECN codecs: each encoding and each refused message of the fixtures, behind its codec's number.
+python3 - "${tmp}/corpus_ecn_codec" <<'PY' || { echo "  FAIL: ECN codec seed corpus"; exit 1; }
+import sys
+from pathlib import Path
+from bcir.tests.ecn_codec_fixtures import fuzz_seeds
+out = Path(sys.argv[1])
+for name, data in fuzz_seeds():
+    out.joinpath(f"{name}.bin").write_bytes(data)
+PY
+
 python3 - "${tmp}/corpus_tf" <<'PY' || { echo "  FAIL: telemetry frame seed"; exit 1; }
 import os, sys
 import bcir.telemetry_frame as tf
@@ -618,17 +634,22 @@ for name, build in sorted(PROGRAMS.items()):
     module = build()
     open(os.path.join(d, name + ".der"), "wb").write(
         encode_pack(hydrate(module, optimize(module, h, theta))))
-# X.690's own worked examples: the constructed and indefinite forms coverage needs.
+# The values of test_asn1_x690.py: the constructed and indefinite forms coverage needs.
 for name, octets in {
-    "jones_primitive": "1a054a6f6e6573",
-    "jones_indefinite": "3a8004034a6f6e040265730000",
-    "bitstring_constructed": "23800303000a3b0305045f291cd00000",
-    "oid_2_999_3": "0603883703",
-    "sequence_smith": "300a1605536d6974680101ff",
+    "string_primitive": "1a054d6f6f7273",
+    "string_indefinite": "3a8004034d6f6f040272730000",
+    "bitstring_constructed": "2380030300c1a9030304b2700000",
+    "oid_2_999_1400": "060488378a78",
+    "sequence": "300916044c696e640101ff",
 }.items():
     open(os.path.join(d, name + ".bin"), "wb").write(bytes.fromhex(octets))
 ASN1SEED
 cp "${tmp}"/corpus_asn1/*.der "${tmp}/corpus_sp_fast/" 2>/dev/null || true
+# IF-3: the DER of a schema-generated value of every IF-1 corpus type (certificates, CMS,
+# PKCS), each admitted by the constraint checker -- seeded after the copy above, so the
+# StreamPack fast path's corpus stays StreamPacks.
+python3 "${ROOT}/tools/asn1/seeds.py" "${tmp}/corpus_asn1" --max-len 8192 \
+  || { echo "  FAIL: IF-3 X.690 seeds"; exit 1; }
 
 # --- run the campaigns, at most ${JOBS} at a time ----------------------------------------
 echo "[fuzz] ${#KEYS[@]} campaigns x ${RUNS} runs (<=${MAX_TIME}s each), ${JOBS} at a time"

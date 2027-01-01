@@ -28,12 +28,18 @@ bytes.
                holding an INTEGER laundered arbitrary octets into a string type.
   * X.696
     §31.9    — CANONICAL-OER has the same DEFAULT rule as DER, and the same gap.
-  * X.697
+  * the bounded reader of JER (`docs/BCIR_ASN1_JSON_ROADMAP.md`)
     §4.3     — the bounded scanner counted separators, so `elements=0` admitted `[0]`: a
                resource limit that did not hold at its own boundary.
   * X.692
     §24.7.4  — `INT-TO-CHARS` inverted with `int()`, which accepts PEP 515 underscores and
                every Unicode decimal digit. `4_2` and `۴۲` both decoded to 42.
+
+And what the order of a SET OF and the comparison with a DEFAULT may cost. Both ask for the
+encoding of a part before the whole is written, or once more after it is read; a part encoded
+again at every level it stands in takes 2^n times for n levels, and a decoder is given its
+levels by whoever sent the bytes. Every part is encoded once, and what a decoder compares is
+the octets that arrived.
 
 Every case below asserts BOTH halves: the bad spelling is refused, and the encoder's own
 output still round-trips. A canonicality check that also rejects valid encodings would be a
@@ -43,16 +49,22 @@ worse defect than the one it replaced.
 from __future__ import annotations
 
 import math
+import random
+import sys
 
+from bcir.asn1 import tool
+from bcir.asn1.admit import canonical, same_value
 from bcir.asn1.codec import Strictness, from_tlv, to_tlv
 from bcir.asn1.der import der_violations, require_der
 from bcir.asn1.ecn_transform import IntToChars
 from bcir.asn1.jer_bounded import JerBoundedError, JerLimits, scan
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
-from bcir.asn1.schema import Component, Primitive, Sequence, Set
+from bcir.asn1.per import PerVariant, decode_per, encode_per
+from bcir.asn1.schema import Component, Contained, Primitive, Sequence, Set
 from bcir.asn1.tags import Tag, TagClass, Universal
 from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
 from bcir.asn1.values import Asn1Error, decode_string
+from bcir.frontends.asn1 import compile_module
 
 _INT = Primitive(Universal.INTEGER, "INTEGER")
 
@@ -201,7 +213,7 @@ def test_canonical_oer_refuses_a_component_encoded_at_its_default() -> None:
 def test_der_real_is_base_two_with_an_odd_mantissa() -> None:
     """§11.3.1's NOTE says why: {M, 2, E} and {M/2^n, 2, E+n} are the SAME real value.
 
-    Without "M is either 0 or is odd" a value has unboundedly many encodings. `0903800102`
+    If an even M were taken, a value would have unboundedly many encodings. `0903800102`
     and `0903800201` are both 4.0, and both were accepted.
     """
     assert _der("0903800101") == 2.0, "the canonical spelling still decodes"
@@ -297,8 +309,8 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     """§8.23.3 makes a character string `[UNIVERSAL x] IMPLICIT OCTET STRING`.
 
     §8.14.4's implicit tag replaces only the OUTERMOST tag, so §8.7.3.2's recursion runs
-    over an octetstring and its NOTE 2 holds verbatim: the segment tags "are always
-    universal class, number 4". §8.23.5's own worked example encodes exactly that.
+    over an octetstring and its NOTE 2 holds: each segment has the tag universal 4, as
+    §8.23.5 has it.
 
     The unchecked flatten concatenated any child's contents, so an INTEGER segment's
     contents octet became a character — and `to_der` then re-emitted it as a valid
@@ -306,11 +318,11 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     whose repertoire forbids them.
     """
     for hexs in (
-        "1a054a6f6e6573",  # primitive
-        "3a0904034a6f6e04026573",  # 8.23.5's constructed-definite
-        "3a8004034a6f6e040265730000",
+        "1a054d6f6f7273",  # primitive
+        "3a0904034d6f6f04027273",  # constructed-definite
+        "3a8004034d6f6f040272730000",
     ):  # ... and indefinite
-        assert decode_string(decode_one(bytes.fromhex(hexs))) == "Jones", hexs
+        assert decode_string(decode_one(bytes.fromhex(hexs))) == "Moors", hexs
 
     for hexs, why in (
         ("3a03020105", "an INTEGER segment"),
@@ -330,7 +342,7 @@ def test_a_constructed_string_segment_must_be_the_same_type() -> None:
     )
 
 
-# --- X.697 §4.3: a bound that holds at its own boundary ------------------------------------
+# --- the limits of the JER reader: a bound that holds at its own boundary ------------------
 
 
 def test_a_zero_container_limit_admits_nothing() -> None:
@@ -401,3 +413,242 @@ def test_int_to_chars_inverts_over_the_clauses_repertoire_only() -> None:
     # Round-tripping the encoder's own output is unaffected.
     for value in (0, 7, 42, -42, 1000, -1):
         assert transform.inverse_one(transform.apply_one(value)) == value, value
+
+
+# --- X.690 11.5, 11.6; X.691 19.5, 22.1; X.696 31.8, 31.9: each part is encoded once ---------
+
+#: A SET OF in a SET OF; one of open types, and one in a string; a DEFAULT in a DEFAULT; and a string with a
+#: DEFAULT in what such a string contains, in the root and in a version bracket.
+_NESTED = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+KLT ::= CLASS { &id INTEGER UNIQUE, &Type }
+S KLT ::= { {&id 1, &Type Open} | {&id 2, &Type INTEGER} }
+Sets ::= SET OF Sets
+Open ::= SEQUENCE { id KLT.&id ({S}), v SET OF KLT.&Type ({S}{@id}) }
+Held ::= SET OF OCTET STRING (CONTAINING Held)
+Plain ::= SEQUENCE { d CHOICE { a SEQUENCE { a INTEGER }, d Plain } DEFAULT a:{a 5} }
+Root ::= SEQUENCE { d OCTET STRING (CONTAINING CHOICE { a NULL, d Root }) DEFAULT '8000'H }
+Added ::= SEQUENCE { ..., [[ d BIT STRING (CONTAINING CHOICE { a NULL, d Added }) DEFAULT '8000'H ]] }
+Z KLT ::= { {&id 1, &Type Told} | {&id 2, &Type INTEGER} }
+Told ::= SEQUENCE { id KLT.&id ({Z}), o OCTET STRING (CONTAINING SEQUENCE {
+  id KLT.&id ({Z}), v KLT.&Type ({Z}{@.id}), w KLT.&Type ({Z}{@..id}) }) }
+END"""
+
+
+def _nested(name: str, depth: int):
+    """A value with `depth` levels, each of them a second part beside the next."""
+    if name == "Sets":
+        return [] if not depth else [_nested(name, depth - 1), []]
+    if name == "Held":
+        return [] if not depth else [Contained(_nested(name, depth - 1)), Contained([])]
+    if name == "Open":
+        inner = [Contained(5), Contained(7)]
+        if depth:
+            inner = [Contained(_nested(name, depth - 1)), Contained({"id": 2, "v": []})]
+        return {"id": 1 if depth else 2, "v": inner}
+    if (
+        name == "Told"
+    ):  # v is told by what is beside it in the string, w by what is beside the string
+        within = Contained(_nested(name, depth - 1) if depth else 5)
+        held = {"id": 1 if depth else 2, "v": within, "w": Contained(6)}
+        return {"id": 2, "o": Contained(held)}
+    if name in ("Root", "Added"):
+        return {"d": Contained(("d", _nested(name, depth - 1)))} if depth else {}
+    return {"d": ("d", _nested(name, depth - 1)) if depth else ("a", {"a": 1})}
+
+
+def _calls(action, *args):
+    """What `action` gives, and how many functions were called for it: a cost no host changes."""
+    calls = 0
+
+    def count(_frame, event, _arg):
+        nonlocal calls
+        calls += event == "call"
+
+    kept = sys.getprofile()
+    sys.setprofile(count)
+    try:
+        return action(*args), calls
+    finally:
+        sys.setprofile(kept)
+
+
+def test_a_part_is_encoded_once_however_deep_it_stands() -> None:
+    """Ten levels take at most four times what five take, each being compared as often as it is deep; they took
+    thirty-two times that while each level encoded its parts again. So it is with what is read again."""
+    kinds = compile_module(_NESTED, "nested").module.types
+    for name in ("Sets", "Open", "Held", "Plain", "Told", "Root", "Added"):
+        kind = kinds[name]
+        for rule in tool.RULE_NAMES:
+            costs = {}
+            for depth in (1, 5, 10):  # the first works out the plan of the type, which is kept
+                value = _nested(name, depth)
+                data, writing = _calls(tool.encode, kind, value, "der" if rule == "ber" else rule)
+                back, reading = _calls(tool.decode, kind, data, rule)
+                assert back is not None
+                costs[depth] = writing, reading
+            for five, ten in zip(costs[5], costs[10]):
+                assert ten < 4 * five, (name, rule, costs)
+
+
+def test_a_default_is_encoded_once_however_many_defaults_it_stands_in() -> None:
+    """Each type has two components of the next one, at DEFAULTs that give both of its own: a value is held against
+    a DEFAULT, whose parts are held against theirs. That too was thirty-two times the work for five levels more."""
+
+    def chain(levels: int):
+        both = "{a {}, b {}}"
+        lines = [
+            f"T{k} ::= SEQUENCE {{ a T{k + 1} DEFAULT {both}, b T{k + 1} DEFAULT {both} }}"
+            for k in range(levels)
+        ]
+        lines.append(f"T{levels} ::= SEQUENCE {{ a E DEFAULT {{n 1}}, b E DEFAULT {{n 1}} }}")
+        lines.append("E ::= SEQUENCE { n INTEGER DEFAULT 0 }")
+        text = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND"
+        return compile_module(text, "chain").module.types["T0"]
+
+    value = {"a": {}, "b": {}}
+    for rule in ("der", "coer", "uper", "aper", "cjer", "the canonical form"):
+        costs = {}
+        for levels in (5, 10):
+            kind = chain(levels)  # a new one: a component keeps what its DEFAULT is encoded as
+            if rule == "the canonical form":
+                said, costs[levels] = _calls(same_value, kind, value, {})
+                assert said is False
+            else:
+                data, costs[levels] = _calls(tool.encode, kind, value, rule)
+                assert canonical(kind, tool.decode(kind, data, rule)) == canonical(kind, value)
+        assert costs[10] < 4 * costs[5], (rule, costs)
+
+
+def test_an_addition_behind_one_that_is_absent_is_compared_with_its_default_once() -> None:
+    """`a` may be there without the mandatory `m` before it as long as it is at its DEFAULT, and is left out then
+    (X.680 25.13, 25.15). Whether it is was asked at each level twice."""
+    for made_of in ("SEQUENCE", "SET"):
+        costs: dict = {}
+        for levels in (5, 10):
+            lines = [
+                f"T{k} ::= {made_of} {{ n INTEGER, ..., [[ m BOOLEAN, a T{k + 1} DEFAULT {{n 0}} ]] }}"
+                for k in range(levels)
+            ]
+            text = "\n".join([*lines, f"T{levels} ::= {made_of} {{ n INTEGER }}"])
+            module = compile_module(f"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n{text}\nEND", "chain")
+            kind, value = module.module.types["T0"], {"n": 0}
+            for _ in range(levels):
+                value = {"n": 0, "a": value}
+            for rule in tool.RULE_NAMES:
+                if rule == "ber":  # which is read alone
+                    continue
+                tool.encode(kind, value, rule)  # the first works out what the type keeps
+                data, costs[rule, levels] = _calls(tool.encode, kind, value, rule)
+                assert data == tool.encode(kind, {"n": 0}, rule), (made_of, rule, data)
+        for rule in {rule for rule, _levels in costs}:
+            assert costs[rule, 10] < 4 * costs[rule, 5], (made_of, rule, costs)
+
+
+def test_the_octets_of_a_default_that_a_component_tells_are_made_once() -> None:
+    """Each type has an open type at a DEFAULT of the next one, by the component beside it. A decoder that is to give what
+    was left out has to make the octets that its rule has there, out of DER's in the schema, and to read them, with what
+    was left out in them. Each such DEFAULT was made anew for each it stands in, and by each question about it."""
+
+    def chain(levels: int):
+        lines = ["K ::= CLASS { &id INTEGER UNIQUE, &T }"]
+        for k in range(levels):
+            lines.append(f"S{k} K ::= {{{{&id 1, &T T{k + 1}}}}}")
+            told = f"v K.&T ({{S{k}}}{{@id}}) DEFAULT T{k + 1} : {{id 1}}"
+            lines.append(f"T{k} ::= SEQUENCE {{ id K.&id ({{S{k}}}), {told} }}")
+        lines.append(f"T{levels} ::= SEQUENCE {{ id INTEGER (0..1) }}")
+        text = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n" + "\n".join(lines) + "\nEND"
+        return compile_module(text, "chain").module.types["T0"]
+
+    for rule in ("coer", "uper", "aper", "cxer", "xer", "cjer"):
+        costs = {}
+        for levels in (6, 12):
+            kind = chain(levels)
+            data = tool.encode(kind, {"id": 1}, rule)
+            back = tool.decode(kind, data, rule)
+            depth = 0
+            while "v.resolved" in back:
+                back, depth = back["v.resolved"], depth + 1
+            assert depth == levels, (rule, depth)
+            _, costs[levels] = _calls(tool.decode, kind, data, rule)
+        assert costs[12] < 8 * costs[6], (rule, costs)
+
+
+# --- X.691 11.1, 22.1: a SET OF whose elements begin within an octet --------------------------
+
+
+def _bits(value: int, width: int) -> str:
+    return f"{value:0{width}b}" if width else ""
+
+
+def _written(fields: list, before: str = "", aligned: bool = True) -> str:
+    """The fields after the bits `before`: (bits, whether the field begins an octet of the message)."""
+    out = before
+    for bits, whole in fields:
+        if whole and aligned:
+            out += "0" * (-len(out) % 8)
+        out += bits
+    return out
+
+
+def _message(head: str, elements: list, aligned: bool) -> bytes:
+    bits = head
+    for fields in elements:
+        bits = _written(fields, bits, aligned)
+    bits += "0" * (-len(bits) % 8)
+    return bytes(int(bits[i : i + 8], 2) for i in range(0, len(bits), 8))
+
+
+def test_the_elements_of_a_set_of_are_ordered_by_encodings_of_their_own() -> None:
+    """`SET OF SEQUENCE { a INTEGER (0..7), o OCTET STRING, b INTEGER (0..7) }` after a field of two bits, by hand: an
+    element is three bits, an octet string that begins an octet under ALIGNED PER, and three bits more, so that the bits
+    between them depend on the place where it stands, and its order does not. Two of them exchanged are refused."""
+    kind = compile_module(
+        """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+T ::= SEQUENCE { k INTEGER (0..3), s SET (SIZE (0..7)) OF SEQUENCE {
+  a INTEGER (0..7), o OCTET STRING, b INTEGER (0..7) } }
+END""",
+        "sets",
+    ).module.types["T"]
+    rng = random.Random(2222)
+    exchanged = 0
+    for trial in range(300):
+        items = [
+            {"a": rng.randrange(2), "o": rng.randbytes(rng.randrange(3)), "b": rng.randrange(8)}
+            for _ in range(rng.randrange(5))
+        ]
+        value = {"k": trial % 4, "s": items}
+        head = _bits(value["k"], 2) + _bits(len(items), 3)
+        for variant in PerVariant:
+            aligned = variant is PerVariant.ALIGNED
+            parts = []
+            for item in items:
+                octets = "".join(_bits(octet, 8) for octet in item["o"])
+                parts.append(
+                    [
+                        (_bits(item["a"], 3), False),
+                        (_bits(len(item["o"]), 8), True),
+                        (octets, bool(octets)),
+                        (_bits(item["b"], 3), False),
+                    ]
+                )
+
+            def own(fields: list, whole: bool = aligned) -> str:
+                return _written(fields, aligned=whole).ljust(64, "0")
+
+            parts.sort(key=own)
+            data = _message(head, parts, aligned)
+            assert encode_per(kind, value, variant=variant) == data, (value, variant)
+            back = decode_per(data, kind, variant=variant)
+            assert back["k"] == value["k"] and sorted(map(str, back["s"])) == sorted(
+                map(str, items)
+            )
+            for i in range(len(parts) - 1):
+                if own(parts[i]) != own(parts[i + 1]):
+                    wrong = [*parts[:i], parts[i + 1], parts[i], *parts[i + 2 :]]
+                    sent = _message(head, wrong, aligned)
+                    _refused(
+                        lambda sent=sent, variant=variant: decode_per(sent, kind, variant=variant),
+                        "orders a SET OF",
+                    )
+                    exchanged += 1
+    assert exchanged == 738, exchanged

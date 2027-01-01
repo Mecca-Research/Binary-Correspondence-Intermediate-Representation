@@ -1,0 +1,181 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_per_roots:_CC",
+  "--require",
+  "bcir.tests.asn1_c_codecs:BOTH",
+  "bcir.tests.test_asn1_per_roots:test_the_bit_in_front_of_a_value_says_what_is_so",
+  "bcir.tests.test_asn1_per_roots:test_the_bit_in_front_is_so_of_a_root_past_64k_too",
+  "bcir.tests.test_asn1_per_roots:test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+  "bcir.tests.test_asn1_per_roots:test_a_number_past_the_root_is_carried_in_64_bits",
+  "bcir.tests.test_asn1_per_roots:test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have",
+  "bcir.tests.test_asn1_per_roots:test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+  "bcir.tests.test_asn1_per_roots:test_no_compiler_warns_of_a_root_without_a_value",
+  "bcir.tests.test_asn1_per_roots:test_no_compiler_warns_of_a_number_that_is_held_to_its_type"
+ ],
+ "faults": [
+  {
+   "label": "RO1 a number past the root is read behind a bit that says it is within",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/per.py",
+   "old": "    if extensible and high is not None and value > high:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "RO2 the greatest number of the root is taken for one past it",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/per.py",
+   "old": "    if extensible and high is not None and value > high:\n",
+   "new": "    if extensible and high is not None and value >= high:\n"
+  },
+  {
+   "label": "RO3 the C reads a number past the root behind a bit that says it is within",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if low is None and high is not None:\n                    past =",
+   "new": "                if False:\n                    past ="
+  },
+  {
+   "label": "RO4 the C takes the greatest number of the root for one past it",
+   "expects": "test_the_bit_in_front_of_a_value_says_what_is_so",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    past = f\"  if ({lv} > {_c_int(high)}) return P_E_MALFORMED;\\n\"\n",
+   "new": "                    past = f\"  if ({lv} >= {_c_int(high)}) return P_E_MALFORMED;\\n\"\n"
+  },
+  {
+   "label": "RO5 a number past the type that the constraint with a marker is applied to is cut to its C type",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        low, high = k.asn1.constraint.value_bounds()\n        tests = [f\"{t} < {_c_int(low)}\"]",
+   "new": "        low, high = None, None\n        tests = [f\"{t} < {_c_int(low)}\"]"
+  },
+  {
+   "label": "RO6 only its greatest number is held",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        tests = [f\"{t} < {_c_int(low)}\"] if low is not None and low > has[0] else []\n",
+   "new": "        tests = []\n"
+  },
+  {
+   "label": "RO7 the C writes a number past it",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\", _ctype_range(k.ctype))\n",
+   "new": "                    \"\"\n"
+  },
+  {
+   "label": "RO8 a number past 2^63 - 1 is written as a negative one",
+   "expects": "test_a_number_past_the_root_is_carried_in_64_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if k.ctype == \"uint64_t\":  # and no more than what is carried there\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "RO9 a size past the type's is taken where the constraint has a marker",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        low, high = effective_size_constraint(k.asn1.constraint)\n        return low or 0, high\n\n    def _held_to",
+   "new": "        return 0, None\n\n    def _held_to"
+  },
+  {
+   "label": "RO10 the sizes of the root are the only ones",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self._size_mode.get(id(k)) == \"root\" or not _size_bounds(k.asn1)[2]:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "RO11 a list that came in fragments is held to the root alone",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return self._held_to(self._ends(c), n, \"P_E_MALFORMED\") if self._count_bounds(c)[2] else \"\"\n",
+   "new": "        return \"\"\n"
+  },
+  {
+   "label": "RO12 a fragment past the last element that a typed array's list may have is read",
+   "expects": "test_a_typed_array_takes_no_more_than_a_version_of_the_type_may_have",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if high is not None:\n            checks += f\"  if ({chunk} > {high}u - {n}) return P_E_MALFORMED;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "RO13 a list too short for the root is read behind a bit that says it is within",
+   "expects": "test_the_bit_in_front_is_so_of_a_root_past_64k_too",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            root = self._held_to(_size_root(c.asn1), n, \"P_E_MALFORMED\")\n",
+   "new": "            root = \"\"\n"
+  },
+  {
+   "label": "RO14 a string of one size with a marker has no bit in front",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if k.extensible and not k.outside:  # 17.3\n                bit = ",
+   "new": "            if False:\n                bit = "
+  },
+  {
+   "label": "RO15 a bit that announces another size than its only one is passed over",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    f\"    if ({x} != 0u) return P_E_MALFORMED;\\n  }}\\n\"\n",
+   "new": "                    \"  }\\n\"\n"
+  },
+  {
+   "label": "RO16 DER's named bits are of any number behind a marker",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            s, high = self.t(), self._ends(k)[1]\n",
+   "new": "            s, high = self.t(), None\n"
+  },
+  {
+   "label": "RO17 a string of characters is of any size behind a marker",
+   "expects": "test_the_c_has_no_value_for_what_no_version_of_a_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "ends = (0, None) if sized else self._ends(k)\n",
+   "new": "ends = (0, None) if sized or self._sizes(k)[2] else self._ends(k)\n"
+  },
+  {
+   "label": "RO18 the bit in front says that a value is in a root that has none",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            return \"  st = P_put(w, 1u, 1u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": "            return \"  st = P_put(w, 0u, 1u);\\n  if (st != P_OK) return st;\\n\"\n"
+  },
+  {
+   "label": "RO19 a bit that says so is passed over",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"    if ({x} == 0u) return P_E_MALFORMED; /* the root holds no value */\\n  }}\\n\"\n",
+   "new": "            \"  }\\n\"\n"
+  },
+  {
+   "label": "RO20 a string of one size is taken for one of a root without a value",
+   "expects": "test_a_root_without_a_value_has_the_bit_in_front_of_every_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                shape = {\"size\": size, \"extensible\": grows, \"outside\": _no_value(low, high)}\n",
+   "new": "                shape = {\"size\": size, \"extensible\": grows, \"outside\": False}\n"
+  },
+  {
+   "label": "RO21 the C compares a string's length with the ends of a root without a value",
+   "expects": "test_no_compiler_warns_of_a_root_without_a_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        rootless, forms = _no_value(*_size_bounds(k.asn1)[:2]), {}\n",
+   "new": "        rootless, forms = False, {}\n"
+  },
+  {
+   "label": "RO22 the C compares a list's count with the ends of a root without a value",
+   "expects": "test_no_compiler_warns_of_a_root_without_a_value",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if ext and _no_value(low, high):\n            outside = ",
+   "new": "        if False:\n            outside = "
+  },
+  {
+   "label": "RO23 the C compares a number with the ends of its own C type",
+   "expects": "test_no_compiler_warns_of_a_number_that_is_held_to_its_type",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\", _ctype_range(k.ctype))\n",
+   "new": "                    self._int_beyond(k, f\"(int64_t){lv}\", \"P_E_VALUE\")\n"
+  }
+ ]
+}

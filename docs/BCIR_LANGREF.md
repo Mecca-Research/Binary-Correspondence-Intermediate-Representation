@@ -377,8 +377,9 @@ form mandatory for constructed CER encodings, so a CER artifact is not byte-stab
 `strict_canonical` is the family-neutral spelling of `strict_der`, which R24 now holds
 to X.690. `bcir.asn1.transcode` names one value in two syntaxes.
 
-JER *instruction* legality and compiled-descriptor identity are still future work in
-[`BCIR_ASN1_JSON_ROADMAP.md`](BCIR_ASN1_JSON_ROADMAP.md).
+The law has no operation for JER's encoding instructions yet, nor for the identity of a compiled
+descriptor ([`BCIR_ASN1_JSON_ROADMAP.md`](BCIR_ASN1_JSON_ROADMAP.md) §5.3). The oracle holds the first to
+X.697 (§17.2), and hashes the second (§17.5).
 
 **X.692 ECN encoding-definition legality (R25).** Over the `bcir.ecn.*` operations, which
 mirror [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py)'s `EcnModule`: a module holds encoding
@@ -1304,13 +1305,301 @@ emission, because a selected encoding becomes a digested artifact.
 `cer` is excluded by profile, not for want of canonicality: CER is X.690's other canonical
 subset of BER (§9), but §9.1 mandates the indefinite-length constructed form, which a frozen,
 digested artifact cannot carry — BCIR's canonical form is DER, and CER input is refused as
-unsupported, never mislabelled non-canonical.
+unsupported, never mislabelled non-canonical. One place writes and reads it: X.692 §18.2 has a set of its
+objects, so a specification of encodings may ask for it (`bcir/asn1/cer.py`, §17.4).
 
 **Two decode tables, never merged.** X.691 §7.2 and X.696 §6.2 deny PER and OER a
 schema-*free* decode permanently — that is a property of the rules, not a missing feature —
 so the schema-free and schema-directed tables are separate, and a certificate records which
 one a measurement came from (`decode_kind`). Collapsing them would let a rule that cannot be
 walked without a schema appear to compete with one that can.
+
+**One value set on every rule.** The values of a type do not depend on the rule that encodes them,
+so a value one rule cannot carry is no value on any. Each point below has one predicate in
+`bcir/asn1/values.py`, and every encoder, every decoder and the constraint checker ask it:
+
+- An OBJECT IDENTIFIER has at least two arcs: the first is 0, 1 or 2, and the second is below 40
+  under 0 and 1 (X.690 §8.19.4). A RELATIVE-OID has at least one (X.680 §33.3).
+- An arc of an OID-IRI or a RELATIVE-OID-IRI is an integer or a Unicode label (X.680 §34.3, §35.3). A label
+  has the characters of X.660 §7.5.2. No hyphen begins it or ends it, and no two are its third and fourth
+  characters (§7.5.4). One that Unicode has not assigned yet is let through (§7.5.3 NOTE). The first arc of an
+  OID-IRI is 0, 1, 2 or a label, and beneath `0`, `1`, `ITU-T` and `ISO` an integer is at most 39 (§7.6).
+- The unused bits of a BIT STRING are zero. One with named bits means the same with trailing zero
+  bits or without (X.680 §22.7).
+- A REAL of base 2 and one of base 10 are two values, even of one number (X.680 §21). A Python
+  `float` is the first and a `decimal.Decimal` the second, and each keeps its base on every rule but XER,
+  whose text does not say it: what is read there is the base-10 value, or the base-2 one where the type is
+  constrained to that base (X.680 §21.8).
+- A restricted character string has the characters of its type and no others (X.680 §41). JER, XER and GSER
+  could write any character, and write and read only those that the rules of octets have; the checker states
+  the repertoires a second time, and a test holds the two together.
+- A time is the text X.680 §38, §46 and §47 give it. The years of a DATE and a DATE-TIME are 1582 to 9999
+  (§38.4.1, §38.4.3, Table 6). A GeneralizedTime has a leap second's 60, and a UTCTime ends at 59 (§46.3, §47.3).
+  PER and OER send a DATE, TIME-OF-DAY, DATE-TIME or DURATION as the numbers of X.691 §32 and X.696 §29. They
+  refuse plain TIME by name, because its form follows the property settings of X.680 §38, which BCIR does not
+  model.
+- Several texts name one time: an instant by any clock and to any accuracy (X.680 §46.3, §47.3), and a
+  DURATION with a component of zero or without it, unless it is the last (§38.2.3). They are one value, in
+  a DEFAULT, a SET OF, a constraint, and the key of a table too. A leap second is the 60th of its minute by
+  every clock, and no second of the next minute. A canonical rule writes the text that
+  X.690 §11.7, §11.8 and §11.9 give it, whichever the value has, and reads no other
+  (`values.canonical_time`). An encoder of BASIC-PER writes that text too (X.691 §10.6.5). The other basic
+  rules and GSER keep the text of a GeneralizedTime and a UTCTime, and a decoder of a basic rule gives the
+  text that it read of those two; of a DURATION it gives the canonical text. A GeneralizedTime that does
+  not say how far it is from UTC, or that is in UTC of a year without four digits, has no canonical text
+  (§11.7.1), and the encoders that write one refuse it by name. So do all three rules of text, XER, JER and
+  GSER, where such a time is in an open type or in a string with a contents constraint: the value there has the
+  DER of what it holds. A component that is absent is read as the DEFAULT's own text.
+- An EMBEDDED PDV or CHARACTER STRING is the SEQUENCE X.680 §36.5 or §44.5 associates with it, and an
+  EXTERNAL the one of X.690 §8.18.1, each under the type's own tag.
+- An EXTERNAL has a direct-reference, an indirect-reference or both (X.690 §8.18.4). Under PER, OER, XER, JER
+  and their canonical forms its data is in `octet-aligned` where that is a whole number of octets, and
+  `arbitrary` has other data (X.691 §29.7, which X.693 §8.4.2, X.696 §26.2 and X.697 §37.2 take over).
+  X.690 §8.18.6 and §8.18.7 leave the choice to the sender, and §11 does not take it back. BER and DER
+  therefore write the alternative that the value names and read each, and DER is not canonical there: two of
+  its encodings can be of one value of X.680's type. What identifies the data's own encoding is outside the
+  module, so no rule here can say that data in `octet-aligned` belonged in `single-ASN1-type`.
+- The string types of ISO/IEC 2022 (TeletexString, VideotexString, GraphicString, GeneralString and
+  ObjectDescriptor) keep an escape sequence as the characters it is written with. BCIR interprets
+  none (X.690 §8.23.5), so the canonical rules do not check that a string uses the one sequence
+  X.690 §11.4 allows.
+
+**What a rule sees of a constraint, it holds a value to**, when it writes and when it reads. It shapes the
+encodings of the type, so a value outside of it has none: a decoder would refuse what an encoder wrote of it, or
+would read another value.
+
+| Rules | What they see |
+|---|---|
+| PER | the bounds of an INTEGER, sizes and alphabets (X.691 §10.3). BCIR also holds a REAL to its base and its special values there, which X.691 §10.3.14 does not see |
+| OER | the bounds of an INTEGER, and one range of sizes of an OCTET STRING, a BIT STRING and a string of a known-multiplier type (X.696 §8.2); the base and the special values of a REAL |
+| JER | one range of sizes of a BIT STRING (X.697 §7.2.8); the base and the special values of a REAL |
+| XER | the base of a REAL, which its text does not say (X.680 §21.8) |
+| BER, DER, GSER | nothing |
+
+To the rest of a constraint only the checker holds a value (`admit.violations`). A rule that does not see an element
+writes the value as it would without it: OER a list of any number of elements, and DER any value of the unconstrained
+type. The generated C holds more under DER and COER, the bounds and sizes of its types. `test_asn1_seen_constraints.py`
+has values outside of each kind of constraint, and asks every rule of them.
+
+**What a constraint says of a REAL.** X.680 §51.4.2 puts the values of REAL in one order:
+MINUS-INFINITY, the numbers below zero, minus zero, zero, the numbers above it, PLUS-INFINITY and
+NOT-A-NUMBER. A range takes its values from that order. `WITH COMPONENTS` constrains the SEQUENCE of
+`mantissa`, `base` and `exponent` that §21.5 associates with REAL, and holds each number that has a
+spelling within it: 8 is `{mantissa 1, base 2, exponent 3}` and also `{4, 2, 1}`. Zero, minus zero,
+the infinities and NOT-A-NUMBER have no spelling, so set arithmetic has to add them (§21.5 NOTE 2):
+
+```asn1
+Reading ::= REAL (0 | PLUS-INFINITY | WITH COMPONENTS
+                    { mantissa (-16777215..16777215), base (2), exponent (-149..104) })
+```
+
+Two questions are asked of such a constraint, and they have two answers:
+
+- **What an encoding sees** (`constraints.real_seen`). A single number, a range and an extensible
+  constraint are not visible, an EXCEPT is ignored, and a union with a part that is not visible is not
+  visible either (X.696 §8.2, X.697 §7.2). PER, OER and JER hold a value to that, both ways. OER takes
+  from it whether a REAL is a binary32, a binary64 or a length and X.690's contents (X.696 §12), and
+  JER whether a base-10 number is a bare JSON number or `{"base10Value": ...}` (X.697 §23.1). PER
+  sees no constraint on a REAL (X.691 §10.3.14).
+- **What the type holds** (`RealComponents.known`, asked by the checker). The whole constraint, its
+  ranges, exceptions and single values included.
+
+NOT-A-NUMBER is one value of REAL, and IEEE 754 has many. X.696 does not choose one, so BCIR does:
+CANONICAL-OER writes and reads `7FC00000` or `7FF8000000000000` alone, and BASIC-OER reads any.
+
+**What BASIC-OER leaves to the sender.** Only what X.696 §31 takes away for CANONICAL-OER: a length, a
+quantity or a number in more octets than it needs, a small enumerator in the long form, TRUE as any
+octet but 0, trailing zeros of named bits, the order of a SET OF, a component sent at its DEFAULT, and
+the spelling of a time or an escape sequence. The rest has one spelling under both rules, and both
+refuse any other:
+
+- a tag number below 63 is in the first octet, and a larger one begins with no group of zeros (§8.7.2);
+- the unused bits of a BIT STRING (§13.2.2, §13.3.3) and of a SEQUENCE's preamble (§16.2.4, §16.4.3)
+  are zero;
+- an alternative that is an untagged CHOICE has no tag of its own, so the tag its value begins with
+  is there twice, once for each CHOICE, and the two are the same (§20.1 NOTE 3).
+
+**What OER sees of a SIZE is one range**, from the shortest length that the constraint leaves to the longest
+(X.696 §8.2.8), and nothing of a SIZE with an extension marker (§8.2.2 g). PER sees a set of sizes, and the
+marker beside it (X.691 §10.3.10). Three things follow from the range:
+
+- a string whose number of octets, bits or characters is outside of it is neither written nor read;
+- a string has no length determinant where the range is one number (§13.2, §14.1, §27.2);
+- CANONICAL-OER sends a value of named bits in the fewest bits that lie in it (§31.6). With named bits `a`, `b`
+  and `c`, the value `{c}` of a type with `SIZE (2 | 5)` is `001` there, `02 05 20`, and PER sends five bits. A
+  reader has the five, which are a size of the type (X.690 §11.2.2 NOTE 1).
+
+**What JER leaves to the sender.** BCIR's JER is held to X.697 (02/2021) clause by clause by
+`bcir/tests/asn1_x697_rows.py`: for each rule a type, a value, its canonical text, other texts that a sender may
+write, and texts that are no encoding of the type.
+
+- **BASIC-JER reads every text that a sender may write** (§6.3). The members of an object come in any order
+  (§27.3.3), and so do the items of a set-of (§30.2, §30.3.3). A component that is absent is left out, or is there
+  as `null` if it is OPTIONAL or has a DEFAULT and null is none of its values (§27.3.4), and at the end of an array
+  any number of `null`s may be left out (§27.2.2). A string with a contents constraint and no ENCODED BY is the
+  JSON of what it contains, or the octets of that JSON as digits (§24.1 b, §25.1 b). Hexadecimal digits have
+  either case, and Base64 has lines of any length (§24.2.1, §25.2, §25.3). An arc of an object identifier is a
+  number, a name of X.660 or `name(number)` (§32, §33). A REAL has any spelling of its number, a string any
+  escape, and there may be white space between the tokens.
+- **CANONICAL-JER has one text for a value**, and it is BCIR's own profile, since X.697 registers no canonical
+  variant (§42.2). Members are in the order of the definition, and what is absent or at its DEFAULT is left out,
+  with every `null` at the end of an array. The items of a set-of are in the order of their encodings. A string
+  with a contents constraint and no ENCODED BY is what it contains. Digits are upper-case, Base64 is one line,
+  arcs are numbers, a REAL is the shortest number that denotes it, and a time is as DER spells it. Named bits
+  have the fewest 0 bits at the end that a SIZE without a marker asks for. There is no white space, and no
+  escape that JSON does not ask for. The decoder compares the document with the text of its value, and refuses
+  any other at the first octet that differs.
+- **What a later version of a type added** to a SEQUENCE or a SET is passed over by both: a member whose name this
+  version does not have, and the elements of an array after the last component (§27.2.1). The canonical decoder holds
+  it to its spelling, for that is all that can be known of it. An alternative or an item of a later version is in the
+  value, by its name, and is written again (§17.3). Nothing names the alternative of a CHOICE that is UNWRAPPED
+  (§31.2). No two of those may be JSON values of one kind but the object (§19.2.2), in a later version too, so that a
+  value of a kind that an alternative here has is that one's. An object is, where the names of its members do not say
+  otherwise (§19.2.3), and any other value is of a later version. An extension addition at its DEFAULT is not there
+  (§17.3), so BASIC-JER leaves it out, where it writes a component of the root at its DEFAULT.
+- **JER sees three things in a constraint** (§7.2): the effective size of a BIT STRING, by the same function as
+  OER; the base of a REAL and those of its values that have no spelling, as above; and CONTAINING without
+  ENCODED BY.
+- **EMBEDDED PDV and CHARACTER STRING** have the JSON of the SEQUENCE in X.680 §36.5 and §44.5, whose
+  descriptor no value has: BASIC-JER reads `null` for it, and CANONICAL-JER refuses the member. EXTERNAL has the
+  JSON of the SEQUENCE in X.691 §29.1, with a reference (§29.4), and with `arbitrary` only for bits that are no
+  whole number of octets (§29.7). INSTANCE OF, which X.697 does not name, has that of its associated SEQUENCE.
+
+**The encoding instructions of JER** (§14 to §19) are given to a type by its module (§17.3), and by a caller through
+`JerInstructions`, whose instructions come after the module's. What X.697 restricts is a type's final instructions
+(§6.6). So the first time that a type is encoded, decoded or compiled to a plan, they are asked of it and of every
+type in it, in what a string contains (§13.3.3) and in a table's rows too, whichever value is at hand. Where the
+standard needs a reading, BCIR has this one:
+
+- An instruction on a type is on each use of its name (§9.9), and on what a tag, a constraint or a table makes of
+  it: that type starts with the final instructions of the one that it is made of. It may be given its own, or have
+  one taken off with `Not` (§13.2), and that is nothing to the other (§13.1.2). A NAME is not handed on, and a
+  SEQUENCE under a constraint has the components of the one without it, with their names. One target is refused by
+  name: a `C ::= [5] R` that stands in the definition of R, where R is read first, for the front end then keeps no
+  type for it but R.
+- A caller gives an instruction to what the front end has built, and not to a place in the text. What COMPONENTS OF
+  or a selection takes from another type is built anew, and so is each instance of a parameterized type: each of them
+  is given its own.
+- A type can be `null` (§14.2, §27.3.4) if NULL is among the values that the checker leaves it. For the kinds of
+  JSON value that tell the alternatives of an UNWRAPPED choice apart (§19.2.2), only the constraints that JER sees
+  count.
+- None of EXTERNAL, EMBEDDED PDV and CHARACTER STRING is a sequence type where an instruction asks for one
+  (§14.2, §17.2, §19.2.3).
+- A NAME on a type that is no component's has no effect (§16.1.3). Any other instruction is on a type, and is
+  refused on a component.
+
+**Where the letter leaves something open**, or a text rail has less than it, BCIR decides:
+
+- The name in `name(number)` is not judged. A name alone is one that X.660 has for an arc in its place, by the
+  rules that the notation has for it too (§17.3).
+- A line break in Base64 is a CR or an LF. Any other character outside the alphabet is refused, a blank too, and
+  so are bits after the last octet that are not zero: no sender writes either, though RFC 2045 has its own
+  decoders pass over such characters.
+- Half of a surrogate pair is no character, so no document has one, not even in what this version does not name
+  (§7.6.2).
+- Refused by name, though legal: a TIME, as on every rule; an open type whose type nothing tells, since JSON has
+  no place for octets of an unknown type (§41), and with it a `single-ASN1-type` in an EXTERNAL; an open type whose
+  type several objects have with other encoding instructions, each of which is that type's own (§13.3.3); and in an
+  open type and a string with a contents constraint, by the encoder as by the decoder, a time that DER has no text
+  of, because the value has DER's octets there. After ENCODED BY a string has the octets of the rule that is named,
+  and may have such a time. An encoder cannot know that octets are the JER of one ASN.1 value, where X.691 §29.6 asks
+  for `single-ASN1-type`, and writes them as they are given.
+
+**What XER leaves to the sender.** BCIR's XER is held to clauses 8 and 9 of X.693 (02/2021) by
+`bcir/tests/asn1_x693_rows.py`, with rows of the same kind. An XER document is a value in X.680's XML value notation,
+so that many of its rules are clauses of that standard.
+
+- **BASIC-XER reads every text that a sender may write** (X.693 §8). There is a prolog, in its one spelling, or none
+  (§8.2). White-space may stand before the end of a tag, beside an element, and beside a value that is no string
+  (§8.3.4). An element with nothing in it is one tag or two. A component at its DEFAULT is there or not. The
+  components of a SET, and the items of a SET OF, come in any order. The digits of a BIT STRING and of an OCTET STRING
+  may have white-space between them, and hexadecimal ones have either case. A REAL is any `realnumber` of X.680 §12.9,
+  and a character of a string may stand by its number (X.680 §12.15.8). An arc of an object identifier is a number,
+  `name(number)`, or alone a name that X.660 has for it (X.680 §32.3), and an IRI may have white-space beside its
+  solidi (X.680 §12.1.4), as in JER. An open type is a value in the tags of its type, or the digits of that value's
+  octets (§8.5). So is a string with a contents constraint and no ENCODED BY (X.680 §22.11, §23.4), whose octets are
+  another BASIC-XER document.
+- **CXER has one text for a value** (X.693 §9), with no prolog, no white-space but what a string has, and one tag for
+  an element with nothing in it. A component at its DEFAULT is always there (§9.5, §9.6.3), where DER never has it. The
+  root of a SET is in the canonical order of its tags, and the additions follow in the order of the definition (§9.6.1,
+  §9.6.2). The items of a SET OF are in the order of their own texts (§9.7). Arcs are numbers, and the value of an open
+  type or of what a string contains is never digits (§9.3.1, §9.4, §9.12). A REAL of base 2 is the shortest decimal
+  that reads back to it: §9.2 sets the form of the number and not how many digits it has, and BCIR refuses the exact
+  decimal where that is longer. The decoder compares the document with the text of its value, and refuses any other at
+  the first character that differs.
+- **An element that no identifier names has the name of a type** (X.680 §14.2): an item of a list, what a string
+  contains, the value of an open type, and the document. A type that is a type reference, or one with tags before it
+  (X.680 §26.10.1), has that name, without the module of an external reference (§8.3.2), and with a LOW LINE before one
+  that begins with `XML`. Any other has the name of X.680 Table 4 for the built-in type that it is in the end
+  (§17.7.4): a type that is written in full, and one with a constraint (X.680 §26.10.2), so that an item of
+  `SEQUENCE OF Foo (1..5)` is an `<INTEGER>`; the alternative of a selection (X.680 §26.10.3); a field of a class or of
+  an object (X.681 §14.10, §15.6); and an instance of a parameterized type. The type that an object gives an open type
+  goes by the same rule (X.681 §14.12), and a dummy by what its actual is (X.683 §9.7). Both front ends find these
+  names, and the inventory of a module has them. What the document is called is what its caller says, one of these names
+  too, since an encoding does not tell its type.
+- **What a later version of a type added** to a SEQUENCE or a SET is passed over by both (§8.6.2): an element with a
+  name that this version does not have, where a component of that version can stand, if it could be the encoding of a
+  value of some type. An alternative and an enumeration item of a later version (§8.6.3, §8.6.4) are in the value, by
+  their names, and are written again as they came (§17.3). CXER holds what it does not know to its spelling. And since
+  it writes each DEFAULT, a document without an extension addition that has one comes from a version without that
+  addition, so that no later one of this version may be there.
+- **EXTERNAL** has the elements of the SEQUENCE in X.691 §29.1 (X.693 §8.4), and EMBEDDED PDV and CHARACTER STRING
+  those of X.680 §36.5 and §44.5, without the descriptor that no value has (X.680 §36.8, §44.7). As an item of a list,
+  each is a `<SEQUENCE>` (X.680 Table 4).
+
+Where the letter leaves something open, or this rail has less than it, BCIR decides:
+
+- BASIC-XER reads a byte order mark before a document, and white-space round the document element, though no sender
+  of it writes either without a prolog.
+- Two objects that a value selects may agree on the type and write it with two names, and so may the parts of a type
+  constraint. CXER has the name in the one that is first in the set, or in the constraint, and BASIC-XER reads either.
+- A CARRIAGE RETURN in a string is read as itself. A general processor of XML has a LINE FEED for it (XML 1.0 §2.11).
+- White-space alone in an element that this version does not name may be a string, and CXER leaves it as it is there.
+- Refused by name, though legal: a TIME, as on every rule; a value as the `single-ASN1-type` of an EXTERNAL, whose
+  type nothing tells; and a value in the tags of its type in an open type, where nothing tells that type. BASIC-XER
+  writes and reads digits there. CXER has no text for it (§9.12), nor for a component that is absent if its DEFAULT is
+  a time without a canonical text.
+- Refused in an open type and in a string with a contents constraint, though a document of its own may have it: what
+  DER has no octets of, since a value has what these hold as its DER. That is a GeneralizedTime without a canonical
+  text, and, under BASIC-XER, digits in an open type in there that are not DER's. The encoder refuses it as the decoder
+  does, and beside a part that a later version added too, where the value has no octets of the whole (§17.3). After
+  ENCODED BY a string has the octets of the rule that is named, and they may have any of it.
+- That CXER is canonical only where the data of each EXTERNAL, EMBEDDED PDV and CHARACTER STRING is (§5.5), and that
+  XER's own encoding of one ASN.1 value belongs in `single-ASN1-type` (§8.4.3), are for the application: no rule here
+  knows what those octets are.
+- EXTENDED-XER is not built. The attributes, qualified names, comments and processing instructions that it brings into
+  a document are refused by their names. Its instructions in a module are passed over, and told (§17.3): §8 and §9 have
+  no word on them, so that BASIC-XER and CXER are the same with them and without.
+
+`runtime/c/bcir_xer.c` decides what no type does: the bounds and the names of tags, the characters and escapes of a
+string, UTF-8, and why something else begins at a place. Its header says what it leaves to the caller.
+
+**The bounds that are BCIR's own.** The standards have none of these. What passes one is refused by name.
+
+- A tag number is at most 2^32 − 1 on every rule that writes tags, encoding and decoding.
+- A PER or OER message has at most 2^20 list elements that take no bits (`schema.MAX_EMPTY_ELEMENTS`): seven
+  octets can ask for 2^32 NULLs, and NULLs leave nothing in the message to run out of. In UNALIGNED PER the
+  characters of an alphabet of one take none either (X.691 §30.5.2), and count with them; in ALIGNED PER each
+  takes one bit. What the open types and the strings of the message hold counts with the rest. An open type or a
+  string with more than is left stays the octets that came, without the value beside them.
+- An arc of an OBJECT IDENTIFIER or a RELATIVE-OID is at most 2^128 (`values.MAX_SUBIDENTIFIER`), in the notation, on
+  every rule, written and read. X.690 §8.19.2 has no bound. The longest in common use are UUIDs, beneath 2.25 (Rec.
+  ITU-T X.667), of 128 bits.
+- A refusal shows at most 80 characters of a value, a name or a text, in the same words on both front ends.
+- A number that a rule has as text, in XER, JER and GSER, is at most 4,300 decimal digits long
+  (`values.MAX_DECIMAL_DIGITS`). The other rules have an INTEGER of any length.
+- A value passes through the references of a recursive type at most 64 times (`schema.MAX_RECURSION`), on every
+  rule. That is how many constructed encodings, each in the one before, the reader of BER and DER follows
+  (`tlv.DEFAULT_MAX_DEPTH`), whether they come of a recursion or not. The writer of DER does not count those, so
+  that it writes a value of 65 types in one another that DER's reader refuses. GSER counts them both ways.
+- One turn of a recursion may have any number of types in it, and types nest without a recursion. A message that the
+  stack of the interpreter has no room for is refused for that (`schema.TOO_DEEP`), whole, by the functions that
+  write and read one: `schema.encode_x690` and `decode_x690`, `encode_per`, `encode_oer` and their like. The methods
+  `encode` and `decode` of a type are parts of these, and called alone they raise Python's `RecursionError`. How
+  much of the stack is left changes no octet, no value and no other refusal.
+- XER, JER and GSER have the octets of a string as digits, and what a string contains may be such a text itself. Each
+  string doubles the text in it, then. The texts that strings contain within the text of another string have at
+  most 2^22 octets in one message (`schema.MAX_INNER_TEXT`).
 
 ### 17.3 The front end and the object layer
 
@@ -1319,9 +1608,10 @@ tags, constraints and extension markers, with unsupported notation failing **clo
 
 - **X.681** information objects, object sets, and open types resolved through their
   associated tables.
-- **X.682** table, component-relation and user-defined constraints. These are deliberately
-  *not* PER-visible (X.691 §10.3.4/§10.3.5), so they narrow no field's width — a verifier
-  reads them, no encoder does.
+- **X.682** table, component-relation, user-defined and contents constraints. None is
+  PER-visible (X.691 §10.3.3 to §10.3.6), so none narrows a field's width: the checker reads
+  what they say of a value. A codec reads one thing in them, the type of what is in an open type
+  or in a string.
 - **X.683** parameterization, including the `{<`/`>}` spelling ECN's Annex C rewrites it
   into.
 
@@ -1338,7 +1628,11 @@ their additions are two constraints. No codec reads the additions, and none refu
 the strength of either set:
 
 - PER encodes a value of the additions exactly as one beyond them, with the extension bit set
-  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible.
+  and against no bounds (X.691 §13.1); only the root and the marker are PER-visible. The bit says
+  what is so: a value of the root behind a 1 is no encoding, nor is one past the root behind a 0,
+  though the root's form may have room for it, as that of `INTEGER (MIN..255, ...)` has for 256
+  (§13.2.4). BASIC-PER leaves a sender no choice here either. Of a root without a value, which
+  `INTEGER (3 ^ 4, ..., 3)` has, the bit is always 1.
 - OER sees no extensible constraint at all (X.696 §8.2.2 g), and BER/DER, XER and JER encode a
   value without consulting its value constraint.
 
@@ -1348,45 +1642,535 @@ everything outside its root, and PER's extension path for it would become unreac
 relay must re-encode the values it decoded from a later version's peer, which is what the
 extension marker exists to carry. This version's value set, the root and the additions
 together, is the question a verifier asks (`Extensible.known`), never an encoder
-(`Extensible.permits` admits every value of the parent type). Serial application drops both
-halves (X.680 §50.11, `without_extension`).
+(`Extensible.permits` admits every value of the parent type). A subtype constraint applied after
+another drops both halves of the one before it (X.680 §50.11, `without_extension`), also where no
+encoding rule sees the later one. A general constraint does not: X.682's three kinds are no subtype
+constraints, so `INTEGER (0..7, ...) (CONSTRAINED BY {})` is extensible still, and has its extension
+bit under PER (§50.11's NOTE; X.696 §8.2.3).
 
-**An extension addition may be absent, mandatory or not.** A value of `SEQUENCE { a INTEGER,
-..., b INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and
-X.696 §16.4 give each extension addition its own presence bit, so PER and OER carry that
-absence, and every rule now carries the same value set, encoding and decoding alike:
+**The generated C holds a value to the type that the constraint with the marker is applied to**, by its
+numbers, its sizes and its characters. A later version adds to the root only what that type has (X.680
+§50.7, §50.8), so no version of `INTEGER (0..255) (3, ...)`, a `uint8_t` in C, has 256, none of
+`OCTET STRING (SIZE (2..9)) (SIZE (4, ...))` has ten octets, and none of `UTF8String (FROM ("ab"))
+(FROM ("a", ...))` has a `c`. The C writes no such value under any rule, and refuses the octets that say
+one, whether or not the rule sees the constraint: COER sees no size but the only one of some strings, and
+PER none of a UTF8String. The same holds of a type without a marker. The oracle reads such a value, and
+leaves it to `admit.violations`. A number past the root goes through 64 bits with a sign under PER: one
+past 2^63 - 1, which an unsigned type of C can have, is a limit (`E_LIMIT`).
 
-- the typed BER/DER rail, JER and XER encode only what is present and read a value without the
-  addition (X.690 §8.9, X.697 §27, and for XER the XML value notation of X.680 §25.20);
-- each addition is judged on its own, as its presence bit is: `{a, c}` for
-  `SEQUENCE { a, ..., b INTEGER, c INTEGER OPTIONAL }` keeps `c` without the mandatory `b`
-  before it;
-- a version bracket is one addition, absent whole or present with its mandatory members
-  (X.691 §19.9; `schema.bracket_violation`);
-- a mandatory root component stays mandatory on every rule.
+**Which extension additions a value may have.** A value of `SEQUENCE { a INTEGER, ..., b
+INTEGER }` without `b` is a value of the version before `b` was added. X.691 §19.8 and X.696
+§16.4 give each extension addition its own presence bit, so PER and OER carry that absence, and
+every rule carries the same value set, encoding and decoding alike. One predicate says which
+additions may be absent together, `schema.additions_violation`, and every encoder and decoder
+asks it, the generated C included:
 
-One predicate decides it, `schema.may_be_absent`, read through `schema.flat_components`. In the
-flattened view, an addition that is mandatory as written becomes an OPTIONAL stand-in that
-leads back to the component itself (`Component.origin`), so JER's encoding instructions still
-reach it. Refusing such a value at encode time was the alternative, and it is refused for the
-constraints' reason: a relay that decoded an earlier version's value from a PER or OER peer
-must re-encode it under DER, JER or XER.
+- an addition to a SEQUENCE is there only with every mandatory one before it (X.680 §25.15).
+  `{a 1, c 3}` of `SEQUENCE { a INTEGER, ..., b INTEGER, c INTEGER }` is a value of no version,
+  and the rule on distinct tags counts on that (§25.6.3): BER would read its octets back as
+  `{a 1, b 3}`;
+- an addition to a SET is judged on its own (§27.4);
+- a version bracket is there with its mandatory members or not at all (§25.13);
+- an addition at its DEFAULT counts as absent, and an absent one with a DEFAULT is read as that
+  value on every rule, in a bracket left out whole too (§25.12);
+- a mandatory root component stays mandatory.
 
-The independent codecs agree on the decoders. pycrate 0.8.1 takes this posture on every rule,
-and asn1tools 0.169.0 decodes it on every rule and encodes it under BER, DER, PER and OER.
-asn1tools differs in two places: its JER and XER encoders refuse the value, and its binary
-encoders silently drop an addition that follows an absent mandatory one, a loss BCIR does not
-copy.
+`schema.may_be_absent` answers for one component and is read through `schema.flat_components`.
+In the flattened view, an addition that is mandatory as written becomes an OPTIONAL stand-in
+that leads back to the component itself (`Component.origin`), so JER's encoding instructions
+still reach it. Refusing at encode time every value without a mandatory addition was the
+alternative, and it is refused for the constraints' reason: a relay that decoded an earlier
+version's value from a PER or OER peer must re-encode it under DER, JER or XER.
+
+pycrate 0.8.1 reads and writes such a value on every rule. asn1tools 0.169.0 decodes it on every
+rule and encodes it under BER, DER, PER and OER; its JER and XER encoders refuse it, and its
+binary encoders silently drop an addition that follows an absent mandatory one, where BCIR
+refuses the value.
+
+**An addition of a later version is passed over only where one can stand.** In a SEQUENCE that is
+the insertion point, after the last addition this version names and before a second root
+(`schema.insertion_point`); in a SET it is anywhere. Any other element this version does not know
+is refused as out of place. Two rules make the reading certain. The first addition a later version
+adds after a run of OPTIONAL or DEFAULT components shares no tag with that run (X.680 §25.6,
+§52.7), so an element with such a tag is a component of this version out of place. And under DER an
+addition passed over must itself be DER. It has no place in a value: every decoder passes it over, but GSER's, which
+refuses it although RFC 3641 §3.13 would have it skip one, and what is written again is without it.
+
+**What a later version added to a CHOICE or an ENUMERATED is told, and sent on.** X.680 §6 lets no decoder signal an
+error at it, and lets a system send it on in the transfer syntax that it came in, so that of three systems, of which
+the one in the middle has an earlier version, the last has what the first one sent (§7.1). In a value it is a
+`schema.Later`: the name of that syntax, and what tells the addition there, which is its tag in BER, DER and OER, its
+index among the additions in PER, and its name in XER, JER and GSER. The value of a CHOICE is then the pair of that and
+the octets that the alternative came in, and costs what they do: its TLV, what its open type holds, its element in XER,
+and in JER and GSER the text of its value. An item of an ENUMERATED is the `Later` itself in PER and in the rules of
+text. In BER, DER and OER it is its number, as every other item is.
+
+- **Whose a tag is that no component has** (X.680 §52.7). An untagged CHOICE that is extensible may begin with any tag
+  in a later version. What is added to it is distinct from whatever could be in its place, of a SEQUENCE (§25.6, §25.7,
+  §25.15), of a SET (§27.3) and of a CHOICE (§29.3), so there such a tag is that CHOICE's, and one that a component has
+  is the component's (`schema.hold_place`). A type with two places for it does not compile (§52.7.4).
+- **What an encoder takes** (`schema.hold_later`). It writes what came in its own transfer syntax, and refuses what
+  came in another by name, `transcode` with it. UNALIGNED and ALIGNED are two. What a canonical rule had, the basic
+  rule of its variant may write too, since it is an encoding of that one as well. The other way it may not: of a type
+  that is not known nobody can say that its octets are canonical, and two spellings of a value would become two
+  canonical encodings of it. DER writes what BER read, for it can hold the octets to what they show of DER, as its
+  decoder does. A type without a marker has none, and neither a key that this version has a name for, nor a tag that
+  is another component's in that place, is one. The rules of text hold the octets to one element, one JSON value or
+  one GSER value and nothing beside it. XER and GSER write it as it came, and JER as it writes any JSON value.
+- **What an open type or a string has of one in a text.** A value that XER, JER or GSER has read holds DER's octets
+  there (§17.2), and DER has none of what these had no type for. So it holds the value itself there, `Contained` and
+  as an encoder takes it, for the rule that read it to write again, and is refused by any other. The other way about,
+  BASIC-XER writes an open type as the digits of its octets (X.693 §8.5) where BER or DER had such a part in it, which
+  `transcode` to BASIC-XER does. Beside that open type, in a string and in CXER, which has no digits there (X.693
+  §9.12), it is refused.
+- **What the rest of the model says of it.** The checker says that a later version added it, in words of its own, and
+  that it is no value of this one. It is at no DEFAULT and selects no row of a table, two of them are one value where
+  their octets are, and `generate` makes none.
+- **The generated C** answers `E_LIMIT` to one; where an untagged CHOICE is one of other components, DER's C calls a
+  tag of none of them malformed. An item that COER, BER or DER sends is its number there too. With
+  `cgen.generate(..., later=True)` the rest has a value as well, by the rules above. An alternative is `later_` in the
+  union of its CHOICE: a `key`, which is the tag, its class in the top two of 64 bits, or PER's index of up to 64 bits;
+  the octets; and the number of the syntax. An item that PER sends is a number: of the last 65536 of its C type, each
+  stands for an index under one of PER's four syntaxes, and for no more than 2^14 of them. A type that has an item among
+  those numbers is refused where the C is generated. An encoder answers `E_VALUE` to what it may not send on. With
+  `basic` an encoder of BASIC-PER, `encode_basic`, sends on what `decode_basic` read.
+
+**A SET's components and a CHOICE's alternatives.** Canonical PER and OER send a SET's components,
+and number a CHOICE's alternatives, by the tags of the extension root alone (X.680 §8.6); the
+additions keep the order they were added in, a version bracket in its place (X.691 §21, §23.2;
+X.696 §18.2). An untagged CHOICE ranks by the smallest tag of its own extension root. One function
+gives every rail that order, `schema.split_root`. asn1c numbers alternatives the same way;
+asn1tools, pycrate and Erlang/OTP number a CHOICE's root as it is written, which X.691 §23.2 does
+not allow.
+
+**What a module is held to.** The front end is held to X.680 (02/2021) clause by clause:
+`bcir/tests/asn1_x680_rules.py` has a module for each rule it checks, with the words of the
+refusal, and the Python front end and its C++ twin (`runtime/cpp/`) answer every one alike. The
+same table lists what is declared instead of checked, in three parts.
+
+- **Refused by name, though legal** (`UNREAD`): the XML value notation of a value assignment
+  (§16.2), `CONTAINING` as a value (§22.9, §23.3), a value of EXTERNAL (§37.7), the encoding instructions
+  of PER (§31.3, §54), white space or a comment within an IRI (§34.3), a constraint on EMBEDDED PDV other
+  than a user-defined one (§36.5), a selection of an alternative within the type of that alternative where the
+  type is written in place, so that it has no name to lead back to itself by (§30), GeneralizedTime contained
+  in VisibleString and the other way round
+  (§51.3.2), two definitions that are one but for a time written in two ways in an inner type constraint
+  (§C.3.2.5 f), a string type that is left no character, whose one value is the empty string (§51.7), a
+  subtype that names itself in its own inner type constraint, `MIN<` or `<MAX` on a type whose values come
+  from objects of which a later version may have more (X.681 §12.3, §15.8), since which value is left out
+  is not known (§51.4), and a DEFAULT that gives the very component it is of a value, though it has an end
+  (§3.8.61).
+- **Read, though the standard forbids it** (`TOLERATED`): a UNIVERSAL tag (§31.2.5, which 1988
+  modules write); the names in a component list on EXTERNAL, DURATION or TIME, which are not looked up
+  (§51.8.6); an exception specification without an extension marker (§49.6), and a name in one that is
+  defined nowhere (§53.4); a value or DEFAULT outside its type's constraint (§51.2); an enumeration
+  item's number in a constraint that should name the item; and, in a constraint after another, a value
+  with parts, a time, a value of named bits or a character in a FROM that the first one does not leave
+  (§50.10), since each of these has more than one spelling.
+- **Taken for one definition, though the letter has two** (`ALIKE_HERE`): what the next paragraph lists.
+
+**A name alone in an object identifier** is one that X.660 Annex A has for an arc in that place, or else a
+defined value (X.680 §32.3, §32.7). Where it is both, it is the arc (§32.8). Some arcs always have their number:
+`r-recommendation(5)` and `data(9)` beneath 0 (X.660 §A.3.2); every arc beneath 2, since Annex A does not say
+of `country(16)`, `registration-procedures(17)` and those beneath the latter that the name may stand alone, as it
+says of the others that it names (§A.5.4, §A.5.5); and every arc beneath one of the root that is called by a name
+it got later, as in `{itu-r(0) question(1)}` (§A.6.2). Such a name is the arc's all the same, and no value of the
+module is meant by it (X.680 §32.8).
+
+**Encoding instructions.** A module gives a type instructions in a prefix, `[JER: BASE64] OCTET STRING`, where the
+reference may be left out if the header says `JER INSTRUCTIONS`, or in an encoding control section at its end
+(§31.3, §54). JER's are read by X.697 (02/2021) §8 to §13, and `bcir/tests/asn1_x697_notation.py` holds both front
+ends to those clauses. They are nothing to any other encoding rule, nor to which values a type has (§31.1.4).
+
+- **What is not JER's.** XER's say nothing to BASIC-XER and CXER, the two rules for XML that BCIR has (X.693 §8, §9),
+  and those of a reference that no one here knows say nothing to any. Both are passed over, and `bcir-asn1c` says so,
+  once for each reference (§31.3.2, §54.4). PER's are refused by name, as X.691 §9.3.1 has it of any that is not
+  known, and none is known here: X.695 has the way by which they are approved and published, and none of them.
+- **What a type has in the end** (X.697 §13). It begins with what the type that it names has, all but a NAME (§9.9),
+  and with what `ALL IMPORTS FROM` gives that one here. Then come the other instructions of the control section, in
+  their order, and last the prefixes, from the inside out. One takes the place of another of its kind that came
+  before it, and a NOT takes that off.
+- **What `ALL` and the built-in types mean** is what this module writes: `ALL` the types of its type assignments and
+  not those of a value set or a parameterized assignment (§12.2.2), `SEQUENCE` each SEQUENCE in its text, and no
+  SEQUENCE OF (§12.3). A TEXT for every ENUMERATED may name an item that some of them do not have, and one in a
+  prefix may not (§18.1.1).
+- **A string** in a NAME or a TEXT is in quotes, or a list of strings and of characters by their cells (X.680
+  §41.8), or the name of such a value in this module or in its IMPORTS (§9.5), and no dummy. A value of a type whose
+  characters Unicode does not say, a GeneralString for one, names none, for a name in JSON is a Unicode string
+  (§16.1.4).
+
+Where X.697 says nothing, or more than one thing, this is how BCIR reads it. The type of a selection (`a < C`), of
+a class's field (`C.&v`) and of an object's (`o.&T`) has what the type that it denotes has, as a reference has. A
+NAME before an actual parameter is that of the components whose type its dummy is. A NAME that `ALL IMPORTS FROM`
+gives has no effect, as it is one on a type. And a name that BCIR finds in another module though IMPORTS does not
+list it has nothing of what is given to all of those (§12.4.2).
+
+**Two definitions of one type.** `DEFAULT v` may name a value of another type than the component's, and
+`(T)` may contain another type than the one it constrains, where the two have the same values (§C.6.1,
+§51.3). Two enumerations, two lists, and two types with parts have them only if their definitions are
+identical (§C.3, §C.4.1). The front end compares what the two were read as, once everything is read: by
+then names stand for what they name, and COMPONENTS OF, selection types, instances and automatic tags are
+worked out, as §C.3.2 has it. A tag or a constraint on the two types themselves does not count (§C.4.2,
+§C.4.3), and inside them it does. The refusal says where they are apart: "the two definitions are apart at
+s.e.y". But for the times named above nothing is refused that the letter allows, and these are taken for
+one though it has them as two:
+
+- *tags*: of a part tagged more than once only the outermost tag counts, by its class and number; and a
+  CHOICE whose root has the context tags 0 to n-1 is compared without them, as the automatic tags they
+  may be (§C.3.2.2 h, §C.7);
+- *times, EXTERNAL and the two types like it*: only whether there is a constraint on a part of such a type,
+  or a DEFAULT of a time, since names and more than one spelling of a time stand in it as written;
+- *what is not kept*: a user-defined constraint, an exception specification, a bracket's version number,
+  the version brackets of a CHOICE, the parentheses within a union or an intersection, and how a constraint
+  was written that comes to the same elements (`(Few)` for `(0..7)`);
+- *one value written in two ways*: the DEFAULT of a SET OF in another order;
+- *a class or an object set in the definition*: compared by its content, where §C.3.3 takes no two such types
+  for identical. RFC 5911, RFC 5912 and RFC 8018 have DEFAULTs of such types that are named values;
+- *a type that leads back to itself*: alike if nothing on the way is apart, however far each was written out.
+
+**The order of a module's assignments says nothing**, and nor does the order in which modules that import
+from one another are given: a module compiles, or is refused, and its types mean the same, in any order.
+The standard gives the order no meaning, and lets definitions lead back to themselves (§3.8.61). So
+whatever the front end reads, a type, a constraint, a DEFAULT, a value, an object or a set, may need
+something that is still being read. It is then put off, and read again once that is there. Only a label
+follows the order: a type written in place in an instance is called after the reference that came first.
+
+- **What needs itself is refused by name**, wherever the reading begins. In `T ::= SEQUENCE { a T DEFAULT
+  {} }` the value `{}` has `a` left out, so it has that DEFAULT in it, and so on without an end.
+- **A refusal is of the module that is wrong.** One that imports from it is refused for that, with the
+  module's name; of several that are wrong, each is told what is wrong in it. An instance of another
+  module's parameterized assignment belongs to the module that writes the reference.
+
+**Subtype constraints.** Each element of a constraint is read by its own grammar (§51) and held to the
+type that the constraint is on.
+
+- **What applies to what** is Table 11's: a SIZE to strings and lists; a range to INTEGER, REAL and the
+  times that have an order; a range in a FROM to the seven string types whose characters have one; an
+  inner type constraint to a type with parts. What stands in a SIZE is a constraint on
+  `INTEGER (0..MAX)`, and what stands in a FROM one on the string type. So a size below zero is refused
+  wherever it is written (§51.5.3), and a type contained in a SIZE gives the sizes that it has from zero on.
+- **A value in a constraint** is one of the parent type, in that type's notation, and in the extension
+  root that the constraints before it leave (§50.8, §50.10, §50.11, §51.4.2). `INTEGER (0..5) (9)` is
+  refused, and `INTEGER (0..5) (3..9)` too, for the end of its range. A wider SIZE or contained subtype
+  after a narrower one is legal (§51.3, §51.5.3).
+- **An inner type constraint** (§51.8) names components that its type has, in their order, and has
+  PRESENT, ABSENT or OPTIONAL where the standard has them. The constraint it gives a component is one
+  on that component's own type, read the same way, `CONTAINING` included. One with a contents, table or
+  user-defined constraint in it stands alone (§51.8.3).
+- **What no encoding rule sees leaves the octets alone.** An inner type constraint on a type with
+  components changes no encoding. The generated C has one struct and one codec for a type and all its
+  subtypes of that kind, and an encoding instruction given to the type holds for them
+  (`Asn1Type.unconstrained`). On REAL it is OER's to see (X.696 §12), and chooses the width.
+
+`admit.violations` holds a value to all of it: SIZE, FROM, ranges, single values, contained subtypes,
+the parts that an inner type constraint speaks of, and what it says a string contains. Three kinds of
+element are not evaluated: PATTERN, the property settings of a TIME and a range of times. Where the
+verdict turns on one of them, the checker says that it cannot tell. Where it does not, there is a
+verdict: a value in the other part of a union is admitted, and one outside of the other part of an
+intersection is refused. `generate.random_value` aims at the same constraints, one of the ways to meet
+them at a time, and its search has an end: what has no value within `Budget.search` tries is refused,
+with the type's name. No codec reads what an inner type constraint says that a string contains. The
+string keeps its octets under every rule, and `tool.transcode` hands them on as they are.
+
+**Information objects.** The object layer is held to X.681 (02/2021) the same way, by
+`bcir/tests/asn1_x681_rules.py`: classes and the syntax they give their objects, objects, object
+sets and their set arithmetic, the tables a constraint reads, and information taken from objects.
+
+- **A class is its definition**, whatever name a module has for it (X.681 §8.2). Two definitions
+  alike in every way are two classes, and an object of the one is none of the other.
+- **An object is itself by its content**: its class and what its fields are set to. Two objects
+  written alike are one element of a set, so they break no rule on a UNIQUE field (§9.7). A type counts
+  there by its notation and its module, and so does a value set that names a type or has an inner type
+  constraint in it: written alike in two modules, two such objects are two. A value counts there as it is
+  written where it may have several forms, as a time has its texts.
+- **A value of a UNIQUE field is one object's in whichever of its forms two objects have it** (§9.7): one
+  instant in two texts, a SET OF in two orders, a component left out or written at its DEFAULT, named
+  bits with zeros behind them. Their DER tells (X.690 §11). Two local times have none (§11.7.1), and two
+  texts of them are two values.
+- **A table has all its rows, whichever type is read first.** Its rows are the objects' own, and get
+  their types once the module's are built, since the type of an object may hold the set the object is
+  in, as RFC 5652's content types do. A field an object leaves out has its DEFAULT there (§9.6).
+- **Columns of linked objects** (§13.2 b) are those a constraint names: `&link.&id`. An object
+  without the link keeps its row, with those cells empty; a link to no object leaves it no row; a
+  link that no constraint names has no effect.
+- **A table constraint on a value field** leaves the type the values of its column (X.682 §10.6 b).
+  The checker holds a value to them and the generator draws from them; no encoding rule sees them
+  (X.691 §10.3.4). An extensible set may have objects that the module does not show, so a value
+  outside its column is no error (§12.9).
+- **What can be a table constraint is one** (§14.3). `({A})` names an object set wherever a table
+  constraint may stand; `({1, 2})` can only be a value.
+- **A name in capitals** may be a type's too (X.680 §12.2). Which it is, its assignment says, further
+  on or in another module, and the lowering settles that once every module is linked.
+
+Two things are read although X.681 forbids them:
+
+- a set with no objects that is extensible, `{...}`, as an element of a set of another class (§12.10;
+  RFC 5958 has one, and no erratum corrects it);
+- an object, or a set of them, that is reached from itself through a type (§11.2, §12.2), as long as
+  that type can be built before the object or the set is known. The type of an object may hold the set
+  that the object is in, as in RFC 5652, or have a component whose constraint or DEFAULT takes a value
+  from it. What cannot be built so is refused: a type with a table constraint on a field of its own
+  type, over a set that has values of it, would need those values, and they need the type.
+
+One thing is refused by name although X.681 allows it: a SIZE or a FROM that takes its values from the
+objects of a set (§15.8).
+
+**The bounds are BCIR's own**, each refused by name:
+
+- a name has at most 1,024 characters, and a number 4,096;
+- a table takes at most 65,536 rows to make, which linked columns multiply (§13.4);
+- an instance of a parameterized assignment of any kind is at most 64 instances deep, which one that
+  changes its own actual parameters would pass without end (X.683 §9.7); names and constraints between
+  them do not count, and a chain of those alone may have any length;
+- the definitions of a module stand for at most 524,288 types, values and elements of constraints.
+
+The last is there because a line of a module may use the next one twice, so that thirty lines can stand
+for more than any machine holds. The front end counts what it makes, before it makes it: each type, each
+value with every part of it, each element of a constraint as often as it is written out, the rows of a
+table. The largest protocol module that we know, 3GPP's NR RRC, comes to about 47,000.
+
+- **The count is a matter of the definitions**, and not of the order in which they are written, or came
+  to be read. What waits for something else is counted when it is read to its end. So a module is refused
+  in every order of its assignments or in none.
+- **What is one is counted once**: a type under its name, however many use it; an instance, for all the
+  references with the same actual parameters; what objects of one class that say the same have in a field.
+- **It counts for the module that it is read for**: an instance for the one that writes the reference, and
+  what an object has by a DEFAULT of its class for the module of the class. Of modules that import from one
+  another the sum is the same in every order. Something that two of them ask for counts for the one that
+  asks first.
+- **It bounds the work too.** What is not counted is looked up and not searched for, so a module is read in
+  steps in proportion to its text and its count. A module takes the types of another as they are, and reads
+  anew what it uses of the classes, objects, object sets, values and templates there, which counts for it. So
+  what a set of modules stands for is at most the sum of what each of them may.
+
+**Parameterized assignments.** Templates, and the references that instantiate them, are held to X.683
+(02/2021) the same way, by `bcir/tests/asn1_x683_rules.py`.
+
+- **A template is held to its rules where it is written**, whether anything instantiates it or not:
+  what each dummy can stand for, by its spelling, by what governs it and by every use of it (X.683
+  §8.3, §8.5); that each is used (§8.6); that no value, object or set is defined in terms of itself
+  (§8.6); and that a type or class that leads back to itself hands on whole dummies, or notation
+  without any (§8.7), and has an end (§8.8). What only an instance can show is judged in the instance.
+- **An instance is its template with each dummy replaced by what its actual means** (§9.7). A name in
+  an actual is the one of the module that writes it, and a tag there has that module's tag default
+  (§9.8). Two references whose actuals mean the same are one type, and a template that leads back to
+  itself with the same actuals is a recursive type.
+- **An actual is what its dummy's governor says** (§8.12, §8.13). A value is one of the governor's
+  type, or maps to one (X.680 Annex C). A set selects among the governor's values, and so does a type
+  given for a value set (X.680 C.6.4). An object, or a set of them, is of the governing class.
+- **A dummy hides the module's names and no identifier** (§8.4). Where a value of an enumerated type
+  is written, `red` is the type's item `red`, whatever a dummy of that name stands for.
+- **A parameter that is left in an abstract syntax** (§10) has a type once it has its actual.
+
+Beyond the standard, the front end reads a value outside its governor's constraint, as it does
+elsewhere (X.680 §51.2); an object set given by its name alone, without the braces of an ObjectSet
+(X.681 §12.3); a list or an extension addition as the end of a recursion (§8.8), as X.680 §3.8.61 has
+it; a dummy's governor that leads back to its template by a name in a constraint, or by what a class
+gives a field (§8.11), since what an actual is does not depend on either; and what no instance shows to
+be wrong. The table's `TOLERATED` rows name each case. An actual that is a value of the very type its
+instance defines, `P {T, one}` for `T`, is refused by name although §8.11 allows it.
+
+**Table, contents and user-defined constraints** are held to X.682 (02/2021) the same way, by
+`bcir/tests/asn1_x682_rules.py`.
+
+- **What an at-notation names.** `@a.b` begins at the outermost SEQUENCE, SET or CHOICE around it,
+  and `@.a` at the innermost SEQUENCE or SET; each dot after that goes out by one, a SEQUENCE OF or
+  SET OF counted (§10.10). The names lead down from there. The component they end at is of a value or
+  value set field of the same class and constrained by the same object set (§10.15), which is one with
+  the same objects, whatever its name. It is another component than the constrained one (§3.4.1), and
+  not in another alternative of one CHOICE (§10.14).
+- **Several at-notations** select the rows that agree with every one of them (§10.19). A row agrees by
+  the value of a component, in whichever form the object and the sender have it: another text of a time,
+  another order of a SET OF, a component at its DEFAULT or left out. A component that the relation names
+  has to be there if the constrained one is (§10.18).
+- **A parameter of a user-defined constraint** is a type, a class, an object set, or a value or an
+  object after its governor (§9.3), and what it names has to exist. What the constraint is, its
+  comments say, and no tool of BCIR's reads those.
+- **A contents constraint** stands alone: the string has no other constraint, not by a reference
+  either (§11.3).
+
+One thing is read although X.682 forbids it: a relation with a component that is not written within
+the type itself, but in a type that it names (§10.13; RFC 5958 and RFC 5912 have such). Refused by
+name although legal are a second table constraint on one field (§10.21), a relation with a field
+whose type another field holds (§10.19), and an at-notation that names a component outside of the
+actual parameter, the constraint or the COMPONENTS OF that it is written in (§10.10), and a table
+constraint in an inner type constraint (§10.1); the table's `UNREAD` rows name each case. A table
+constraint on a type that is no field of a class is refused too, as X.682 has it (§8.1, §10.1).
+
+**What an open type or a string contains.** An open type has in it the encoding of a value of the
+type its row selects, or else of the one that a type constraint on it names, by the rules that the
+message is encoded with. A string with a contents constraint has the same (§11.4), or an encoding by
+the rules that ENCODED BY names (§11.6). The Python codecs work both out alike, whether the component
+that tells the type is beside the open type, further in or further out, and through the lists and
+strings that lie between.
+
+- **A type constraint names a type** where every value under it is of that one (X.680 §51.6):
+  `C.&Type (INTEGER)`, a union of which each part names it, two constraints in a row, and what stands
+  before an EXCEPT. None is named by one that a later version may extend, nor where two types are. In
+  an inner type constraint, `WITH COMPONENTS {v (INTEGER)}`, it binds the value, which the checker
+  holds to it, and tells the codecs nothing.
+- **Two types are one** if they are made of the same, under the same tags and constraints, and what
+  leads back to the one leads back to the other. What a type is called says nothing. But `SEQUENCE OF
+  Num` and `SEQUENCE OF INTEGER` are two, since XER shows the name (X.680 §26.10), and `SEQUENCE OF n
+  Num` and `SEQUENCE OF n INTEGER` are one, since it shows `n`.
+
+- **A decoder** gives the octets as they arrived, and what they say beside them, under
+  `<name>.resolved`. **An encoder** takes the octets, or a value as `Contained(value)`.
+  `schema.as_contained` makes the first form the second, which is how `tool.transcode` hands a
+  message from one rule to another, and `as_octets` the reverse.
+- **Octets are of the rule that the message is in**: PER's and OER's own, and BER's as they arrived,
+  their outermost length alone written as DER writes it. XER, JER and GSER write the value itself, and
+  a value read from their text has DER's octets there, or is `Contained` where DER has none of a part
+  that a later version added (§17.3).
+- **UNALIGNED PER has bits in a BIT STRING.** An encoding there is not padded to an octet, and one of no
+  bits is a single 0 bit (X.691 §11.1.3.2): 5 in `BIT STRING (CONTAINING INTEGER (0..7))` is three bits,
+  and `03A0` with their number. An OCTET STRING has whole octets, and so has either string by every other
+  rule, ALIGNED PER included. The clause leaves a sender no choice, so a string with a bit more or less
+  holds no encoding of the type under BASIC-PER either.
+- **ENCODED BY** may name DER, BER, each variant of PER and OER, BASIC-XER, CXER, JER, or RFC 3641's
+  GSER. Under any other object identifier the octets stay as they are, and an encoder refuses to make
+  them from a value. A string that has ENCODED BY keeps the octets its sender gave it, whatever rule
+  the message is written in next.
+- **What nothing tells the type of stays octets**: an open type that no component is related to, or
+  one whose rows have several types or none, since an extensible set may have objects that the module
+  does not show, if no type constraint names a type either. The binary rules and BASIC-XER carry those
+  octets, and the other text rules refuse them by name.
+- **A string that is no encoding of what it should contain** is not refused by a decoder.
+  It gives it without a value beside it, and the checker reports it. JER and XER have the value
+  itself in their text, or the digits of a text of their own, and refuse any other.
+
+`admit.violations` holds a value to these constraints too, and is told the rule whose octets the
+value has in it (`rule`, DER's by default); a component that is left out is held to its relations at
+its DEFAULT. `generate.random_value` draws related components together, from one row, and
+gives open types as octets of the rule asked for (`octets`), or as `Contained` values.
+
+**A DEFAULT with an open type in it** is a value, and no rule's octets: its octets under each rule are
+that rule's. The generated C has a constant for each. Where nothing tells of which type the open type
+is, there are only the schema's octets for it, which are DER's: `020105` is 5 there, and 261 in OER and
+PER. The decoders of BER and DER give a component that was left out those octets. Those of the other
+rules, and the transcoder, leave it out of the value too. What a peer sent there by OER or PER is its
+own value, even if it is those very octets, and never the DEFAULT. The generated C refuses such a
+DEFAULT by name for COER, UPER and APER.
+
+The octets of a DEFAULT may hold a value of the very type that the component is in, with the component
+left out of that too: `T ::= SEQUENCE { v OCTET STRING (CONTAINING T) DEFAULT '3000'H }`. Filling it in
+would go on without an end, so on every rule a decoder leaves such a component out of the value, which
+says the same. CXER writes every DEFAULT out, and refuses the type's value by name. The checker reports
+an open type whose value has no end; a string has the octets it has, whatever they say.
+
+**What a canonical decoder compares.** A canonical rule sends no component at its DEFAULT, and sorts
+the elements of a SET OF by their encodings. A decoder asks both of the octets that arrived, not of
+the value it read encoded once more. A component of a later version, which differs from its DEFAULT
+only in an addition that this version does not know, is therefore read and not refused, in the
+generated C and in CANONICAL-JER too. An element of a SET OF is placed by the encoding
+that it has by itself, which begins at an octet boundary (X.691 11.1, 22.1). Aligned PER can pad an
+element otherwise where it stands in a message, so on no rail are the bits compared as they stand
+there.
+
+**Named bits of another version.** A canonical rule has one encoding for a value, and its decoder takes no
+other. There is one exception, and only between versions of a type. CANONICAL-PER sends named bits in the
+fewest that the SIZE allows (X.691 §16.3), and the additions behind a marker in that SIZE differ from version
+to version (X.680 §7). So a decoder takes each number of bits that some version sends. The value has the bits
+that came, and is written again in the fewest that this version has. With `SIZE (4, ..., 1 | 2)` the value
+`{a}` may come in four bits, in two and in one, and is written in four. Three bits are refused: the sender
+of a size that is not ours has our additions too, and would have sent one. No other canonical rule needs
+this. OER and JER see no SIZE with a marker, DER and CXER have no 0 bits at the end, and so each version of a
+type writes a value as the others do.
+
+**In the generated C** an open type is resolved by INTEGER components beside it, mandatory or
+OPTIONAL ones of the extension root. One that any other component tells, or a type constraint, is
+there as its octets. A
+DEFAULT is refused by name if an open type in it is told by a component outside of it. A string with a
+contents constraint is there as the string it is: the caller makes what is in it, and reads it, with the
+codec of the type that it contains. For a root that a BIT STRING contains, in what a table has for an
+open type too, UPER has `encode_bits` and `decode_bits`, which give and take a number of bits.
+
+An encoder takes the elements of a SET OF in any order, and allocates nothing to sort them. COER's and
+PER's write a message in one pass if every set in it is given in the canonical order, as a decoder
+gives it. If one is not, they write the message a second time and sort. So no element is encoded more
+than twice, however deep the sets stand in one another, and the sort of n elements takes no more than
+n log n comparisons. The second pass needs room in the output buffer behind what it writes: sixteen
+octets for each element of a set while that set is written, and the set's encoding once more. Without
+it the answer is `E_SPACE`. A set to be sorted whose encoding has 2^32 - 1 bits or more is refused with
+`E_LIMIT`. DER's encoder sorts within its output and needs no more room than the encoding.
+
+Imports are resolved by the module's object identifier first and then by its name. No two lists of one
+module have the same identifier, nor has one the module's own (§13.16 e). Of two modules at hand with one
+identifier, as where two documents print the same module, the one is meant that the list names, then the
+one in the source where a name is sought first. An identifier may be a value reference, or begin with one
+(§13.9): what it stands for is followed before the modules are linked, over 64 definitions and lists of
+IMPORTS and 128 arcs at the most. Any other, as `{ 1 3 n }`, and one that is longer, is read when the module
+is, and refused where it is of another module than the one that the name has led to (§13.11). Such a
+reference is of type OBJECT IDENTIFIER, and is taken from no module that one identifies (§13.9 b).
+
+A module without an IMPORTS clause takes from the modules that its external references name, `Lib.Type`
+(§13.17). Three spellings real modules use are read although X.680 asks for more: an identifier left out of the
+`SymbolsFromModule` (§13.12; 3GPP's S1AP), a listed symbol its module does not have, refused only
+where it is used (RFC 5911), and a symbol no list names that exactly one imported module assigns
+(RFC 6960).
+
+A module read without one that it takes from (`compile_module` alone, `corpus.census(…, absent=True)`,
+`BCIR_AL_ABSENT`) is refused only where a type needs what is missing, and is told the name and the module
+that is not there, be it named in IMPORTS or by a module at hand that passes the name on. A class, an
+object, a value or an encoding instruction that no type uses is passed over, and so is a name in capitals
+that leads there, by whatever other names, for nothing at hand says whether it is a class's or a type's.
+Nor does anything say whether braces after such a name in an object are actual parameters (§9.2); an
+object that cannot be read otherwise needs what is missing. A name that a module at hand does not have is
+another matter: it is refused as one that this module does not offer, whether a type needs it or not.
 
 ### 17.4 X.692 ECN — all three parts
 
 ECN is where an encoding stops being a fixed rule and becomes a **specification with its own
-digest**. All three parts are built: the class/object/object-set model with EDM/ELM and the
-seven built-in BER/PER sets (`ecn.py`); the user-defined half — bit-level encoding spaces,
-justification, `#PAD`, stated transmission order, clause 24's nineteen `#TRANSFORM`s and
-`#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an
-`ENCODING-DEFINITIONS` module (`ecn_syntax.py`), so a specification can be hashed rather
-than assembled in Python.
+digest**. Two rails have it.
+
+**The codec** is made of the text of X.692 (02/2021) clause by clause, and writes and reads values.
+
+- **What is read.** `ecn_notation.py` reads an encoding definition module or the encoding link module, with what
+  Annexes A to C change in X.680, X.681 and X.683, writes the one canonical text of it, and digests that.
+  `ecn_defined.py` has the defined syntax of clauses 20 to 25, `ecn_generated.py` the structures that ASN.1 types and
+  renames clauses generate (§11, §15), and `ecn_spec.link` what every name stands for. Each assignment is checked,
+  used or not.
+- **What is decided once.** `ecn_plan.Planner` follows the application point (§13.2.10) from a type to the object that
+  encodes each place, and makes a graph of operations. What the specification alone decides is decided there, and
+  refused there: a class that no object encodes, handles that are not told apart, a condition that nothing meets.
+- **What is encoded.** The spaces, pointers, paddings, justifications, determinants, handles, orders and reversals of
+  clauses 21 to 23, `#OUTER` (§25), a structure in the place of another (§22.1), the options that an object leaves to
+  the encoder (§17.7), the mappings of values (§17.4, §19; `ecn_mappings.py`), clause 24's nineteen transforms both ways
+  (`ecn_transforms.py`), and the seven built-in sets (§18.2; `ecn_builtin.py`), CER among them. PER's constructors
+  stand around parts that other objects encode. BER, CER and DER do not, for a length goes before all that is in them.
+- **What a value is.** What the rules of text have (§17.2): the value of an open type, and of a string with a contents
+  constraint, is its octets of BER, read by the type that a table or a type constraint tells. Each way in which it is
+  told may have an encoding of its own (§13.2.10.2). A part that a later version added is a `schema.Later` (§17.3) in
+  the sets of PER, DER and CER.
+- **What it costs.** Time in proportion to the encoding, and no size, count or pointer is believed beyond the last bit.
+  What takes no bits is counted for the whole message, and 64 structures stand within one another, as on every rail.
+  An encoder looks at 4,096 places at the most for an element that a pointer leads to, and at as many numbers on either
+  side where a field cannot say the one that it is told. A field that says how many units an encoder's option is to
+  have gets 2^24 bits at the most.
+- **In C.** `cgen_ecn_codec.py` writes the plan of a specification as constant tables, and `runtime/c/bcir_ecn_codec.c`
+  encodes and decodes by them, with the oracle's octets, values and refusals (`bcir/tests/test_cgen_ecn_codec.py`).
+  The runtime is freestanding, allocates nothing and does not call itself: what is at work stands in scratch memory
+  that the caller gives, and too little of it is an answer of its own. How much a specification needs is not told
+  ahead of a call. Two boundaries are the runtime's: a number has
+  64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
+  most. The generator refuses by name what it does not write as tables: the options of an encoder (§17.7), a random
+  order (§22.10.4), open types (§23.10), every built-in set but PER-BASIC-UNALIGNED (§18.2), contents by the rules
+  after `ENCODED BY` (§22.11.2.2), and of PER-BASIC-UNALIGNED what has an extension marker or named bits, and the
+  types whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
+- **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
+  Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
+  in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
+  or not and has no handle (§22.10.4), of a structure in the place of a tag (§22.1.3), and of a checksum in reversed bits.
+
+Where the text leaves something open or says two things, the module that has the choice says which reading it has, in
+the words before its code.
+
+**The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
+user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
+transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
+(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) and R25 stand on
+it, and it stays until they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
+for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
 built and is refused where a clause forbids the way it was written — which is the useful
@@ -1406,6 +2190,14 @@ order and reserved bits are properties of an encoding *structure*. `EncodeNode` 
 for neither, and adding them would make a node's meaning depend on which candidate read it.
 It is a third compilation with its own version counter and its own digest.
 
+The descriptor of a JER plan says all that it takes to read a text of its type and to write the canonical one:
+the names as they are in the text, the kinds of JSON value, sizes, DEFAULTs, what a string contains, the order of
+an array, and where a later version's members may stand. A peer that has its octets and nothing else answers as
+the oracle does (`bcir/tests/test_asn1_jer_peer.py`). What no table can say is refused when the plan is compiled: an
+open type, whose type a value beside it tells, and with it EXTERNAL and INSTANCE OF. The C reader
+(`bcir_jer.c`) knows the grammar of JSON and the limits, and no type; whether a document is one of a type, and the
+canonical one, is the oracle's to say.
+
 ### 17.6 Encoding selection, and the two-truth boundary
 
 `K_BCIR` may select encoding rules the way it selects a lane width, governed by three laws
@@ -1422,6 +2214,28 @@ cost table names measurements rather than a string. On this host both of the sel
 are answered, and the two axes disagree — COER wins encode while CANONICAL-PER-ALIGNED wins
 schema-directed decode. A single-row table would have hidden that, which is the reason there
 are two.
+
+Where a rule belongs in a system is the same law one level up (`placement.py`). A boundary names the
+properties that it requires of an encoding: one encoding for a value, whole octets for every field, a fixed
+size, a bound, a reader that needs no schema, text. A rule that lacks one is no candidate at that boundary.
+Among the rules that are left the fewest octets decide, and a verdict says how far it reaches: the
+requirements alone decided, or the layout report proves it for every value, or it took the values of a tape.
+Times decide nothing there. The record is [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md),
+which `tools/asn1/placement.py --check` holds to the code. It places ECN where the octets are given from
+outside, COER on fixed records and control records, UPER on numbers in bulk that are stored or sent, DER on
+what is signed or named by a digest, canonical JER on what a person writes, and no rule on words that a loop
+reads in the order of its host.
+
+Where every encoding of a type has the same places, a field is read where it lies (`views.py`): a record
+under COER, an array of a fixed size under UPER or COER. `views.view` writes one header of `static inline`
+functions over `<stddef.h>` and `<stdint.h>`. Its `check` accepts exactly the octets that the decoder accepts,
+and after it a getter is a load. The extents are the layout report's, and what has no fixed place is refused
+by name.
+
+A certificate is for one schema. Its `schema_digest` is the type's identity
+(`identity.schema_identity`): the same for two types exactly if they are one (§17.3) and their
+modules give them the same encoding instructions. What a type is called, the order of a module's
+assignments, and where a type that leads back to itself is entered say nothing in it.
 
 ### 17.7 The C twins' contract
 

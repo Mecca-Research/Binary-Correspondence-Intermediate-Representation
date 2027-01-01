@@ -280,7 +280,7 @@ def test_every_r25_law_has_a_fixture_that_trips_it():
         ("23.7.2.7", "applies the INT-TO-INT transform"),
         ("21.11.5", "requires a Comparison"),
         ("21.11.5", "does not admit a Comparison or a comparator"),
-        ("22.9.1.6", "a set of integer values"),
+        ("22.9.1.6", "repeats a handle position"),
         ("22.9.1.9", "encoding object of the #TAG class"),
         ("22.9.2.1", "different bit positions"),
         ("22.9.2.3", "requires one pre-alignment unit per handle"),

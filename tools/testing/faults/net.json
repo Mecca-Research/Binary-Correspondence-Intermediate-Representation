@@ -1,0 +1,697 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_net:test_capture_files_are_read_within_their_bounds",
+  "bcir.tests.test_net:test_ci_runs_the_capture_gate",
+  "bcir.tests.test_net:test_dns_names_compress_and_every_pointer_moves_backwards",
+  "bcir.tests.test_net:test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+  "bcir.tests.test_net:test_every_header_is_written_and_read_back_with_its_checksum",
+  "bcir.tests.test_net:test_the_readers_refuse_what_contradicts_the_packet",
+  "bcir.tests.test_net:test_a_layer_that_contradicts_itself_is_not_written",
+  "bcir.tests.test_net:test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+  "bcir.tests.test_net:test_each_ecn_module_is_the_header_that_its_rfc_draws",
+  "bcir.tests.test_net:test_a_refusal_of_a_header_names_the_field"
+ ],
+ "faults": [
+  {
+   "label": "NT-1 more VLAN tags than the bound",
+   "old": "        if len(vlans) == MAX_VLAN_TAGS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-2 a VLAN tag past the frame",
+   "old": "        if len(data) < at + 4:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-3 an IEEE 802.3 length read as an EtherType",
+   "old": "    if kind < 0x0600:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-4 IPv4 of another version",
+   "old": "    if version != 4:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-5 an IPv4 header under five words",
+   "old": "    if ihl < 5:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-6 a total length under the header",
+   "old": "    if total < ihl * 4:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-7 a total length past the packet",
+   "old": "    if total > len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-8 a wrong IPv4 checksum read strictly",
+   "old": "    if strict and not ok:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-9 IPv6 of another version",
+   "old": "    if data[0] >> 4 != 6:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-10 a jumbogram read",
+   "old": "    if length == 0 and data[6] == 0:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-11 an IPv6 payload past the packet",
+   "old": "    if 40 + length > len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-12 extension headers without a bound",
+   "old": "        if len(exts) == MAX_EXTENSION_HEADERS:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-13 an extension header past the payload",
+   "old": "        if len(body) < at + size:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-14 a first fragment's UDP length under the fragment",
+   "old": "        if length < len(data):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-15 a UDP length past the payload",
+   "old": "    elif length > len(data):\n",
+   "new": "    elif False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-16 a UDP length under the payload",
+   "old": "    elif length != len(data):\n",
+   "new": "    elif False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-17 a zero UDP checksum over IPv6 taken as none",
+   "old": "        ok = None if isinstance(ip, IPv4) else False\n",
+   "new": "        ok = None\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-18 a first fragment's checksum checked",
+   "old": "    if _fragmentary(ip):\n        ok = None\n    elif value == 0:",
+   "new": "    if False:\n        ok = None\n    elif value == 0:",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-19 a TCP data offset under five words",
+   "old": "    if offset < 5:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-20 a TCP data offset past the segment",
+   "old": "    if offset * 4 > len(data):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-21 a TCP option past the options",
+   "old": "        if at + 2 > len(options) or options[at + 1] < 2 or at + options[at + 1] > len(options):\n",
+   "new": "        if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-22 a TCP option of length 1",
+   "old": "options[at + 1] < 2 or at + options[at + 1] > len(options):\n",
+   "new": "at + options[at + 1] > len(options):\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-23 an ICMP message under four octets",
+   "old": "    if len(data) < 4:\n        raise PacketError(\"truncated\", layer",
+   "new": "    if False:\n        raise PacketError(\"truncated\", layer",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-24 a later fragment's upper layer read",
+   "old": "    if isinstance(ip, IPv4) and ip.frag_offset != 0:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_readers_refuse_what_contradicts_the_packet",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-25 the IPv4 pseudo-header without its protocol",
+   "old": "bytes([0, protocol]) + len(segment).to_bytes(2, \"big\")",
+   "new": "bytes([0, 0]) + len(segment).to_bytes(2, \"big\")",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-26 the IPv6 pseudo-header without its next header",
+   "old": "len(segment).to_bytes(4, \"big\") + bytes([0, 0, 0, protocol])",
+   "new": "len(segment).to_bytes(4, \"big\") + bytes([0, 0, 0, 0])",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-27 the IPv6 pseudo-header left on the segment",
+   "old": "    return 12 if isinstance(ip, IPv4) else 40\n",
+   "new": "    return 12\n",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-28 a computed UDP checksum of zero sent as zero",
+   "old": "        if out[6:8] == b\"\\x00\\x00\":\n",
+   "new": "        if False:\n",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-29 an uncheckable checksum recomputed",
+   "old": "        if self.checksum_ok is None:\n            # none was computed",
+   "new": "        if False:\n            # none was computed",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-30 a VLAN tag's TPID written twice",
+   "old": "            _uint16(\"ethernet\", \"a tag\", part) for part in (*self._tags(), self.ether_type)\n",
+   "new": "            _uint16(\"ethernet\", \"a tag\", part) for part in (*self._tags()[:1], *self._tags(), self.ether_type)\n",
+   "expects": "test_every_header_is_written_and_read_back_with_its_checksum",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "ND-1 a forward or self pointer followed",
+   "old": "            if target >= run_start or jumps >= MAX_POINTERS:\n",
+   "new": "            if jumps >= MAX_POINTERS:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-2 a chain of pointers without a bound",
+   "old": "            if target >= run_start or jumps >= MAX_POINTERS:\n",
+   "new": "            if target >= run_start:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-3 an extended label type read",
+   "old": "        if kind:\n            raise DnsError(\"label-type\"",
+   "new": "        if False:\n            raise DnsError(\"label-type\"",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-4 a name past 255 octets read",
+   "old": "        if size > MAX_NAME:\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-5 a pointer cut by the message's end",
+   "old": "            if at + 1 >= len(message):\n",
+   "new": "            if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-6 a label past 63 octets written",
+   "old": "        if len(label) > MAX_LABEL:\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-7 a name past 255 octets written",
+   "old": "    if len(n.wire()) > MAX_NAME:\n",
+   "new": "    if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-8 names written without compression",
+   "old": "            if compress and self.compress and suffix in self.offsets:\n",
+   "new": "            if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-9 a name compressed in RDATA RFC 3597 forbids",
+   "old": "                    self.name(value, r.rtype in COMPRESSIBLE)\n",
+   "new": "                    self.name(value, True)\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-10 names compared with their case",
+   "old": "        return tuple(label.lower() for label in self.labels)\n",
+   "new": "        return self.labels\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-11 a special character unescaped",
+   "old": "                if ch in '.\\\\\"();@$ ':\n",
+   "new": "                if False:\n",
+   "expects": "test_dns_names_compress_and_every_pointer_moves_backwards",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-12 an A record of another length",
+   "old": "        if length != 4:\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-13 an AAAA record of another length",
+   "old": "        if length != 16:\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-14 a TXT string past its RDATA",
+   "old": "            if i + 1 + n > length:\n",
+   "new": "            if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-15 a TXT record with no string",
+   "old": "        if not strings:\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-16 an RDATA field past its RDATA",
+   "old": "            if i + size > end:\n",
+   "new": "            if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-17 octets after a record's fields",
+   "old": "    if i != end:\n",
+   "new": "    if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-18 octets after the last record",
+   "old": "    if at != len(message):\n",
+   "new": "    if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-19 an OPT record twice or off the root",
+   "old": "    if len(opts) > 1 or any(r.name.labels for r in opts):\n",
+   "new": "    if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-20 an OPT record outside the additional section",
+   "old": "    if any(r.rtype == OPT for section in (answers, authority) for r in section):\n",
+   "new": "    if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-22 a partial TCP message read",
+   "old": "        if at + 2 + size > len(stream):\n",
+   "new": "        if False:\n",
+   "expects": "test_dns_records_read_their_rdata_and_refuse_what_does_not_fit",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "NP-1 a pcap record past the file",
+   "old": "        if caplen > MAX_RECORD or at + 16 + caplen > len(data):\n",
+   "new": "        if caplen > MAX_RECORD:\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-2 a pcap record past the bound",
+   "old": "        if caplen > MAX_RECORD or at + 16 + caplen > len(data):\n",
+   "new": "        if at + 16 + caplen > len(data):\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-4 a pcapng block not a multiple of four",
+   "old": "        if size < 12 or size % 4 or size > MAX_RECORD + 64 or at + size > len(data):\n",
+   "new": "        if size < 12 or size > MAX_RECORD + 64 or at + size > len(data):\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-5 a pcapng block whose two lengths differ",
+   "old": "        if _uint(data, at + size - 4, 4, little) != size:\n",
+   "new": "        if False:\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-6 a section without its byte-order magic",
+   "old": "                raise CaptureError(\"a section header without its byte-order magic\")\n",
+   "new": "                pass\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-7 a packet on no interface",
+   "old": "            if iface >= len(links) or 20 + caplen > len(body):\n",
+   "new": "            if 20 + caplen > len(body):\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-8 a packet past its block",
+   "old": "            if iface >= len(links) or 20 + caplen > len(body):\n",
+   "new": "            if iface >= len(links):\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-9 a simple packet before any interface",
+   "old": "            if not links or len(body) < 4:\n",
+   "new": "            if len(body) < 4:\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NP-10 an interface description under 8 octets",
+   "old": "            if len(body) < 8:\n",
+   "new": "            if False:\n",
+   "expects": "test_capture_files_are_read_within_their_bounds",
+   "path": "bcir/net/pcap.py"
+  },
+  {
+   "label": "NT-32 a number past its field ends in ASN.1's refusal",
+   "old": "    except Asn1Error as exc:  # no number, or one that its field has no room for\n",
+   "new": "    except KeyError as exc:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-33 a layer's octets need be none",
+   "old": "    if not isinstance(given, (bytes, bytearray, memoryview)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-34 an address of any size is written",
+   "old": "    if size is not None and len(given) != size:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-35 a kept checksum need be no number",
+   "old": "    if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given <= 0xFFFF:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-36 a length that contradicts a layer is written",
+   "old": "    if given != there:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-37 a checksum covers the addresses of no packet",
+   "old": "    if not isinstance(ip, (IPv4, IPv6)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-38 an EtherType that is a length or a tag is written",
+   "old": "        if self.ether_type in (ETH_VLAN, ETH_QINQ, *range(0x0600)):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-39 a VLAN tag of another type is written",
+   "old": "                or tag[0] not in (ETH_VLAN, ETH_QINQ)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-40 any number of VLAN tags is written",
+   "old": "        if len(out) > 2 * MAX_VLAN_TAGS:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-41 an IPv4 header of another version is written",
+   "old": "        if self.version != 4:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-42 an IPv4 header length is not held to its options",
+   "old": "        _agree(\"ipv4\", \"a header length in words\", self.ihl, 5 + len(options) / 4)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-43 an IPv4 total length is not held",
+   "old": "        _agree(\"ipv4\", \"a total length\", self.total_length, len(header) + len(body))\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-44 an IPv6 payload length is not held",
+   "old": "        _agree(\"ipv6\", \"a payload length\", self.payload_length, len(rest))\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-45 an extension header that no header names is written",
+   "old": "            if kind != named or len(octets) < 8",
+   "new": "            if len(octets) < 8",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-46 an extension header of no whole size is written",
+   "old": " or len(octets) < 8 or _extension_size(kind, octets) != len(octets):\n",
+   "new": ":\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-47 the layer above need not be the one named",
+   "old": "        if named != self.upper:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-48 a datagram's length is not held",
+   "old": "            _agree(\"udp\", \"a length\", self.length, there)  # a first fragment's is the datagram's\n",
+   "new": "            pass\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-49 a first fragment's length may be under what it carries",
+   "old": "self.length > there):\n",
+   "new": "self.length):\n",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "NT-50 a TCP data offset is not held to its options",
+   "old": "        _agree(\"tcp\", \"a data offset in words\", self.data_offset, 5 + len(options) / 4)\n",
+   "new": "",
+   "expects": "test_a_layer_that_contradicts_itself_is_not_written",
+   "path": "bcir/net/packets.py"
+  },
+  {
+   "label": "ND-27 a name need be no name",
+   "old": "    if not isinstance(n, Name) or not isinstance(n.labels, (tuple, list)):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-28 a label need be no octets",
+   "old": "        if not isinstance(label, (bytes, bytearray)):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-29 a DNS number need be none",
+   "old": "    if not isinstance(given, int) or isinstance(given, bool) or not 0 <= given < 1 << 8 * size:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-30 a section holds what is no record",
+   "old": " or not all(isinstance(x, holds) for x in given):\n",
+   "new": ":\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-31 RDATA need be no octets",
+   "old": "            if not isinstance(r.rdata, (bytes, bytearray)):\n",
+   "new": "            if False:\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-32 RDATA that does not fit its type is written",
+   "old": "            rdata, fields = _rdata(bytes(r.rdata), 0, r.rtype, len(r.rdata))\n",
+   "new": "            rdata, fields = r.rdata, _rdata(b'\\0\\5\\0', 0, MX, 3)[1]\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-33 a record of more fields than its type has is written",
+   "old": "        elif not isinstance(fields, (tuple, list)) or len(fields) != len(layout):\n",
+   "new": "        elif not isinstance(fields, (tuple, list)):\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "ND-34 an OPT record is written anywhere",
+   "old": "    _hold_opt(*sections)\n    return bytes(w.out)\n",
+   "new": "    return bytes(w.out)\n",
+   "expects": "test_a_dns_message_that_its_reader_would_refuse_is_not_written",
+   "path": "bcir/net/dns.py"
+  },
+  {
+   "label": "NT-51 an Ethernet frame's addresses the other way round",
+   "old": "  dst #OCTETS (SIZE (6)),\n  src #OCTETS (SIZE (6)),\n",
+   "new": "  src #OCTETS (SIZE (6)),\n  dst #OCTETS (SIZE (6)),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-Ethernet.ecn"
+  },
+  {
+   "label": "NT-52 IPv4's flags with four bits, its fragment offset with twelve",
+   "old": "flags #INT (0..7), fragOffset #INT (0..8191)",
+   "new": "flags #INT (0..15), fragOffset #INT (0..4095)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv4.ecn"
+  },
+  {
+   "label": "NT-53 ECN's two bits before the DSCP",
+   "old": "dscp #INT (0..63), ecn #INT (0..3)",
+   "new": "ecn #INT (0..3), dscp #INT (0..63)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv4.ecn"
+  },
+  {
+   "label": "NT-54 IPv6's flow label before its traffic class",
+   "old": "trafficClass #INT (0..255), flowLabel #INT (0..1048575)",
+   "new": "flowLabel #INT (0..1048575), trafficClass #INT (0..255)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-IPv6.ecn"
+  },
+  {
+   "label": "NT-55 a pseudo-header's length behind its next header, which no checksum shows",
+   "old": "  upperLength #INT (0..4294967295),\n  zero #INT (0..16777215), nextHeader #INT (0..255),\n",
+   "new": "  zero #INT (0..16777215), nextHeader #INT (0..255),\n  upperLength #INT (0..4294967295),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-UDP6.ecn"
+  },
+  {
+   "label": "NT-56 TCP's reserved bits before its data offset",
+   "old": "dataOffset #INT (0..15), reserved #INT (0..15)",
+   "new": "reserved #INT (0..15), dataOffset #INT (0..15)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-TCP4.ecn"
+  },
+  {
+   "label": "NT-57 TCP's acknowledgment before its sequence number",
+   "old": "  seq #INT (0..4294967295),\n  ack #INT (0..4294967295),\n",
+   "new": "  ack #INT (0..4294967295),\n  seq #INT (0..4294967295),\n",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-TCP6.ecn"
+  },
+  {
+   "label": "NT-58 ICMP's code before its type",
+   "old": "type #INT (0..255), code #INT (0..255)",
+   "new": "code #INT (0..255), type #INT (0..255)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-ICMP.ecn"
+  },
+  {
+   "label": "NT-59 ICMPv6's next header before the zeros of its pseudo-header",
+   "old": "zero #INT (0..16777215), nextHeader #INT (0..255)",
+   "new": "nextHeader #INT (0..255), zero #INT (0..16777215)",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-ICMPv6.ecn"
+  },
+  {
+   "label": "NT-60 a UDP checksum that covers nothing behind it",
+   "old": "{ ALGORITHM internet-checksum }",
+   "new": "{ ALGORITHM internet-checksum COVERS preceding }",
+   "expects": "test_each_ecn_module_is_the_header_that_its_rfc_draws",
+   "path": "bcir/net/ecn/BCIR-UDP4.ecn"
+  }
+ ]
+}

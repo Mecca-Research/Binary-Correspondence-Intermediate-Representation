@@ -1,0 +1,631 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_look_ups:test_the_items_of_an_enumeration_are_gone_through_once",
+  "bcir.tests.test_asn1_x681:test_a_field_an_object_leaves_out_has_its_default_there",
+  "bcir.tests.test_asn1_look_ups:test_the_uses_of_a_type_in_a_module_are_told_of_its_parts_together",
+  "bcir.tests.test_asn1_look_ups:test_a_union_permits_what_one_of_its_parts_does",
+  "bcir.tests.test_asn1_look_ups:test_a_character_is_admitted_where_one_of_the_parts_has_it",
+  "bcir.tests.test_asn1_look_ups:test_the_integers_of_an_intersection_are_those_in_all_of_its_parts",
+  "bcir.tests.test_asn1_x680_values:test_each_value_has_the_verdict_of_its_clause",
+  "bcir.tests.test_asn1_constraints:test_the_alphabet_of_a_type_is_of_its_own_characters",
+  "bcir.tests.test_asn1_look_ups:test_members_are_told_apart_where_no_two_of_them_show_one_tag",
+  "bcir.tests.test_asn1_look_ups:test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+  "bcir.tests.test_asn1_look_ups:test_a_set_of_is_in_the_order_of_its_elements_padded_to_one_length",
+  "bcir.tests.test_asn1_look_ups:test_a_set_of_many_short_elements_beside_a_long_one_takes_memory_for_their_sum",
+  "bcir.tests.test_asn1_look_ups:test_a_tree_is_put_in_order_in_memory_for_the_sum_of_its_elements_too",
+  "bcir.tests.test_asn1_look_ups:test_what_can_come_after_a_group_is_what_follows_in_some_way_of_writing_the_syntax",
+  "bcir.tests.test_asn1_look_ups:test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+  "bcir.tests.test_asn1_x681:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_expansion:test_the_inventory_says_what_types_share_once",
+  "bcir.tests.test_asn1_x683:test_each_rule_gives_its_verdict",
+  "bcir.tests.test_asn1_recursion:test_a_type_leads_back_to_itself_only_through_a_reference",
+  "bcir.tests.test_asn1_x682:test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others"
+ ],
+ "faults": [
+  {
+   "label": "LU-1 the last of two components of one name",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            items.setdefault(item.name, item)\n",
+   "new": "            items[item.name] = item\n"
+  },
+  {
+   "label": "LU-2 two enumerations compared again for each use",
+   "expects": "test_the_items_of_an_enumeration_are_gone_through_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        alike.add(itself)\n",
+   "new": ""
+  },
+  {
+   "label": "LU-3 an enumeration's numbers gathered for each constraint",
+   "expects": "test_the_items_of_an_enumeration_are_gone_through_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        items = kind.told(\"numbers\", lambda: frozenset(kind.named().values()))\n",
+   "new": "        items = frozenset(kind.named().values())\n"
+  },
+  {
+   "label": "LU-4 an enumeration's additions gathered for each constraint",
+   "expects": "test_the_items_of_an_enumeration_are_gone_through_once",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        numbers = kind.told(\"additions\", lambda: frozenset(n for _, n in kind.enum_extension))\n",
+   "new": "        numbers = frozenset(n for _, n in kind.enum_extension)\n"
+  },
+  {
+   "label": "LU-5 a column of a linked object that it does not have",
+   "expects": "test_a_field_an_object_leaves_out_has_its_default_there",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                {\n                    name: (obj.row[name], *(each.get(name) for each in said))\n                    for name in names\n                    if name in obj.row\n                }\n",
+   "new": "                {\n                    name: (obj.row.get(name), *(each.get(name) for each in said))\n                    for name in names\n                }\n"
+  },
+  {
+   "label": "LU-6 a type under a tag made anew, its alternatives held to have distinct tags again",
+   "expects": "test_the_uses_of_a_type_in_a_module_are_told_of_its_parts_together",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return derived(built, tags=tags)\n",
+   "new": "        return replace(built, tags=tags)\n"
+  },
+  {
+   "label": "LU-7 a type under a constraint made anew, its alternatives held to have distinct tags again",
+   "expects": "test_the_uses_of_a_type_in_a_module_are_told_of_its_parts_together",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            return derived(built, constraint=combined)\n",
+   "new": "            return replace(built, constraint=combined)\n"
+  },
+  {
+   "label": "LU-8 a size below zero taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return next((size for size in written(constraint.inner) if size < 0), None)\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "LU-9 the size of the elements of a list held where the list is",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, (WithComponent, WithComponents)):\n        return None\n    found = (size_below_zero",
+   "new": "    found = (size_below_zero"
+  },
+  {
+   "label": "LU-10 the last size below zero said",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    found = (size_below_zero(part) for part in parts_of(constraint))\n",
+   "new": "    found = (size_below_zero(part) for part in reversed(parts_of(constraint)))\n"
+  },
+  {
+   "label": "LU-11 a contained subtype as a SIZE has the sizes below zero",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return any(end is not None and end < 0 for run in held for end in run)\n",
+   "new": "    return False\n"
+  },
+  {
+   "label": "LU-12 the greatest end of a contained subtype alone looked at",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return any(end is not None and end < 0 for run in held for end in run)\n",
+   "new": "    return any(run[1] is not None and run[1] < 0 for run in held)\n"
+  },
+  {
+   "label": "LU-13 a value of a union looked up among those of its own parts alone",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            if isinstance(part, Union):\n                waiting.extend(reversed(part.parts))\n            elif isinstance(part, FromObjects) and",
+   "new": "            if isinstance(part, Union):\n                self._listed.update(one.value for one in part.parts if isinstance(one, SingleValue))\n            elif isinstance(part, FromObjects) and"
+  },
+  {
+   "label": "LU-14 an extensible part of a union permits what its root does",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            elif isinstance(part, (Extensible, FromObjects)):\n                self._every = True",
+   "new": "            elif isinstance(part, Extensible):\n                waiting.append(part.root)\n            elif isinstance(part, FromObjects):\n                self._every = True"
+  },
+  {
+   "label": "LU-15 a value with parts in a union never found",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "                self._unlisted.append(part)\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "LU-16 a REAL looked up as the number Python has it for",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            found = real_key(value) in self._reals or value in self._plain\n",
+   "new": "            found = value in self._listed\n"
+  },
+  {
+   "label": "LU-17 an INTEGER no value of a REAL's constraint that names it",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            found = real_key(value) in self._reals or value in self._plain\n",
+   "new": "            found = real_key(value) in self._reals\n"
+  },
+  {
+   "label": "LU-18 a BOOLEAN looked up among the ranges of integers",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            if not found and isinstance(value, int) and not isinstance(value, bool):\n",
+   "new": "            if not found and isinstance(value, int):\n"
+  },
+  {
+   "label": "LU-19 a range of every value one of the integers alone",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        self._every = self._every or ValueRange() in self._ranges\n",
+   "new": ""
+  },
+  {
+   "label": "LU-20 ranges that meet not made one",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if highs and low <= highs[-1]:\n            highs[-1] = max(highs[-1], high)\n        else:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "LU-21 the last of two ranges that meet ends the one they make",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            highs[-1] = max(highs[-1], high)\n",
+   "new": "            highs[-1] = high\n"
+  },
+  {
+   "label": "LU-22 the lower end of a range outside it",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    lows, highs = spans\n    at = bisect_right(lows, place)\n    return at > 0 and place <= highs[at - 1]\n",
+   "new": "    lows, highs = spans\n    at = bisect_right(lows, place)\n    return at > 0 and lows[at - 1] < place <= highs[at - 1]\n"
+  },
+  {
+   "label": "LU-23 the upper end of a range outside it",
+   "expects": "test_a_union_permits_what_one_of_its_parts_does",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return at > 0 and place <= highs[at - 1]\n",
+   "new": "    return at > 0 and place < highs[at - 1]\n"
+  },
+  {
+   "label": "LU-24 the characters of an extension's additions none of a FROM's",
+   "expects": "test_a_character_is_admitted_where_one_of_the_parts_has_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "                waiting.extend(one for one in (part.additions, part.root) if one is not None)\n",
+   "new": "                waiting.append(part.root)\n"
+  },
+  {
+   "label": "LU-25 an open end of a range of characters among them",
+   "expects": "test_a_character_is_admitted_where_one_of_the_parts_has_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "                spans.append((ord(part.lower) + part.lower_open, ord(part.upper) - part.upper_open))\n",
+   "new": "                spans.append((ord(part.lower), ord(part.upper)))\n"
+  },
+  {
+   "label": "LU-26 a string's first character alone among those of a FROM",
+   "expects": "test_a_character_is_admitted_where_one_of_the_parts_has_it",
+   "path": "bcir/asn1/constraints.py",
+   "old": "                    spans.extend((ord(ch), ord(ch)) for ch in set(part.value))\n",
+   "new": "                    spans.extend((ord(ch), ord(ch)) for ch in part.value[:1])\n"
+  },
+  {
+   "label": "LU-27 a size of nothing one of a string with a character",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return any(most is None or most > 0 for _least, most in _integers(self.inner, False))\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "LU-28 half of an intersection's parts",
+   "expects": "test_the_integers_of_an_intersection_are_those_in_all_of_its_parts",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return _both(_all(sets[:half]), _all(sets[half:]))\n",
+   "new": "    return _all(sets[:half])\n"
+  },
+  {
+   "label": "LU-29 an intersection of nothing none",
+   "expects": "test_the_integers_of_an_intersection_are_those_in_all_of_its_parts",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return sets[0] if sets else EVERY\n",
+   "new": "        return sets[0] if sets else ()\n"
+  },
+  {
+   "label": "LU-30 an open end counted from the bounds of an encoding",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    held = _integers(root, False)\n    return _hull(held) if held else root.value_bounds()\n",
+   "new": "    return root.value_bounds()\n"
+  },
+  {
+   "label": "LU-31 an open end of a FROM the type's own whatever is before it",
+   "expects": "test_each_value_has_the_verdict_of_its_clause",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        if before:\n            return chr(before[0][0]), chr(before[-1][1])\n",
+   "new": ""
+  },
+  {
+   "label": "LU-32 a character of another type in an alphabet",
+   "expects": "test_the_alphabet_of_a_type_is_of_its_own_characters",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return None if letters is None else _spelled_out(_both(letters, type_characters(universal)))\n",
+   "new": "    return None if letters is None else _spelled_out(letters)\n"
+  },
+  {
+   "label": "LU-33 a tag two of three members have, told apart",
+   "expects": "test_members_are_told_apart_where_no_two_of_them_show_one_tag",
+   "path": "bcir/asn1/schema.py",
+   "old": "        seen.update(tags)\n    return True\n",
+   "new": "    return True\n"
+  },
+  {
+   "label": "LU-34 the widest member not held to the others",
+   "expects": "test_members_are_told_apart_where_no_two_of_them_show_one_tag",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if not (seen.isdisjoint(tags) and run[widest].each.isdisjoint(tags)):\n",
+   "new": "        if not seen.isdisjoint(tags):\n"
+  },
+  {
+   "label": "LU-35 a member of any tag told apart",
+   "expects": "test_members_are_told_apart_where_no_two_of_them_show_one_tag",
+   "path": "bcir/asn1/schema.py",
+   "old": "    seen: set = {_ANY}\n    if _ANY in run[widest].each:\n        return False\n",
+   "new": "    seen: set = set()\n"
+  },
+  {
+   "label": "LU-36 the widest member of any tag told apart",
+   "expects": "test_members_are_told_apart_where_no_two_of_them_show_one_tag",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if _ANY in run[widest].each:\n        return False\n",
+   "new": ""
+  },
+  {
+   "label": "LU-37 a type told of its parts for each use of it",
+   "expects": "test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if what not in known:\n            known[what] = tell()\n        return known[what]\n",
+   "new": "        return tell()\n"
+  },
+  {
+   "label": "LU-38 what was told of other parts kept",
+   "expects": "test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if known is None or any(one is not other for one, other in zip(known[0], made_of)):\n",
+   "new": "        if known is None:\n"
+  },
+  {
+   "label": "LU-39 a copy of a type told again of its parts",
+   "expects": "test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+   "path": "bcir/asn1/schema.py",
+   "old": "    made.__dict__[\"_told\"] = kind._known()\n",
+   "new": ""
+  },
+  {
+   "label": "LU-40 an enumeration's numbers gathered for each value",
+   "expects": "test_the_items_of_an_enumeration_are_gone_through_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if value in kind.told(\"root numbers\", lambda: frozenset(n for _name, n in kind.enumeration)):\n",
+   "new": "    if value in frozenset(n for _name, n in kind.enumeration):\n"
+  },
+  {
+   "label": "LU-41 an addition's number one of the root's",
+   "expects": "test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if value in kind.told(\"root numbers\", lambda: frozenset(n for _name, n in kind.enumeration)):\n",
+   "new": "    if value in kind.told(\"numbers\", lambda: frozenset(n for _name, n in kind.enum_items())):\n"
+  },
+  {
+   "label": "LU-42 an enumeration's indices by its identifiers",
+   "expects": "test_a_type_is_told_of_its_parts_once_and_again_when_they_are_others",
+   "path": "bcir/asn1/schema.py",
+   "old": "            ordered = sorted({number for _name, number in self.enumeration})\n",
+   "new": "            ordered = [number for _name, number in sorted(self.enumeration)]\n"
+  },
+  {
+   "label": "LU-43 an enumeration's indices worked out for each value",
+   "expects": "test_the_items_of_an_enumeration_are_gone_through_once",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return self.told(\"indices\", indices)\n",
+   "new": "        return indices()\n"
+  },
+  {
+   "label": "LU-44 the tags of a CHOICE under a tag those of its alternatives",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return kind.told(\"shown\", shown) if isinstance(kind, Choice) and not kind.tags else shown()\n",
+   "new": "    return kind.told(\"shown\", shown) if isinstance(kind, Choice) else shown()\n"
+  },
+  {
+   "label": "LU-45 the least of an addition's tags for the greatest",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return (min(ranked), max(ranked)) if ranked else None\n",
+   "new": "        return (min(ranked), min(ranked)) if ranked else None\n"
+  },
+  {
+   "label": "LU-46 a SET OF's elements in the order of their octets",
+   "expects": "test_a_set_of_is_in_the_order_of_its_elements_padded_to_one_length",
+   "path": "bcir/asn1/values.py",
+   "old": "    return bytes(octets).rstrip(b\"\\x00\")\n",
+   "new": "    return bytes(octets)\n"
+  },
+  {
+   "label": "LU-47 the zeros an element begins with left out",
+   "expects": "test_a_set_of_is_in_the_order_of_its_elements_padded_to_one_length",
+   "path": "bcir/asn1/values.py",
+   "old": "    return bytes(octets).rstrip(b\"\\x00\")\n",
+   "new": "    return bytes(octets).strip(b\"\\x00\")\n"
+  },
+  {
+   "label": "LU-48 two elements that are the same out of order",
+   "expects": "test_a_set_of_is_in_the_order_of_its_elements_padded_to_one_length",
+   "path": "bcir/asn1/values.py",
+   "old": "        if previous is not None and key < previous:\n",
+   "new": "        if previous is not None and key <= previous:\n"
+  },
+  {
+   "label": "LU-49 an element held to the first and not to the one before it",
+   "expects": "test_a_set_of_is_in_the_order_of_its_elements_padded_to_one_length",
+   "path": "bcir/asn1/values.py",
+   "old": "            return index\n        previous = key\n",
+   "new": "            return index\n        previous = previous or key\n"
+  },
+  {
+   "label": "LU-50 every element padded to the longest",
+   "expects": "test_a_set_of_many_short_elements_beside_a_long_one_takes_memory_for_their_sum",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return sorted(children, key=lambda c: set_of_key(encode_tlv(c)))\n",
+   "new": "    width = max(len(encode_tlv(c)) for c in children)\n    return sorted(children, key=lambda c: encode_tlv(c).ljust(width, b\"\\x00\"))\n"
+  },
+  {
+   "label": "LU-51 every element of a tree padded to the longest",
+   "expects": "test_a_tree_is_put_in_order_in_memory_for_the_sum_of_its_elements_too",
+   "path": "bcir/asn1/der.py",
+   "old": "        children = sorted(children, key=lambda c: set_of_key(encode_tlv(c)))\n",
+   "new": "        width = max((len(encode_tlv(c)) for c in children), default=0)\n        children = sorted(children, key=lambda c: encode_tlv(c).ljust(width, b\"\\x00\"))\n"
+  },
+  {
+   "label": "LU-52 every element padded to the longest in OER",
+   "expects": "test_a_set_of_many_short_elements_beside_a_long_one_takes_memory_for_their_sum",
+   "path": "bcir/asn1/oer.py",
+   "old": "            encoded.sort(key=set_of_key)\n",
+   "new": "            width = max((len(e) for e in encoded), default=0)\n            encoded.sort(key=lambda e: e.ljust(width, b\"\\x00\"))\n"
+  },
+  {
+   "label": "LU-53 every element padded to the longest in PER",
+   "expects": "test_a_set_of_many_short_elements_beside_a_long_one_takes_memory_for_their_sum",
+   "path": "bcir/asn1/per.py",
+   "old": "    encoded.sort(key=lambda entry: set_of_key(entry[0]))\n",
+   "new": "    width = max((len(raw) for raw, _one in encoded), default=0)\n    encoded.sort(key=lambda entry: entry[0].ljust(width, b\"\\x00\"))\n"
+  },
+  {
+   "label": "LU-54 what follows the syntax's last group can be any word",
+   "expects": "test_what_can_come_after_a_group_is_what_follows_in_some_way_of_writing_the_syntax",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "            place = place.around\n        return False\n",
+   "new": "            place = place.around\n        return True\n"
+  },
+  {
+   "label": "LU-55 what comes after a group is the next item alone",
+   "expects": "test_what_can_come_after_a_group_is_what_follows_in_some_way_of_writing_the_syntax",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "                if word in first(item)[0]:\n                    return True\n",
+   "new": "                return word in first(item)[0]\n"
+  },
+  {
+   "label": "LU-56 what comes after a group's list not what comes after the group",
+   "expects": "test_what_can_come_after_a_group_is_what_follows_in_some_way_of_writing_the_syntax",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "            place = place.around\n        return False\n",
+   "new": "            break\n        return False\n"
+  },
+  {
+   "label": "LU-57 the group itself among what comes after it",
+   "expects": "test_what_can_come_after_a_group_is_what_follows_in_some_way_of_writing_the_syntax",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "            for at in range(place.index + 1, len(place.items)):\n",
+   "new": "            for at in range(place.index, len(place.items)):\n"
+  },
+  {
+   "label": "LU-58 the words that come after a list not those after its groups",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        return word in self._words or (self._around is not None and self._around.has(word))\n",
+   "new": "        return word in self._words\n"
+  },
+  {
+   "label": "LU-59 the fields that come after a list not those after its groups",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        return None if self._around is None else self._around.field(kinds)\n",
+   "new": "        return None\n"
+  },
+  {
+   "label": "LU-60 the last field that can come said",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "            return min(found)[1]\n",
+   "new": "            return max(found)[1]\n"
+  },
+  {
+   "label": "LU-61 what an item that is always there comes before still to come",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "            follow = _Next(None)\n            follow.before([item], fields)\n",
+   "new": "            follow.before([item], fields)\n"
+  },
+  {
+   "label": "LU-62 the last group that breaks a rule said",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        found = _ambiguous(fields, item, begin, follow) or _ambiguity(fields, item, follow) or found\n",
+   "new": "        found = found or _ambiguous(fields, item, begin, follow) or _ambiguity(fields, item, follow)\n"
+  },
+  {
+   "label": "LU-63 the groups in a group not looked at",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        found = _ambiguous(fields, item, begin, follow) or _ambiguity(fields, item, follow) or found\n",
+   "new": "        found = _ambiguous(fields, item, begin, follow) or found\n"
+  },
+  {
+   "label": "LU-64 the groups in a group looked at before it",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "        found = _ambiguous(fields, item, begin, follow) or _ambiguity(fields, item, follow) or found\n",
+   "new": "        found = _ambiguity(fields, item, follow) or _ambiguous(fields, item, begin, follow) or found\n"
+  },
+  {
+   "label": "LU-65 a group of words alone begins with a field where a group in it does",
+   "expects": "test_a_syntax_breaks_what_x681_10_12_says_and_nothing_else",
+   "path": "bcir/frontends/asn1/defined_syntax.py",
+   "old": "    if not any(isinstance(item, list) or is_field(item) for item in group):\n",
+   "new": "    if not any(is_field(item) for item in group):\n"
+  },
+  {
+   "label": "LU-66 braces that the text ends in taken",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        if closed is None:\n            self.index = len(self.tokens) - 1\n            raise self.error(\"unterminated {\")\n",
+   "new": "        if closed is None:\n            closed = len(self.tokens) - 2\n"
+  },
+  {
+   "label": "LU-67 a field set twice in an object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "                if token.text in seen:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "LU-68 a word of a syntax read as a setting where it comes after the group",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return settings and not (word and place.can_be(word))\n",
+   "new": "        return settings\n"
+  },
+  {
+   "label": "LU-69 a long part written out for each type that has it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if len(octets) <= _LONG_PART:\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "LU-70 a long part said by a digest that nothing in the inventory has",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            self.long[digest] = written\n",
+   "new": ""
+  },
+  {
+   "label": "LU-71 a part of any length said by its digest",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if len(octets) <= _LONG_PART:\n",
+   "new": "            if len(octets) <= 0:\n"
+  },
+  {
+   "label": "LU-72 the text of a long part made for each type that has it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            self.long[digest] = written\n        return self._parts[id(whole)]\n",
+   "new": "            self.long[digest] = written\n            del self._parts[id(whole)]\n            return digest\n        return self._parts[id(whole)]\n"
+  },
+  {
+   "label": "LU-73 the rows of a table written out for each type that has it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            rows += self.part(table, lambda: self._rows(table))\n",
+   "new": "            rows += self._rows(table)\n"
+  },
+  {
+   "label": "LU-74 the cells of a column written out for each type that has it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        cells = self.part(column, lambda: f\"{{{','.join(sorted(map(self._cell, column)))}}}\")\n",
+   "new": "        cells = f\"{{{','.join(sorted(map(self._cell, column)))}}}\"\n"
+  },
+  {
+   "label": "LU-75 the items of an enumeration written out for each type that has them",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                enum = self.part(kind.enumeration, lambda: self._items(kind))\n",
+   "new": "                enum = self._items(kind)\n"
+  },
+  {
+   "label": "LU-76 the components of a type written out for each copy of it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "{self.part(members, lambda: self._members(members))}",
+   "new": "{self._members(members)}"
+  },
+  {
+   "label": "LU-77 a constraint written out for each type that has it",
+   "expects": "test_the_inventory_says_what_types_share_once",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            head += self.part(constraint, lambda: f\"({constraint}){self._beyond(constraint)}\")\n",
+   "new": "            head += f\"({constraint}){self._beyond(constraint)}\"\n"
+  },
+  {
+   "label": "LU-78 the class that was asked about named as the one without a finite object",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "f\"class {around[0][0].name} has no finite object: ",
+   "new": "f\"class {cls.name} has no finite object: "
+  },
+  {
+   "label": "LU-79 the way to a class without a finite object said to be a part of what leads back to it",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                back = [*(each for _cls, each, _fields in around[1:]), name]\n",
+   "new": "                back = [*(each for _cls, each, _fields in way[1:]), name]\n"
+  },
+  {
+   "label": "LU-80 of the templates on the way to a class's the last alone said to be one",
+   "expects": "test_each_rule_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for each, name in through:\n            each._class_templates[name] = says\n",
+   "new": "        for each, name in through[-1:]:\n            each._class_templates[name] = says\n"
+  },
+  {
+   "label": "LU-81 what a value's constraint names no part of what a row leads to",
+   "expects": "test_a_type_leads_back_to_itself_only_through_a_reference",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if getattr(node, \"constraint\", None) is not None:\n        held.append(node.constraint)\n    return held\n",
+   "new": "    return held\n"
+  },
+  {
+   "label": "LU-82 the table of the relation a value is in no part of what a row leads to",
+   "expects": "test_a_type_in_the_rows_of_its_own_relation_is_a_type_like_others",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if relation is not None:\n        held.append(relation.table)\n",
+   "new": ""
+  },
+  {
+   "label": "LU-83 MIN and MAX of what is not evaluated taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if not is_modelled(root):\n        raise Asn1Error(\n            f\"{where}: `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of \"",
+   "new": "    if not is_modelled(root) and root.value_bounds() != UNBOUNDED:\n        raise Asn1Error(\n            f\"{where}: `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of \""
+  },
+  {
+   "label": "LU-84 the DEFAULTs in a value held in the order it gives them",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                named = sorted(at.keys() & value.keys(), key=lambda name, at=at: at[name][0])\n",
+   "new": "                named = [name for name in value if name in at]\n"
+  },
+  {
+   "label": "LU-85 MIN in a SIZE that ends before 0 is every number below it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            below = node.lower is None and (node.lower_open or ends_at_0)\n",
+   "new": "            below = node.lower is None and node.lower_open\n"
+  },
+  {
+   "label": "LU-86 MIN is 0 before any end that is 0 and left out",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/asn1/constraints.py",
+   "old": "            ends_at_0 = inside == \"size\" and node.upper_open and node.upper == 0\n",
+   "new": "            ends_at_0 = node.upper_open and node.upper == 0\n"
+  }
+ ]
+}

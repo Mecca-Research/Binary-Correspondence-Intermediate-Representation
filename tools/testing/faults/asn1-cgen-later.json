@@ -1,0 +1,534 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_later:_CC",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_there_and_is_sent_on_as_it_came",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+  "bcir.tests.test_asn1_cgen_later:test_a_number_that_stands_for_an_index_is_held_to_it",
+  "bcir.tests.test_asn1_cgen_later:test_two_items_are_one_where_their_index_and_variant_are",
+  "bcir.tests.test_asn1_cgen_later:test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+  "bcir.tests.test_asn1_cgen_later:test_a_constant_in_c_has_the_number_of_its_item",
+  "bcir.tests.test_asn1_cgen_later:test_an_alternative_is_there_and_is_sent_on_as_it_came",
+  "bcir.tests.test_asn1_cgen_later:test_an_alternative_is_sent_on_in_the_syntax_it_came_in_alone",
+  "bcir.tests.test_asn1_cgen_later:test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+  "bcir.tests.test_asn1_cgen_later:test_an_alternative_is_sent_on_in_the_room_that_its_octets_take",
+  "bcir.tests.test_asn1_cgen_later:test_a_tag_of_a_later_version_is_c_s_too_the_one_choices_that_may_have_more",
+  "bcir.tests.test_asn1_cgen_later:test_c_sends_on_what_a_later_version_sends",
+  "bcir.tests.test_asn1_cgen_later:test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+  "bcir.tests.test_asn1_cgen_later:test_a_constant_in_c_has_an_alternative_as_the_decoder_of_its_syntax",
+  "bcir.tests.test_asn1_cgen_later:test_a_struct_has_room_for_an_alternative_where_a_version_may_add_one",
+  "bcir.tests.test_asn1_cgen_later:test_an_item_is_one_wherever_an_enumerated_stands",
+  "bcir.tests.test_asn1_cgen_later:test_an_alternative_is_one_wherever_a_choice_stands",
+  "bcir.tests.test_asn1_cgen_later:test_what_a_bit_string_contains_has_both_encoders_too",
+  "bcir.tests.test_asn1_cgen_later:test_c_relays_what_the_oracle_relays_of_random_types_in_two_versions",
+  "bcir.tests.test_asn1_cgen_later:test_c_relays_what_the_oracle_relays_of_random_types_with_their_own_tags"
+ ],
+ "faults": [
+  {
+   "label": "VC1 an index of 2^14 taken for one of the next syntax",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (index >= 16384u) return P_E_LIMIT;\n",
+   "new": "  if (index >= 65536u) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "VC2 the last index that a number stands for refused",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (index >= 16384u) return P_E_LIMIT;\n",
+   "new": "  if (index >= 16383u) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "VC3 one number for an index, whatever syntax sent it",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  *far = (uint64_t)(syntax - 1u) << 14 | index;\n",
+   "new": "  *far = (uint64_t)(syntax - syntax) << 14 | index;\n"
+  },
+  {
+   "label": "VC4 COER sending a number that stands for an index",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "self._later_item(k, lv, \"P_E_VALUE\") if k.extensible else self._enum_check(k, lv)",
+   "new": "\"\" if k.extensible else self._enum_check(k, lv)"
+  },
+  {
+   "label": "VC5 DER sending a number that stands for an index",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "self._later_item(k, lv, \"P_E_VALUE\") if k.extensible else self._enum_check(k, lv)",
+   "new": "\"\" if k.extensible else self._enum_check(k, lv)"
+  },
+  {
+   "label": "VC6 COER taking an item's number for an index",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            check = self._later_item(k, lv, \"P_E_LIMIT\")\n",
+   "new": "            check = \"\"\n"
+  },
+  {
+   "label": "VC7 DER taking an item's number for an index",
+   "expects": "test_an_item_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            check = self._later_item(k, lv, \"P_E_LIMIT\")\n",
+   "new": "            check = \"\"\n"
+  },
+  {
+   "label": "VC8 what a basic decoder read sent on as canonical",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return read == syntax || (basic && read == syntax - 1u) || (syntax == P_SYNTAX_DER && read == P_SYNTAX_BER);\n",
+   "new": "  return read == syntax || (read - 1u) / 2u == (syntax - 1u - (unsigned)basic) / 2u;\n"
+  },
+  {
+   "label": "VC9 what a canonical decoder read refused by the basic encoder",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(basic && read == syntax - 1u)",
+   "new": "(basic && read == syntax - 4u)"
+  },
+  {
+   "label": "VC10 an item sent on in any syntax",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return read == syntax || (basic && read == syntax - 1u) || (syntax == P_SYNTAX_DER && read == P_SYNTAX_BER);\n",
+   "new": "  return basic >= 0 || read == syntax;\n"
+  },
+  {
+   "label": "VC11 an index written that this version has a name for",
+   "expects": "test_a_number_that_stands_for_an_index_is_held_to_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return index >= ours && P_sends_on(",
+   "new": "  return index + 1u >= ours && P_sends_on("
+  },
+  {
+   "label": "VC12 two items one by their number alone",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return a == b || (a < 65536u && (a ^ b) == 16384u);\n",
+   "new": "  return a == b;\n"
+  },
+  {
+   "label": "VC13 two numbers of items one where they differ in one bit",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(a < 65536u && (a ^ b) == 16384u)",
+   "new": "((a ^ b) == 16384u)"
+  },
+  {
+   "label": "VC14 two items one in any two syntaxes",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(a < 65536u && (a ^ b) == 16384u)",
+   "new": "(a < 65536u && b < 65536u && ((a ^ b) & 16383u) == 0u)"
+  },
+  {
+   "label": "VC15 an item with a number that stands for an index",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if self.later and c.extensible and taken:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "VC16 the first of those numbers left to an item",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if n >= _later_items(c)[1]]",
+   "new": "if n > _later_items(c)[1]]"
+  },
+  {
+   "label": "VC17 a type without a marker refused for such a number",
+   "expects": "test_a_type_with_an_item_among_those_numbers_has_no_such_c",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if self.later and c.extensible and taken:\n",
+   "new": "            if self.later and taken:\n"
+  },
+  {
+   "label": "VC18 a constant with an index past those that have a number",
+   "expects": "test_a_constant_in_c_has_the_number_of_its_item",
+   "path": "bcir/asn1/cgen.py",
+   "old": " or not 0 <= value.key < _LATER_ITEMS:\n",
+   "new": ":\n"
+  },
+  {
+   "label": "VC19 a constant with a number that stands for an index",
+   "expects": "test_a_constant_in_c_has_the_number_of_its_item",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if stand and value >= first:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "VC20 an ENUMERATED without additions held to its root by PER",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if not additions and not later:\n",
+   "new": "            if not additions:\n"
+  },
+  {
+   "label": "VC21 the encoder of BASIC-PER the canonical one",
+   "expects": "test_an_item_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return {root}(v, out, cap, len, {i});",
+   "new": "return {root}(v, out, cap, len, {0 * i});"
+  },
+  {
+   "label": "VC22 the encoder of BASIC-PER for a BIT STRING the canonical one",
+   "expects": "test_what_a_bit_string_contains_has_both_encoders_too",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return {root}(v, out, cap, bits, {i});",
+   "new": "return {root}(v, out, cap, bits, {0 * i});"
+  },
+  {
+   "label": "VC23 an open type written by the canonical rules in BASIC-PER",
+   "expects": "test_an_item_is_one_wherever_an_enumerated_stands",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f'{around}->basic' if whole is None else whole",
+   "new": "f'{around}->basic && {int(reader)}' if whole is None else whole"
+  },
+  {
+   "label": "VC24 an item's number compared as it is where a DEFAULT is asked for",
+   "expects": "test_two_items_are_one_where_their_index_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if k.kind == \"enum\" and model.later and k.extensible:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "VC25 what BER sent not sent on by DER",
+   "expects": "test_an_alternative_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(syntax == P_SYNTAX_DER && read == P_SYNTAX_BER)",
+   "new": "(syntax == P_SYNTAX_DER && read == syntax)"
+  },
+  {
+   "label": "VC26 what BER sent sent on by every rule",
+   "expects": "test_an_alternative_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(syntax == P_SYNTAX_DER && read == P_SYNTAX_BER)",
+   "new": "read == P_SYNTAX_BER"
+  },
+  {
+   "label": "VC27 two alternatives one whatever tells them",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return x->key == y->key && (x->syntax",
+   "new": "  return (x->syntax"
+  },
+  {
+   "label": "VC28 two alternatives one in any two syntaxes",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(x->syntax - 1u) / 2u == (y->syntax - 1u) / 2u && ",
+   "new": ""
+  },
+  {
+   "label": "VC29 two alternatives one in the same syntax alone",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(x->syntax - 1u) / 2u == (y->syntax - 1u) / 2u && ",
+   "new": "x->syntax == y->syntax && "
+  },
+  {
+   "label": "VC30 two alternatives one where one is the start of the other",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": " && x->o.n == y->o.n &&\n",
+   "new": " &&\n"
+  },
+  {
+   "label": "VC31 two alternatives one whatever their octets are",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(x->o.n == 0u || memcmp(x->o.p, y->o.p, x->o.n) == 0)",
+   "new": "(x->o.n == 0u || x->o.p != NULL)"
+  },
+  {
+   "label": "VC32 an alternative compared with none",
+   "expects": "test_two_alternatives_are_one_where_their_key_and_octets_and_variant_are",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if model.later_in(c) is not None:\n                same = ",
+   "new": "            if False:\n                same = "
+  },
+  {
+   "label": "VC33 the class of a tag of one octet left out by OER",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": ": (tag >> 6) << 62 | (tag & 0x3Fu);",
+   "new": ": (tag & 0x3Fu);"
+  },
+  {
+   "label": "VC34 the class of a longer tag taken from other bits by OER",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(tag >> 38) << 62",
+   "new": "(tag >> 36) << 62"
+  },
+  {
+   "label": "VC35 the tag in front of an untagged CHOICE read as its last seven bits",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      n = (n << 7) | (*++at & 0x7Fu);\n",
+   "new": "      n = *++at & 0x7Fu;\n"
+  },
+  {
+   "label": "VC36 the tag in front of an untagged CHOICE read as its first octet",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  uint64_t n = p[0] & 0x3Fu;\n  if (n == 0x3Fu) {\n",
+   "new": "  uint64_t n = p[0] & 0x3Fu;\n  if (n == 0x40u) {\n"
+  },
+  {
+   "label": "VC37 the class of the tag in front of an untagged CHOICE left out",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return (uint64_t)(p[0] >> 6) << 62 | n;\n",
+   "new": "  return n;\n"
+  },
+  {
+   "label": "VC38 a tag's number 63 written in one octet by OER",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n < 63u) {\n",
+   "new": "  if (n <= 63u) {\n"
+  },
+  {
+   "label": "VC39 a tag's number past 32 bits written by OER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n > 0xFFFFFFFFu) return P_E_VALUE;\n  if (n < 63u)",
+   "new": "  if (n < 63u)"
+  },
+  {
+   "label": "VC40 a tag's octets without a bit that more follow",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(k != 0u ? 0x80u : 0u)",
+   "new": "(k > 5u ? 0x80u : 0u)"
+  },
+  {
+   "label": "VC41 a tag written past the end of the room",
+   "expects": "test_an_alternative_is_sent_on_in_the_room_that_its_octets_take",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  P_NEED(w, 1u + k);\n  *w->p++ = (uint8_t)(cls | 0x3Fu);\n",
+   "new": "  *w->p++ = (uint8_t)(cls | 0x3Fu);\n"
+  },
+  {
+   "label": "VC42 an alternative's octets written past the end of the room",
+   "expects": "test_an_alternative_is_sent_on_in_the_room_that_its_octets_take",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    P_NEED(w, {x}.o.n);\\n    if ({x}.o.n != 0u) memcpy(",
+   "new": "                f\"    if ({x}.o.n != 0u) memcpy("
+  },
+  {
+   "label": "VC43 an alternative sent on by OER in whatever syntax",
+   "expects": "test_an_alternative_is_sent_on_in_the_syntax_it_came_in_alone",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (!P_sends_on({x}.syntax, {self._syntax('win')})) return P_E_VALUE;\\n\"\n        if self.rule == COER:\n",
+   "new": "    (void)sizeof P_sends_on({x}.syntax, {self._syntax('win')});\\n\"\n        if self.rule == COER:\n"
+  },
+  {
+   "label": "VC44 an alternative of this version sent on by OER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + _indent(_none_of(f\"{x}.key\", tags_named(c.asn1)))\n                + f\"    if ({x}.o.n != 0u",
+   "new": "                + f\"    if ({x}.o.n != 0u"
+  },
+  {
+   "label": "VC45 octets that are nowhere sent on by OER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"    if ({x}.o.n != 0u && {x}.o.p == NULL) return P_E_VALUE;\\n\"\n                f\"    st = P_oer_put_tag",
+   "new": "f\"    st = P_oer_put_tag"
+  },
+  {
+   "label": "VC46 an alternative of this version sent on by PER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"    if ({x}.key < {ours}u) return P_E_VALUE;\\n\"",
+   "new": "f\"    if ({x}.key + 1u < {ours}u) return P_E_VALUE;\\n\""
+  },
+  {
+   "label": "VC47 an open type of no octets written by PER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if ({x}.o.n == 0u || {x}.o.p == NULL) return P_E_VALUE;",
+   "new": "if ({x}.o.n != 0u && {x}.o.p == NULL) return P_E_VALUE;"
+  },
+  {
+   "label": "VC48 an open type of no octets read by PER",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"  if ({o}.n == 0u) return P_E_MALFORMED; /* 11.1.4: no encoding is of none */\\n\"",
+   "new": "\"\""
+  },
+  {
+   "label": "VC49 an alternative of BASIC-PER marked as one of the canonical rules",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  v->u.later_.syntax = {self._syntax('rin')};\\n",
+   "new": "  v->u.later_.syntax = {self._syntax('rin').split(' : ')[-1].strip(')')};\\n"
+  },
+  {
+   "label": "VC50 an index of a later version cut to one octet",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "v->u.later_.key = {t}; break;\"",
+   "new": "v->u.later_.key = {t} & 255u; break;\""
+  },
+  {
+   "label": "VC51 a tag of more octets than one read by its first",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if not wide:  # of a tag in more octets than one the first was read\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "VC52 the first octet of a longer tag read as another tag",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{{\\n    uint64_t {k};\\n    r->p--;\\n",
+   "new": "{{\\n    uint64_t {k};\\n"
+  },
+  {
+   "label": "VC53 a longer tag that the untagged CHOICE has read by its first octet",
+   "expects": "test_an_alternative_is_sent_on_in_the_room_that_its_octets_take",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            wide = wide or others is not None\n",
+   "new": ""
+  },
+  {
+   "label": "VC54 a tag that the untagged CHOICE has refused by OER",
+   "expects": "test_an_alternative_is_sent_on_in_the_room_that_its_octets_take",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            others = later_in(c.asn1) if self.m.later else None\n",
+   "new": "            others = None\n"
+  },
+  {
+   "label": "VC55 a tag that is another alternative's written for the untagged CHOICE",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                        out.append(_indent(_indent(self._hold_place(c, m, f\"P_oer_key_at({t})\"))))\n",
+   "new": ""
+  },
+  {
+   "label": "VC56 the tags of all others left to the untagged CHOICE by both",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            tag, [t for other in others_there(c.asn1, m.comp) for t in other.expected_tags()]\n",
+   "new": "            tag, [t for other in others_there(c.asn1, m.comp)[:0] for t in other.expected_tags()]\n"
+  },
+  {
+   "label": "VC57 a tag's class left out of what C calls it",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    return int(tag.cls) << 62 | tag.number\n",
+   "new": "    return tag.number\n"
+  },
+  {
+   "label": "VC58 a CHOICE without a marker with room for an alternative",
+   "expects": "test_a_struct_has_room_for_an_alternative_where_a_version_may_add_one",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return len(c.members) if self.later and c.extensible else None\n",
+   "new": "        return len(c.members) if self.later else None\n"
+  },
+  {
+   "label": "VC59 a constant of an alternative that another syntax tells",
+   "expects": "test_a_constant_in_c_has_an_alternative_as_the_decoder_of_its_syntax",
+   "path": "bcir/asn1/cgen.py",
+   "old": " or by_index != (\"PER\" in later.syntax):\n",
+   "new": ":\n"
+  },
+  {
+   "label": "VC60 a constant with an index past 64 bits",
+   "expects": "test_a_constant_in_c_has_an_alternative_as_the_decoder_of_its_syntax",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if not (0 <= key < 1 << 64 and (",
+   "new": "        if not (0 <= key and ("
+  },
+  {
+   "label": "VC61 a constant with a tag past 32 bits",
+   "expects": "test_a_constant_in_c_has_an_alternative_as_the_decoder_of_its_syntax",
+   "path": "bcir/asn1/cgen.py",
+   "old": " and (by_index or later.key.number <= MAX_TAG_NUMBER)):\n",
+   "new": "):\n"
+  },
+  {
+   "label": "VC62 an alternative sent on by DER in whatever syntax",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "f\"    if (!P_sends_on({x}.syntax, P_SYNTAX_DER)) return P_E_VALUE;\\n\"",
+   "new": "f\"    (void)sizeof P_sends_on({x}.syntax, P_SYNTAX_DER);\\n\""
+  },
+  {
+   "label": "VC63 an alternative of this version sent on by DER",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            + _indent(_none_of(f\"{x}.key\", tags_named(c.asn1)))\n",
+   "new": ""
+  },
+  {
+   "label": "VC64 an alternative told by another tag than its octets begin with",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            f\"    if (P_der_key({at}) != {x}.key) return P_E_VALUE;\\n  }} break;\\n\"\n",
+   "new": "            f\"    (void)sizeof P_der_key({at});\\n  }} break;\\n\"\n"
+  },
+  {
+   "label": "VC65 a tag's class left out where DER compares it",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "return (uint64_t)(p[0] >> 6) << 62 | P_der_tag_number(p); }",
+   "new": "return P_der_tag_number(p); }"
+  },
+  {
+   "label": "VC66 a tag that is another component's written by DER for the untagged CHOICE",
+   "expects": "test_an_encoder_of_c_takes_only_what_a_later_version_can_have_added",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        held = self._hold_place(c, m, f\"P_der_key({at})\")\n",
+   "new": "        held = \"\"\n"
+  },
+  {
+   "label": "VC67 a tag's class left out by BER's reader",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "(uint64_t)x.cls << 62 | x.number;",
+   "new": "x.number;"
+  },
+  {
+   "label": "VC68 what BER read marked as DER's",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "v->u.later_.syntax = b->syntax;",
+   "new": "v->u.later_.syntax = P_SYNTAX_DER + 0u * b->syntax;"
+  },
+  {
+   "label": "VC69 what DER read marked as BER's",
+   "expects": "test_an_alternative_is_there_and_is_sent_on_as_it_came",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "(in, len, v, a, &later{der});",
+   "new": "(in, len, v, a, &later{ber});"
+  },
+  {
+   "label": "VC70 a tag that the untagged CHOICE has refused among its siblings",
+   "expects": "test_a_tag_of_a_later_version_is_c_s_too_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        if not self.m.later or not _added_to(m.comp):\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "VC71 a tag of what can be in its place taken by the untagged CHOICE",
+   "expects": "test_a_tag_of_a_later_version_is_c_s_too_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        return f\"!({' || '.join(others)})\" if others else \"1\"\n",
+   "new": "        return \"1\"\n"
+  },
+  {
+   "label": "VC72 a tag that the untagged CHOICE has refused among the alternatives",
+   "expects": "test_a_tag_of_a_later_version_is_c_s_too_the_one_choices_that_may_have_more",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "        others, later = later_in(c.asn1) if self.m.later else None, self.m.later_in(c)\n",
+   "new": "        others, later = None, self.m.later_in(c)\n"
+  }
+ ]
+}

@@ -1,0 +1,229 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_placement:test_the_candidates_are_the_rules_that_may_be_selected",
+    "bcir.tests.test_asn1_placement:test_a_rule_that_lacks_what_a_boundary_requires_is_never_placed",
+    "bcir.tests.test_asn1_placement:test_each_boundary_has_the_rule_that_its_requirements_leave",
+    "bcir.tests.test_asn1_placement:test_what_the_report_proves_is_told_apart_from_what_a_tape_shows",
+    "bcir.tests.test_asn1_placement:test_the_octets_are_the_oracles_and_lie_within_the_report",
+    "bcir.tests.test_asn1_placement:test_no_fixed_rule_writes_a_layout_that_is_given",
+    "bcir.tests.test_asn1_placement:test_the_record_says_what_the_report_has",
+    "bcir.tests.test_asn1_placement_record:test_the_committed_record_and_store_are_current",
+    "bcir.tests.test_asn1_placement_record:test_the_tool_holds_the_record_and_says_when_it_is_stale",
+    "bcir.tests.test_asn1_placement_record:test_the_command_line_writes_a_view_or_says_why_there_is_none",
+    "bcir.tests.test_asn1_placement_record:test_the_generated_c_reads_and_writes_each_tape_as_the_oracle_does"
+  ],
+  "faults": [
+    {
+      "label": "PL-1 a rule placed that has one of the properties required, not all",
+      "old": "        if all(properties(one.root, rule)[p] for p in one.requires)\n",
+      "new": "        if any(properties(one.root, rule)[p] for p in one.requires)\n",
+      "expects": "test_a_rule_that_lacks_what_a_boundary_requires_is_never_placed",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-2 a property that is none required without a refusal",
+      "old": "    if unknown:\n        raise Asn1Error(f\"placement: {one.name} requires",
+      "new": "    if unknown and one.otherwise:\n        raise Asn1Error(f\"placement: {one.name} requires",
+      "expects": "test_a_rule_that_lacks_what_a_boundary_requires_is_never_placed",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-3 a boundary short of nothing given the last rule left, not DER",
+      "old": "        rule = \"DER\" if \"DER\" in admissible else admissible[0]\n",
+      "new": "        rule = admissible[-1]\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-4 the most octets placed",
+      "old": "    rule = min(admissible, key=lambda r: (totals[r], order.index(r)))\n",
+      "new": "    rule = max(admissible, key=lambda r: (totals[r], order.index(r)))\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-5 equal octets decided against the order of the candidates",
+      "old": "    rule = min(admissible, key=lambda r: (totals[r], order.index(r)))\n",
+      "new": "    rule = min(admissible, key=lambda r: (totals[r], -order.index(r)))\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-6 a verdict for every value where the report proves the opposite",
+      "old": "        and (reports[rule].max_bits + 7) // 8 <= (reports[r].min_bits + 7) // 8\n",
+      "new": "        and (reports[rule].max_bits + 7) // 8 >= (reports[r].min_bits + 7) // 8\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-7 aligned PER taken to write whole octets",
+      "old": "        \"octet-fields\": rule in (\"DER\", \"COER\"),\n",
+      "new": "        \"octet-fields\": rule in (\"DER\", \"COER\", \"CANONICAL-PER-ALIGNED\"),\n",
+      "expects": "test_a_rule_that_lacks_what_a_boundary_requires_is_never_placed",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-8 a fixed size said of every type that has a layout report",
+      "old": "        \"fixed-size\": report is not None and report.max_bits == report.min_bits,\n",
+      "new": "        \"fixed-size\": report is not None,\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-9 a bound said of every type that has a layout report",
+      "old": "        \"bounded\": report is not None and report.max_bits is not None,\n",
+      "new": "        \"bounded\": report is not None,\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-10 COER taken to delimit itself",
+      "old": "        \"self-delimiting\": rule in (\"DER\", \"JER-BCIR-CANONICAL\"),\n",
+      "new": "        \"self-delimiting\": rule in (\"DER\", \"COER\", \"JER-BCIR-CANONICAL\"),\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-11 a given layout said of a fixed rule",
+      "old": "        \"given-layout\": False,\n",
+      "new": "        \"given-layout\": rule == \"COER\",\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-12 words of the host said of a fixed rule",
+      "old": "        \"host-words\": False,\n",
+      "new": "        \"host-words\": rule == \"COER\",\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-13 a ring record placed without whole octets required",
+      "old": "_FIXED_RECORD = (\"canonical\", \"octet-fields\", \"fixed-size\", \"generated-c\")\n",
+      "new": "_FIXED_RECORD = (\"canonical\", \"fixed-size\", \"generated-c\")\n",
+      "expects": "test_each_boundary_has_the_rule_that_its_requirements_leave",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-14 the header's checksum taken from other octets than the layout has it at",
+      "old": "    return {**value, \"checksum\": int.from_bytes(_given(value)[10:12], \"big\")}\n",
+      "new": "    return {**value, \"checksum\": int.from_bytes(_given(value)[8:10], \"big\")}\n",
+      "expects": "test_no_fixed_rule_writes_a_layout_that_is_given",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-15 the values counted that a rule does not write as the layout has them",
+      "old": "        out[rule] = 0 if written is None else sum(a == b for a, b in zip(written, given))\n",
+      "new": "        out[rule] = 0 if written is None else sum(a != b for a, b in zip(written, given))\n",
+      "expects": "test_no_fixed_rule_writes_a_layout_that_is_given",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-16 a layout's octets asked of a boundary that has none given",
+      "old": "    if \"given-layout\" not in one.requires:\n        return {}\n",
+      "new": "    if \"given-layout\" not in one.requires and not one.count:\n        return {}\n",
+      "expects": "test_no_fixed_rule_writes_a_layout_that_is_given",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-17 a tape from another seed than the record has",
+      "old": "digest()[:8], \"big\")\n    rng = random.Random(seed)\n",
+      "new": "digest()[:8], \"little\")\n    rng = random.Random(seed)\n",
+      "expects": "test_the_committed_record_and_store_are_current",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-18 a rule's encodings made under another rule's name",
+      "old": "    candidate = next(c for c in SELECTABLE if c.name == rule)\n    kind, out = types()[root], []\n",
+      "new": "    candidate = next(c for c in SELECTABLE if c.name != rule)\n    kind, out = types()[root], []\n",
+      "expects": "test_the_candidates_are_the_rules_that_may_be_selected",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-19 the record without how far a verdict reaches",
+      "old": "**Placed:** {placed}. **Decided:** {b['decided']}.\",\n",
+      "new": "**Placed:** {placed}.\",\n",
+      "expects": "test_the_record_says_what_the_report_has",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-20 the record's times with reading and writing the other way round",
+      "old": "                f\"{rows[rule]['read_ns']:,} / {rows[rule]['write_ns']:,}\" if rule in rows else \"\"\n",
+      "new": "                f\"{rows[rule]['write_ns']:,} / {rows[rule]['read_ns']:,}\" if rule in rows else \"\"\n",
+      "expects": "test_the_record_says_what_the_report_has",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-21 the exact sections changed by what was measured",
+      "old": "    out += [_rests(by)]\n",
+      "new": "    out += [_rests(by)] if indicative is None else []\n",
+      "expects": "test_the_record_says_what_the_report_has",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-22 a view named only for the records under COER",
+      "old": "    if generated not in (\"coer\", \"uper\"):\n        return None\n",
+      "new": "    if generated not in (\"coer\",):\n        return None\n",
+      "expects": "test_the_record_says_what_the_report_has",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-23 a stale record passed by the tool",
+      "old": "        if stale and not args.write:\n            for path in stale:",
+      "new": "        if stale and args.write:\n            for path in stale:",
+      "expects": "test_the_tool_holds_the_record_and_says_when_it_is_stale",
+      "path": "tools/asn1/placement.py"
+    },
+    {
+      "label": "PL-24 a measurement taken that nothing keeps",
+      "old": "    if args.measure and not args.write:\n",
+      "new": "    if args.measure and args.write and args.check:\n",
+      "expects": "test_the_tool_holds_the_record_and_says_when_it_is_stale",
+      "path": "tools/asn1/placement.py"
+    },
+    {
+      "label": "PL-25 the store held to the record's exact part loosely",
+      "old": "        if stored is None or stored.get(\"exact\") != json.loads(_dump(exact)):\n",
+      "new": "        if stored is not None and stored.get(\"exact\") != json.loads(_dump(exact)):\n",
+      "expects": "test_the_tool_holds_the_record_and_says_when_it_is_stale",
+      "path": "tools/asn1/placement.py"
+    },
+    {
+      "label": "PL-26 C asked for of the rule that has none",
+      "old": "    if generated is None or not compiles(root, rule):\n        raise Asn1Error(f\"placement: there is no generated C",
+      "new": "    if generated is not None and not compiles(root, rule):\n        raise Asn1Error(f\"placement: there is no generated C",
+      "expects": "test_the_generated_c_reads_and_writes_each_tape_as_the_oracle_does",
+      "path": "bcir/asn1/placement.py"
+    },
+    {
+      "label": "PL-28 the command line answering 0 for a type that has no view",
+      "old": "            print(f\"asn1: {exc}\", file=sys.stderr)\n            return 1\n        return 0\n    if args.command == \"layout\":",
+      "new": "            print(f\"asn1: {exc}\", file=sys.stderr)\n            return 0\n        return 0\n    if args.command == \"layout\":",
+      "expects": "test_the_command_line_writes_a_view_or_says_why_there_is_none",
+      "path": "tools/asn1/cli.py"
+    },
+    {
+      "label": "PL-29 the command line's view without the prefix that was asked for",
+      "old": "views.view(types, args.type, prefix=args.prefix, rule=args.rule).header",
+      "new": "views.view(types, args.type, prefix=\"v_\", rule=args.rule).header",
+      "expects": "test_the_command_line_writes_a_view_or_says_why_there_is_none",
+      "path": "tools/asn1/cli.py"
+    },
+    {
+      "label": "PL-30 the command line's view of an array under UPER whatever rule was asked for",
+      "old": "views.view(types, args.type, prefix=args.prefix, rule=args.rule).header",
+      "new": "views.view(types, args.type, prefix=args.prefix).header",
+      "expects": "test_the_command_line_writes_a_view_or_says_why_there_is_none",
+      "path": "tools/asn1/cli.py"
+    },
+    {
+      "label": "PL-27 a tape of other octets given to the driver than the oracle wrote",
+      "old": "        out += [len(octets).to_bytes(4, \"little\"), octets]\n",
+      "new": "        out += [len(octets).to_bytes(4, \"little\"), octets[:-1] + bytes([octets[-1] ^ 1])]\n",
+      "expects": "test_the_generated_c_reads_and_writes_each_tape_as_the_oracle_does",
+      "path": "bcir/asn1/placement.py"
+    }
+  ]
+}

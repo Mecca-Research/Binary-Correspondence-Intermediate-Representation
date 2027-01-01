@@ -1,0 +1,197 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_if4:test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+  "bcir.tests.test_asn1_if4:test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+  "bcir.tests.test_asn1_if4:test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+  "bcir.tests.test_asn1_cgen:test_a_real_within_ieee_bounds_is_the_oracles_on_every_rule",
+  "bcir.tests.test_asn1_cgen:test_a_real_decoder_refuses_every_spelling_but_the_one",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_construct",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_tree_is_the_oracles"
+ ],
+ "faults": [
+  {
+   "label": "RI-1 an IEEE form for a REAL of base 10",
+   "old": "    if seen.base != (2, 2):\n        return None\n",
+   "new": "    if False:\n        return None\n",
+   "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+   "path": "bcir/asn1/constraints.py"
+  },
+  {
+   "label": "RI-2 an IEEE width past its form's bounds",
+   "old": "        if _inside(seen.mantissa, mantissa) and _inside(seen.exponent, exponent):\n",
+   "new": "        if True:\n",
+   "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+   "path": "bcir/asn1/constraints.py"
+  },
+  {
+   "label": "RI-3 the exponent's upper bound never reached",
+   "old": "            start = first if top is None else max(first, exponent - top)\n",
+   "new": "            start = first\n",
+   "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+   "path": "bcir/asn1/constraints.py"
+  },
+  {
+   "label": "RI-4 minus zero admitted",
+   "old": "            return key in self.specials\n",
+   "new": "            return key in self.specials or key == \"-0\"\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/constraints.py"
+  },
+  {
+   "label": "RI-5 binary32 sent as binary64",
+   "old": "            return _struct.pack(\">f\" if width == 4 else \">d\", value)\n",
+   "new": "            return _struct.pack(\">d\", value)\n",
+   "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+   "path": "bcir/asn1/oer.py"
+  },
+  {
+   "label": "RI-6 an IEEE special value read under OER",
+   "old": "                )\n            problem = real_violation_of(kind.constraint, value)\n",
+   "new": "                )\n            problem = None\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/oer.py"
+  },
+  {
+   "label": "RI-7 PER reads a value past its bounds",
+   "old": "        problem = real_violation_of(kind.constraint, value)\n        if problem:\n            raise Asn1Error(f\"{kind.name}: {problem}\")\n        return value\n",
+   "new": "        return value\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/per.py"
+  },
+  {
+   "label": "RI-8 a decimal spelling of a base-2 value",
+   "old": "    return not decimal or real_seen(constraint).base != (2, 2)\n",
+   "new": "    return True\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/constraints.py"
+  },
+  {
+   "label": "RI-9 DER reads a counted exponent of one octet",
+   "old": "        if first & 0b11 == 0b11 and len(fields[2]) <= 3:\n",
+   "new": "        if False:\n",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "bcir/asn1/values.py"
+  },
+  {
+   "label": "RI-10 the C checker reads a counted exponent of one octet",
+   "old": "      if (n < 2u || p[1] <= 3u) return 0;        /* a count of 3 or fewer: a) to c)'s spelling */\n",
+   "new": "      if (n < 2u || p[1] == 0u) return 0;\n",
+   "expects": "test_der_has_one_real_spelling_on_both_checkers_and_reads_its_own_decimal",
+   "path": "runtime/c/bcir_asn1.c"
+  },
+  {
+   "label": "RI-11 BER reads a padded counted exponent",
+   "old": "            count >= 2\n            and len(content) >= 4\n",
+   "new": "            False\n            and len(content) >= 4\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/values.py"
+  },
+  {
+   "label": "RI-13 cgen never reaches the exponent's upper bound",
+   "old": "  int k = e > ehi ? e - ehi : 0, bits = 0;\n",
+   "new": "  int k = 0, bits = 0;\n",
+   "expects": "test_a_real_within_ieee_bounds_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-14 cgen writes a short exponent in two octets",
+   "old": "  out[n++] = (uint8_t)(0x80u | (neg ? 0x40u : 0u) | (e >= -128 && e <= 127 ? 0u : 1u));\n",
+   "new": "  out[n++] = (uint8_t)(0x80u | (neg ? 0x40u : 0u) | 1u);\n",
+   "expects": "test_a_real_within_ieee_bounds_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-15 cgen's PER reads an even mantissa",
+   "old": "  if (pos == n || p[pos] == 0x00u || !(p[n - 1u] & 1u)) return P_E_MALFORMED;\n",
+   "new": "  if (pos == n) return P_E_MALFORMED;\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-16 cgen's BER reads a padded counted exponent",
+   "old": "    if (count >= 2u && n >= 4u && ((p[2] == 0x00u && !(p[3] & 0x80u)) || (p[2] == 0xFFu && (p[3] & 0x80u))))\n",
+   "new": "    if (0)\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-17 cgen's BER reads base 8 and 16 as 2",
+   "old": "  k = base == 0u ? 1 : base == 1u ? 3 : 4;\n",
+   "new": "  k = 1;\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-18 cgen's BER drops F",
+   "old": "  e = e * k + ((p[0] >> 2) & 3u) + x;\n",
+   "new": "  e = e * k + x;\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-19 cgen calls a decimal spelling malformed",
+   "old": "  if (!(p[0] & 0x80u)) return (p[0] & 0x40u) ? P_real_special(p, n, v, held) : P_E_LIMIT;\n",
+   "new": "  if (!(p[0] & 0x80u)) return (p[0] & 0x40u) ? P_real_special(p, n, v, held) : P_E_MALFORMED;\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-20 cgen's COER writes a value past its bounds",
+   "old": "                f\"  if (!P_real_ok((double){lv}, {k.bounds})) return P_E_VALUE;\\n\"\n                + self._need(k.size)\n",
+   "new": "                \"\"\n                + self._need(k.size)\n",
+   "expects": "test_a_real_within_ieee_bounds_is_the_oracles_on_every_rule",
+   "path": "bcir/asn1/cgen.py"
+  },
+  {
+   "label": "RI-21 cgen's DER reads only DER's spelling",
+   "old": "                f\"    st = P_real_get_ber({cur}.content, {cur}.content_len, &{d}, {k.bounds});\\n  \"\n",
+   "new": "                f\"    st = P_real_get({cur}.content, {cur}.content_len, &{d}, {k.bounds});\\n  \"\n",
+   "expects": "test_a_real_decoder_refuses_every_spelling_but_the_one",
+   "path": "bcir/asn1/cgen_der.py"
+  },
+  {
+   "label": "RI-22 the C++ twin reads a realnumber as base 2 where a REAL has both",
+   "old": "      return built && real_bases(built->constraint, run_.pool) == 1 ? binary64(text, m_) : base10_value(text, m_);\n",
+   "new": "      return built && real_bases(built->constraint, run_.pool) & 1 ? binary64(text, m_) : base10_value(text, m_);\n",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "RI-23 the C++ twin takes a component list on an INTEGER",
+   "old": "                                    Applicable{\"WITH COMPONENTS \", fielded_, \"a type with components\", \"51.8.5\"},\n",
+   "new": "                                    Applicable{\"WITH COMPONENTS \", true, \"a type with components\", \"51.8.5\"},\n",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp"
+  },
+  {
+   "label": "RI-24 the C++ twin prints one component's name for another's",
+   "old": "        out += kRealParts[k];\n",
+   "new": "        out += kRealParts[k == 2 ? 0 : k];\n",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp"
+  },
+  {
+   "label": "RI-25 the components taken on an INTEGER",
+   "old": "                (\"WITH COMPONENTS \", fielded, \"a type with components\", \"51.8.5\"),\n",
+   "new": "                (\"WITH COMPONENTS \", True, \"a type with components\", \"51.8.5\"),\n",
+   "expects": "test_a_real_within_ieee_bounds_is_sent_as_its_ieee_754_octets_under_oer",
+   "path": "bcir/frontends/asn1/lower.py"
+  },
+  {
+   "label": "RI-26 the generator ignores the bounds",
+   "old": "        if aims:\n            one = aims[rng.randrange(len(aims))]\n",
+   "new": "        if False:\n            one = aims[rng.randrange(len(aims))]\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/generate.py"
+  },
+  {
+   "label": "RI-27 the checker admits any REAL",
+   "old": "        return isinstance(value, (float, Decimal)) and constraint.known(value)\n",
+   "new": "        return True\n",
+   "expects": "test_a_real_within_ieee_bounds_holds_its_value_set_on_every_rule",
+   "path": "bcir/asn1/admit.py"
+  }
+ ]
+}

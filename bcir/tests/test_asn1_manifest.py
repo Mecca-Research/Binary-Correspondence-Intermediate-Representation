@@ -238,8 +238,8 @@ def test_the_schema_refuses_a_member_the_loader_would_also_refuse():
 def test_no_canonical_omission_produces_a_document_the_loader_refuses():
     """The finding this file's first run produced, pinned so it cannot come back.
 
-    A DEFAULT in an ASN.1 schema is not free: X.690 §11.5, via X.697 §21.2, makes the
-    canonical encoder **omit** a component equal to its default. `channel_plugin`'s
+    A DEFAULT in an ASN.1 schema is not free: BCIR's canonical JER, as X.690 §11.5 does DER,
+    has the encoder **omit** a component equal to its default. `channel_plugin`'s
     validator requires every declared key to be present, so any DEFAULT whose value
     actually occurs produces canonical JER that the repository's own loader refuses.
 

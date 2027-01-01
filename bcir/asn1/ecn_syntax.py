@@ -63,6 +63,8 @@ import hashlib
 from dataclasses import dataclass, field, replace
 
 from .ecn import BuiltinEncodingObjectSet
+from .ecn_bcir import CLASSES, EXTENSIONS, PREFIX, parse_checksum_body
+from .ecn_bcir import builtin as extension_builtin
 from .ecn_encode import USE_SET, ComponentEncoding, EncodeStructure, GovernorCategory
 from .ecn_param import (
     ActualKind,
@@ -2557,6 +2559,11 @@ class EcnModule:
     #: application point §13.2 walks, and putting it in `structure` would make the module look
     #: like it declared two.
     parameterized: dict[str, object] = field(default_factory=dict)
+    #: IF-7: the BCIR extensions the caller enabled (`ecn_bcir.EXTENSIONS`), and the ones this
+    #: module used -- named in its canonical form, so a module outside X.692 says so in its
+    #: digest, and one inside keeps the digest it always had.
+    extensions: frozenset = frozenset()
+    extensions_used: set = field(default_factory=set)
 
     # --- §13.2's one application point, among the module's several structures ---------------
 
@@ -2634,6 +2641,11 @@ class EcnModule:
             if current in seen:
                 raise Asn1Error(f"ECN: the class assignment for {current} is circular")
             seen.add(current)
+            if current.startswith(PREFIX) and current not in self.classes:
+                # BCIR's extension namespace: refused unless the caller enabled it (IF-7)
+                key = extension_builtin(current, self.extensions)
+                self.extensions_used.add(CLASSES[current][0])
+                return key
             if current not in self.classes:
                 unreadable = _UNREADABLE_CLASSES.get(current)
                 if unreadable is not None:
@@ -3077,6 +3089,8 @@ class EcnModule:
             f"compiler {SYNTAX_COMPILER}",
             f"module {self.name}",
         ]
+        if self.extensions_used:  # outside X.692: said on the module's face, and in its digest
+            out.append(f"bcir-extensions {' '.join(sorted(self.extensions_used))}")
         for defined in sorted(self.classes):
             out.append(f"class {defined} from {self.classes[defined]}")
         for defined in sorted(self.parameterized):
@@ -3158,6 +3172,8 @@ def _describe(spec) -> str:
     decision about whether it belongs in the digest, and `asdict` would quietly change every
     existing hash instead.
     """
+    if getattr(spec, "post_encoding", False):  # a BCIR extension's object (`ecn_bcir`)
+        return spec.describe()
     if isinstance(spec, IntToInt):
         return f"int-to-int {spec.op.value} {spec.operand}"
     if isinstance(spec, IntToBits):
@@ -3465,7 +3481,7 @@ def _pattern(pattern: Pattern | None) -> str:
 # --- parsing a module -----------------------------------------------------------------------
 
 
-def parse_module(source: str) -> EcnModule:
+def parse_module(source: str, *, extensions=frozenset()) -> EcnModule:
     """Read an `ENCODING-DEFINITIONS` module.
 
     The wrapper is X.692 §14's::
@@ -3478,7 +3494,13 @@ def parse_module(source: str) -> EcnModule:
     """
     tokens = tokenize(source)
     cursor = _Cursor(tokens, "the encoding definition module")
-    module = EcnModule(name=cursor.next().text)
+    unknown = set(extensions) - EXTENSIONS
+    if unknown:
+        raise Asn1Error(
+            f"ECN: no BCIR extension is named {', '.join(sorted(unknown))}; the extensions are "
+            f"{', '.join(sorted(EXTENSIONS))}"
+        )
+    module = EcnModule(name=cursor.next().text, extensions=frozenset(extensions))
     cursor.expect("ENCODING-DEFINITIONS")
     cursor.expect("::=")
     cursor.expect("BEGIN")
@@ -3667,6 +3689,8 @@ def _parse_assignment(cursor: _Cursor, module: EcnModule) -> None:
         spec = _parse_pad_body(inner, name, module)
     elif builtin == "outer":
         spec = _parse_outer_body(inner, name)
+    elif builtin == "bcir-checksum":  # a BCIR extension, reached only when enabled (IF-7)
+        spec = parse_checksum_body(inner, name)
     elif builtin == "optional":
         spec = _parse_optional_body(inner, name, module)
     elif builtin == "alternatives":

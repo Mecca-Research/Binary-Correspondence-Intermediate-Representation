@@ -1,0 +1,169 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_per_basic:_CC",
+  "bcir.tests.test_asn1_per_basic:test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+  "bcir.tests.test_asn1_per_basic:test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per",
+  "bcir.tests.test_asn1_per_basic:test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
+  "bcir.tests.test_asn1_per_basic:test_a_file_without_the_reader_of_basic_per_has_no_trace_of_it",
+  "bcir.tests.test_asn1_per_basic:test_a_sender_that_takes_no_choice_writes_canonical_per"
+ ],
+ "faults": [
+  {
+   "label": "CB1 C refusing under BASIC-PER a component sent at its DEFAULT",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "return code + f\"  if ({self._second(eq)}) return P_E_MALFORMED;\\n\"\n",
+   "new": "return code + f\"  if ({eq}) return P_E_MALFORMED;\\n\"\n"
+  },
+  {
+   "label": "CB2 C refusing under BASIC-PER a component of a type that may grow sent at its DEFAULT",
+   "expects": "test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{self._second(f'rin->later == {before} && ({eq})')}",
+   "new": "{f'rin->later == {before} && ({eq})'}"
+  },
+  {
+   "label": "CB3 C refusing under BASIC-PER a SET OF in another order",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{self._second(f'{test}P_cmp_own(r->base, &e, &prev) < 0')}",
+   "new": "{f'{test}P_cmp_own(r->base, &e, &prev) < 0'}"
+  },
+  {
+   "label": "CB4 C refusing under BASIC-PER an extension bit over no addition",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if ({self._second('!x_any')}) return",
+   "new": "if ({'!x_any'}) return"
+  },
+  {
+   "label": "CB5 C refusing under BASIC-PER a version bracket with nothing in it",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "nothing = self._second(f\"!({' || '.join(targets)})\")\n",
+   "new": "nothing = f\"!({' || '.join(targets)})\"\n"
+  },
+  {
+   "label": "CB6 C refusing under BASIC-PER 0 bits at the end of named bits",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        t = self.t()\n        other = \"return P_E_MALFORMED;\"\n        if self.basic:\n",
+   "new": "        t = self.t()\n        other = \"return P_E_MALFORMED;\"\n        if False:\n"
+  },
+  {
+   "label": "CB7 C keeping the 0 bits that BASIC-PER has at the end of named bits",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"      st = P_bits_resize(a, &{lv}, {t});\\n",
+   "new": "f\"      (void)P_bits_resize;\\n"
+  },
+  {
+   "label": "CB8 C refusing under BASIC-PER a time that DER does not spell",
+   "expects": "test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    return f\"  {held} {{\\n    if (!rin->basic) return {status};\\n{loose}  }}\\n\"\n",
+   "new": "    return f\"  {held} return {status};\\n\"\n"
+  },
+  {
+   "label": "CB9 C reading under BASIC-PER any text as a time",
+   "expects": "test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        f\"  if (!{fn}_ber_ok({lv}.p, {lv}.n)) return {status};\\n\"\n",
+   "new": "        f\"  if (!P_digits({lv}.p, 1u)) return {status};\\n\"\n"
+  },
+  {
+   "label": "CB10 C reading under BASIC-PER an extension bit over a number of the root",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if ({_root_test(t, low, high, k)}) return P_E_MALFORMED;",
+   "new": "if ({self._second(_root_test(t, low, high, k))}) return P_E_MALFORMED;"
+  },
+  {
+   "label": "CB11 C's decoder of the canonical form given to who asks for BASIC-PER's",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "enumerate((pub_d, self.basic_entry(c)))",
+   "new": "enumerate((self.basic_entry(c), pub_d))"
+  },
+  {
+   "label": "CB12 C reading an open type of BASIC-PER by the canonical rules",
+   "expects": "test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{r}.nbytes = {octets}.n;{self._begins(r)}\\n\"\n",
+   "new": "{r}.nbytes = {octets}.n;{self._begins(r)} {r}.basic = 0;\\n\"\n"
+  },
+  {
+   "label": "CB13 C reading an addition of BASIC-PER by the canonical rules",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + f\"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\"\n            f\"{self._begins(t)}\\n\"\n",
+   "new": "            + f\"{t}.base = {b}; {t}.pos = 0u; {t}.len = 8u * {n}; {t}.nbytes = {n};\"\n            f\"{self._begins(t)} {t}.basic = 0;\\n\"\n"
+  },
+  {
+   "label": "CB14 a reader of BASIC-PER asked for of no rule of X.691",
+   "expects": "test_a_file_without_the_reader_of_basic_per_has_no_trace_of_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if basic and not any(e.basic for e in emitters):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CB15 a file that has no reader of BASIC-PER changed by it",
+   "expects": "test_a_file_without_the_reader_of_basic_per_has_no_trace_of_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if any(e.basic for e in emitters):\n        library =",
+   "new": "    if any(e.per for e in emitters):\n        library ="
+  },
+  {
+   "label": "CB16 the oracle refusing under BASIC-PER 0 bits at the end of named bits",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER",
+   "new": "    if True:\n        raise Asn1Error(\n            f\"{kind.name}: {value.bit_length} bits, and CANONICAL-PER"
+  },
+  {
+   "label": "CB17 the oracle refusing under BASIC-PER a component sent at its DEFAULT",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/per.py",
+   "old": "    there: dict[str, bytes] | None = {} if rules is PerRules.CANONICAL else None\n",
+   "new": "    there: dict[str, bytes] | None = {}\n"
+  },
+  {
+   "label": "CB18 the oracle refusing under BASIC-PER a SET OF in another order",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/per.py",
+   "old": "    ordered = isinstance(kind, SetOf) and rules is PerRules.CANONICAL\n    out: list = []\n",
+   "new": "    ordered = isinstance(kind, SetOf)\n    out: list = []\n"
+  },
+  {
+   "label": "CB19 the oracle refusing under BASIC-PER an extension bit over no addition",
+   "expects": "test_each_clause_that_the_rule_sets_differ_in_and_each_they_share_has_its_reading",
+   "path": "bcir/asn1/per.py",
+   "old": "    if rules is PerRules.CANONICAL and not any(flags):\n",
+   "new": "    if not any(flags):\n"
+  },
+  {
+   "label": "CB20 the oracle refusing under BASIC-PER a time that DER does not spell",
+   "expects": "test_basic_per_reads_every_time_x680_admits_and_no_encoder_writes_but_ders",
+   "path": "bcir/asn1/per.py",
+   "old": "der=rules is PerRules.CANONICAL)",
+   "new": "der=True)"
+  },
+  {
+   "label": "CB21 a sender that takes no choice there is",
+   "expects": "test_every_spelling_a_sender_chooses_is_the_one_value_to_basic_per_and_refused_by_canonical_per",
+   "path": "bcir/tests/asn1_per_sender.py",
+   "old": "        if choice not in self.may or self.rng.random() >= self.often:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "CB22 a sender that takes a choice it was not given",
+   "expects": "test_a_sender_that_takes_no_choice_writes_canonical_per",
+   "path": "bcir/tests/asn1_per_sender.py",
+   "old": "        if choice not in self.may or self.rng.random() >= self.often:\n",
+   "new": "        if self.rng.random() >= self.often:\n"
+  }
+ ]
+}

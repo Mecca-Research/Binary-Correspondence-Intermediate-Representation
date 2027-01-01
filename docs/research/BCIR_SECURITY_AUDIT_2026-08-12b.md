@@ -37,9 +37,8 @@ in, and both predictions held.
 
 ### 2.1 The text rails read Python's digits, not X.680's (5 defects)
 
-X.680 §12.26 spells an arc out as *"an arbitrarily long sequence of ISO/IEC 10646 characters in
-the range 0 (DIGIT ZERO) to 9 (DIGIT NINE)"*, and adds that it *"shall not commence with a 0
-(DIGIT ZERO) character unless it has only a single character"*.
+X.680 §12.26 names the characters of an arc one by one, DIGIT ZERO to DIGIT NINE of ISO/IEC 10646
+and no other, and lets a zero stand first only where it stands alone.
 
 | # | Clause | Accepted |
 |---|---|---|

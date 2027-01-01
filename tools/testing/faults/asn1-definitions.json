@@ -1,0 +1,750 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x680:test_each_rule_of_the_notation_gives_its_verdict",
+  "bcir.tests.test_asn1_definitions:test_a_definition_is_another_where_the_two_read_alike",
+  "bcir.tests.test_asn1_definitions:test_two_definitions_are_compared_once_however_often_they_are_met",
+  "bcir.tests.test_asn1_definitions:test_what_is_taken_for_alike_on_the_way_to_a_difference_is_not_known_to_be",
+  "bcir.tests.test_asn1_definitions:test_a_module_is_refused_for_its_own_value_whatever_another_was_refused_for",
+  "bcir.tests.test_asn1_x683:test_modules_that_are_none_are_refused_in_any_order",
+  "bcir.tests.test_asn1_x680:test_a_module_of_each_rule_prints_as_it_rereads"
+ ],
+ "faults": [
+  {
+   "label": "DF-1 a SEQUENCE and a SET of one kind",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if type(one) is not type(other):\n        return False\n    if isinstance(one, Primitive):\n        return one.universal",
+   "new": "    if isinstance(one, Primitive):\n        return one.universal"
+  },
+  {
+   "label": "DF-2 enumerations of one kind whatever their items",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.universal == other.universal and _item_apart(one, other) is None",
+   "new": "return one.universal == other.universal"
+  },
+  {
+   "label": "DF-3 a Primitive of one kind with every other that has no items",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.universal == other.universal and _item_apart(one, other) is None",
+   "new": "return _item_apart(one, other) is None"
+  },
+  {
+   "label": "DF-4 open types of two fields of one kind",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.name == other.name or one.field is other.field is None",
+   "new": "return True"
+  },
+  {
+   "label": "DF-5 an ANY DEFINED BY no ANY",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.name == other.name or one.field is other.field is None",
+   "new": "return one.name == other.name"
+  },
+  {
+   "label": "DF-6 a list of a named element of one kind with one of none",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return one.identifier == other.identifier\n    return one.extensible",
+   "new": "        return True\n    return one.extensible"
+  },
+  {
+   "label": "DF-7 a marker that counts for nothing",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.extensible == other.extensible and pdv_name(one) == pdv_name(other)",
+   "new": "return pdv_name(one) == pdv_name(other)"
+  },
+  {
+   "label": "DF-8 an EXTERNAL one with a SEQUENCE that reads like it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return one.extensible == other.extensible and pdv_name(one) == pdv_name(other)",
+   "new": "return one.extensible == other.extensible"
+  },
+  {
+   "label": "DF-9 no string's value one of another string's",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return any(kinds <= group for group in _MAPPED_STRINGS)",
+   "new": "    return False"
+  },
+  {
+   "label": "DF-10 the strings of C.5.3 taken for those of C.5.2",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            Universal.BMP_STRING,\n            Universal.GENERALIZED_TIME,",
+   "new": "            Universal.BMP_STRING,\n            Universal.GENERAL_STRING,\n            Universal.TELETEX_STRING,\n            Universal.GENERALIZED_TIME,"
+  },
+  {
+   "label": "DF-11 a time no VisibleString",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            Universal.GENERALIZED_TIME,\n            Universal.UTC_TIME,\n        )\n    ),\n    frozenset(",
+   "new": "        )\n    ),\n    frozenset("
+  },
+  {
+   "label": "DF-12 an ObjectDescriptor no GraphicString",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    frozenset((Universal.GRAPHIC_STRING, Universal.OBJECT_DESCRIPTOR)),\n",
+   "new": ""
+  },
+  {
+   "label": "DF-13 one string of C.5.2 enough",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return any(kinds <= group for group in _MAPPED_STRINGS)",
+   "new": "    return any(kinds & group for group in _MAPPED_STRINGS)"
+  },
+  {
+   "label": "DF-14 values mapped by the types as far as they are references",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    here, there = _defined(governor), _defined(wanted)\n    if _one_kind(here, there):",
+   "new": "    here, there = governor, wanted\n    if _one_kind(here, there):"
+  },
+  {
+   "label": "DF-15 an enumeration's root by its order",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            (_root_items(one), _root_items(other)),\n",
+   "new": "            (one.enumeration or (), other.enumeration or ()),\n"
+  },
+  {
+   "label": "DF-16 an enumeration's additions passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            (one.enum_extension or (), other.enum_extension or ()),\n",
+   "new": ""
+  },
+  {
+   "label": "DF-17 an enumeration's additions by their names",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            (one.enum_extension or (), other.enum_extension or ()),\n",
+   "new": "            (sorted(one.enum_extension or ()), sorted(other.enum_extension or ())),\n"
+  },
+  {
+   "label": "DF-18 an enumeration's items by their names alone",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if mine != theirs:\n                pairs = ",
+   "new": "            if [name for name, _ in mine] != [name for name, _ in theirs]:\n                pairs = "
+  },
+  {
+   "label": "DF-19 an enumeration's marker passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return None if one.enum_extensible == other.enum_extensible else \"...\"",
+   "new": "    return None"
+  },
+  {
+   "label": "DF-20 an item of the other enumeration said first",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "return next((other or one)[0] for one, other in pairs if one != other)",
+   "new": "return next((one or other)[0] for one, other in pairs if one != other)"
+  },
+  {
+   "label": "DF-21 a type's marker not said",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return None if one.extensible == other.extensible else \"...\"",
+   "new": "        return None"
+  },
+  {
+   "label": "DF-22 what two that are apart have in common kept",
+   "expects": "test_what_is_taken_for_alike_on_the_way_to_a_difference_is_not_known_to_be",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if not alike:  # so what was taken for alike on the way may be none\n                self.__init__()",
+   "new": "            pass"
+  },
+  {
+   "label": "DF-23 a type compared as the reference it is",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            mine, theirs = map(_resolved, pair)",
+   "new": "            mine, theirs = pair"
+  },
+  {
+   "label": "DF-24 the way without the item",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                return way if item is None else (way, item)",
+   "new": "                return way"
+  },
+  {
+   "label": "DF-25 a constraint on the types themselves counted",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if way and not _said_alike(mine, theirs, types):",
+   "new": "            if not _said_alike(mine, theirs, types):"
+  },
+  {
+   "label": "DF-26 what is said of a part passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if way and not _said_alike(mine, theirs, types):\n                return way\n",
+   "new": ""
+  },
+  {
+   "label": "DF-27 the tags of a CHOICE by place told apart",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "a.like(b, by_place and not a.extension)",
+   "new": "a.like(b, False)"
+  },
+  {
+   "label": "DF-28 the tags of a CHOICE never told apart",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "by_place = isinstance(mine, Choice) and all(map(_tagged_by_place, parts))",
+   "new": "by_place = isinstance(mine, Choice)"
+  },
+  {
+   "label": "DF-29 the tags of a SEQUENCE by place never told apart",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "by_place = isinstance(mine, Choice) and all(map(_tagged_by_place, parts))",
+   "new": "by_place = all(map(_tagged_by_place, parts))"
+  },
+  {
+   "label": "DF-30 the tags of a CHOICE's additions by its root's",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "a.like(b, by_place and not a.extension)",
+   "new": "a.like(b, by_place)"
+  },
+  {
+   "label": "DF-31 by place where one of the two is",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "all(map(_tagged_by_place, parts))",
+   "new": "any(map(_tagged_by_place, parts))"
+  },
+  {
+   "label": "DF-32 the parts of the shorter alone",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                for a, b in itertools.zip_longest(*parts):",
+   "new": "                for a, b in zip(*parts):"
+  },
+  {
+   "label": "DF-33 a part that only the first has not said",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                        return way, (b or a).name",
+   "new": "                        return (way, b.name) if b else way"
+  },
+  {
+   "label": "DF-34 a part's name by the first",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                        return way, (b or a).name",
+   "new": "                        return way, (a or b).name"
+  },
+  {
+   "label": "DF-35 DEFAULTs not compared",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    if a.held is not None:\n                        defaults.append(((way, a.name), a.held, b.held))\n",
+   "new": ""
+  },
+  {
+   "label": "DF-36 the types of the parts not compared",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "                    types.append((a.name, a.type, b.type))\n",
+   "new": ""
+  },
+  {
+   "label": "DF-37 the last part first",
+   "expects": "test_two_definitions_are_compared_once_however_often_they_are_met",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            todo += [((way, name), a, b) for name, a, b in reversed(types)]",
+   "new": "            todo += [((way, name), a, b) for name, a, b in types]"
+  },
+  {
+   "label": "DF-38 DEFAULTs by their notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if _key(a.default) != _key(b.default) and not holds_default(b, a.default):",
+   "new": "            if _key(a.default) != _key(b.default):"
+  },
+  {
+   "label": "DF-39 a DEFAULT's place not said",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            if _key(a.default) != _key(b.default) and not holds_default(b, a.default):\n                return at",
+   "new": "            if _key(a.default) != _key(b.default) and not holds_default(b, a.default):\n                return at[0]"
+  },
+  {
+   "label": "DF-40 what is alike to one thing alike to all",
+   "expects": "test_two_definitions_are_compared_once_however_often_they_are_met",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if a == b:\n            return True\n        if self._many.get(a, 1)",
+   "new": "        if a == b or a in self._many:\n            return True\n        if self._many.get(a, 1)"
+  },
+  {
+   "label": "DF-41 a list with nothing in it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    names = (\"components\", \"alternatives\", \"element\")",
+   "new": "    names = (\"components\", \"alternatives\")"
+  },
+  {
+   "label": "DF-42 a CHOICE with nothing in it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    names = (\"components\", \"alternatives\", \"element\")",
+   "new": "    names = (\"components\", \"element\")"
+  },
+  {
+   "label": "DF-43 a part's name passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self[:5] == other[:5] and (",
+   "new": "        return self[1:5] == other[1:5] and ("
+  },
+  {
+   "label": "DF-44 an addition as good as a root's part",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self[:5] == other[:5] and (",
+   "new": "        return (self[0], *self[2:5]) == (other[0], *other[2:5]) and ("
+  },
+  {
+   "label": "DF-45 a bracket passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self[:5] == other[:5] and (",
+   "new": "        return (*self[:2], *self[3:5]) == (*other[:2], *other[3:5]) and ("
+  },
+  {
+   "label": "DF-46 OPTIONAL passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self[:5] == other[:5] and (",
+   "new": "        return (*self[:3], self[4]) == (*other[:3], other[4]) and ("
+  },
+  {
+   "label": "DF-47 whether there is a DEFAULT passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return self[:5] == other[:5] and (",
+   "new": "        return self[:4] == other[:4] and ("
+  },
+  {
+   "label": "DF-48 a part's tag passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "(whatever_its_tag or self.tag == other.tag)",
+   "new": "True"
+  },
+  {
+   "label": "DF-49 an element's tag passed over",
+   "expects": "test_a_definition_is_another_where_the_two_read_alike",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "_Part(\" element\", False, None, False, False, _outermost(element), element, None)",
+   "new": "_Part(\" element\", False, None, False, False, None, element, None)"
+  },
+  {
+   "label": "DF-50 the root of a SET or a CHOICE in the order written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(kind, Sequence):\n        root.sort(key=lambda comp: comp.name)\n",
+   "new": ""
+  },
+  {
+   "label": "DF-51 the root of a SEQUENCE by its names",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if not isinstance(kind, Sequence):\n        root.sort(key=lambda comp: comp.name)\n",
+   "new": "    root.sort(key=lambda comp: comp.name)\n"
+  },
+  {
+   "label": "DF-52 the additions where they are written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    root = [comp for comp in _inside(kind) if not comp.extension]",
+   "new": "    root = list(_inside(kind))"
+  },
+  {
+   "label": "DF-53 one bracket as good as two",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        bracket = None if comp.group is None else brackets",
+   "new": "        bracket = None if comp.group is None else 1"
+  },
+  {
+   "label": "DF-54 a bracket one part",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for each in (comp,) if comp.group is None else comp.group:\n            own = ()",
+   "new": "        for each in (comp,):\n            own = ()"
+  },
+  {
+   "label": "DF-55 a tag by its number alone",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "own = () if each.tag is None else ((each.tag_class, each.tag),)",
+   "new": "own = () if each.tag is None else ((TagClass.CONTEXT, each.tag),)"
+  },
+  {
+   "label": "DF-56 a time's DEFAULT compared as it is written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "each.has_default and not _is_a_time(each.type)",
+   "new": "each.has_default"
+  },
+  {
+   "label": "DF-57 by place where a tag is written twice",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return set(root) == {(TagClass.CONTEXT, k) for k in range(len(root))}",
+   "new": "    return {tag and tag[0] for tag in root} == {TagClass.CONTEXT}"
+  },
+  {
+   "label": "DF-58 by place with the additions",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    root = [part.tag for part in parts if not part.extension]",
+   "new": "    root = [part.tag for part in parts]"
+  },
+  {
+   "label": "DF-59 a time known only where no reference is",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return getattr(_resolved(kind), \"universal\", None) in TIME_TYPES",
+   "new": "    return getattr(kind, \"universal\", None) in TIME_TYPES"
+  },
+  {
+   "label": "DF-60 a tag behind a reference not seen",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        kind = kind.resolved()\n    return own[0] if own else None",
+   "new": "        break\n    return own[0] if own else None"
+  },
+  {
+   "label": "DF-61 the innermost tag",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return own[0] if own else None",
+   "new": "    return own[-1] if own else None"
+  },
+  {
+   "label": "DF-62 whether a tag is EXPLICIT counted",
+   "expects": "test_a_definition_is_another_where_the_two_read_alike",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        own = tuple(tag[:2] for tag in kind.tags or ())",
+   "new": "        own = tuple(kind.tags or ())"
+  },
+  {
+   "label": "DF-63 the field of an open type passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(mine, OpenType) and mine.name != theirs.name:  # `KLT.&T`, `ANY DEFINED BY a`\n        return False\n",
+   "new": ""
+  },
+  {
+   "label": "DF-64 named numbers passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if {*getattr(mine, \"numbers\", ())} != {*getattr(theirs, \"numbers\", ())}:\n        return False\n",
+   "new": ""
+  },
+  {
+   "label": "DF-65 named numbers in the order written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if {*getattr(mine, \"numbers\", ())} != {*getattr(theirs, \"numbers\", ())}:",
+   "new": "    if [*getattr(mine, \"numbers\", ())] != [*getattr(theirs, \"numbers\", ())]:"
+  },
+  {
+   "label": "DF-66 constraints passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return _alike(a, b, types) and all(",
+   "new": "    return all("
+  },
+  {
+   "label": "DF-67 a time's constraint compared as it is written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if _is_a_time(mine) or pdv_name(mine) is not None:",
+   "new": "    if pdv_name(mine) is not None:"
+  },
+  {
+   "label": "DF-68 a time's constraint passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        a, b = a is not None, b is not None\n",
+   "new": "        a, b = None, None\n"
+  },
+  {
+   "label": "DF-69 an EXTERNAL's constraint compared as it is written",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if _is_a_time(mine) or pdv_name(mine) is not None:",
+   "new": "    if _is_a_time(mine):"
+  },
+  {
+   "label": "DF-70 the type contained passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        \"contains\", \"encoded_by\", \"table_values\"",
+   "new": "        \"encoded_by\", \"table_values\""
+  },
+  {
+   "label": "DF-71 the rules of a contents constraint passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        \"contains\", \"encoded_by\", \"table_values\"",
+   "new": "        \"contains\", \"table_values\""
+  },
+  {
+   "label": "DF-72 the values of a table passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "\"encoded_by\", \"table_values\", \"table_extensible\", \"table_relation\", \"table\",",
+   "new": "\"encoded_by\", \"table_extensible\", \"table_relation\", \"table\","
+  },
+  {
+   "label": "DF-73 the marker of a table passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "\"table_values\", \"table_extensible\", \"table_relation\", \"table\",",
+   "new": "\"table_values\", \"table_relation\", \"table\","
+  },
+  {
+   "label": "DF-74 the relation of a value passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "\"table_extensible\", \"table_relation\", \"table\",",
+   "new": "\"table_extensible\", \"table\","
+  },
+  {
+   "label": "DF-75 the table of an open type passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "\"table_relation\", \"table\", \"field\",",
+   "new": "\"table_relation\", \"field\","
+  },
+  {
+   "label": "DF-76 where an open type's components are passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        \"governing\", \"governing_fields\", \"governing_levels\",\n    )  # fmt: skip",
+   "new": "        \"governing_fields\", \"governing_levels\",\n    )  # fmt: skip"
+  },
+  {
+   "label": "DF-77 how far up an open type's components are passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        \"governing\", \"governing_fields\", \"governing_levels\",\n    )  # fmt: skip",
+   "new": "        \"governing\", \"governing_fields\",\n    )  # fmt: skip"
+  },
+  {
+   "label": "DF-78 a type in a constraint taken for any",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        types.append((\"\", one, other))\n        return _outermost(one) == _outermost(other)",
+   "new": "        return _outermost(one) == _outermost(other)"
+  },
+  {
+   "label": "DF-79 the tag of a type in a constraint passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        types.append((\"\", one, other))\n        return _outermost(one) == _outermost(other)",
+   "new": "        types.append((\"\", one, other))\n        return True"
+  },
+  {
+   "label": "DF-80 constraints of two kinds one",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if type(one) is not type(other):\n        return False\n    if isinstance(one, (_constraints.OfType",
+   "new": "    if type(one) is not type(other):\n        return True\n    if isinstance(one, (_constraints.OfType"
+  },
+  {
+   "label": "DF-81 the rules after a CONTAINING passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return len({*rules}) == 1 and _alike(one.type, other.type, types)",
+   "new": "        return _alike(one.type, other.type, types)"
+  },
+  {
+   "label": "DF-82 a type by the notation for it",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(one, (_constraints.OfType, _constraints.Containing)):\n        rules =",
+   "new": "    if isinstance(one, ()):\n        rules ="
+  },
+  {
+   "label": "DF-83 a value set from objects by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    if isinstance(one, _constraints.FromObjects):\n        return one.extensible == other.extensible and _alike(one.column, other.column, types)\n",
+   "new": ""
+  },
+  {
+   "label": "DF-84 the marker of a value set from objects passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return one.extensible == other.extensible and _alike(one.column, other.column, types)",
+   "new": "        return _alike(one.column, other.column, types)"
+  },
+  {
+   "label": "DF-85 the column of a value set from objects passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return one.extensible == other.extensible and _alike(one.column, other.column, types)",
+   "new": "        return one.extensible == other.extensible"
+  },
+  {
+   "label": "DF-86 a union by its parentheses",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        one, other = _flattened(one), _flattened(other)",
+   "new": "        one, other = one.parts, other.parts"
+  },
+  {
+   "label": "DF-87 the names of a row's fields passed over",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if one.keys() != other.keys():\n            return False\n",
+   "new": ""
+  },
+  {
+   "label": "DF-88 two that hold as many alike",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return len(one) == len(other) and all(map(_alike, one, other, itertools.repeat(types)))",
+   "new": "    return len(one) == len(other)"
+  },
+  {
+   "label": "DF-89 one that holds more alike",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return len(one) == len(other) and all(map(_alike, one, other, itertools.repeat(types)))",
+   "new": "    return all(map(_alike, one, other, itertools.repeat(types)))"
+  },
+  {
+   "label": "DF-90 the parts within a part of a union as one",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        out += _flattened(part) if type(part) is type(held) else [part]",
+   "new": "        out += [*part.parts] if type(part) is type(held) else [part]"
+  },
+  {
+   "label": "DF-91 the parts of an intersection in a union spread too",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        out += _flattened(part) if type(part) is type(held) else [part]",
+   "new": "        out += _flattened(part) if hasattr(part, \"parts\") else [part]"
+  },
+  {
+   "label": "DF-92 an Extensible by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.Extensible,\n    _constraints.Except,\n    _constraints.Size,",
+   "new": "    _constraints.Except,\n    _constraints.Size,"
+  },
+  {
+   "label": "DF-93 an Except by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.Extensible,\n    _constraints.Except,\n    _constraints.Size,",
+   "new": "    _constraints.Extensible,\n    _constraints.Size,"
+  },
+  {
+   "label": "DF-94 a SIZE by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.Size,\n    _constraints.PermittedAlphabet,\n    _constraints.WithComponent,",
+   "new": "    _constraints.PermittedAlphabet,\n    _constraints.WithComponent,"
+  },
+  {
+   "label": "DF-95 a FROM by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.Size,\n    _constraints.PermittedAlphabet,\n    _constraints.WithComponent,",
+   "new": "    _constraints.Size,\n    _constraints.WithComponent,"
+  },
+  {
+   "label": "DF-96 a WITH COMPONENT by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.WithComponent,\n    _constraints.WithComponents,\n    ObjectSetTable,",
+   "new": "    _constraints.WithComponents,\n    ObjectSetTable,"
+  },
+  {
+   "label": "DF-97 a WITH COMPONENTS by its notation",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    _constraints.WithComponent,\n    _constraints.WithComponents,\n    ObjectSetTable,",
+   "new": "    _constraints.WithComponent,\n    ObjectSetTable,"
+  },
+  {
+   "label": "DF-98 definitions never compared",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for whose, (one, other, said, clause) in shared.to_be_alike:",
+   "new": "        for whose, (one, other, said, clause) in ():"
+  },
+  {
+   "label": "DF-99 whose refusal it is not kept",
+   "expects": "test_modules_that_are_none_are_refused_in_any_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._shared.to_be_alike.append((self._shared.whose, (one, other, said, clause)))",
+   "new": "            self._shared.to_be_alike.append((self, (one, other, said, clause)))"
+  },
+  {
+   "label": "DF-100 a refusal taken for the module's that is run",
+   "expects": "test_a_module_is_refused_for_its_own_value_whatever_another_was_refused_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        for whose, (one, other, said, clause) in shared.to_be_alike:\n            with contextlib.suppress(*absent), self._asking(whose):\n",
+   "new": "        for _whose, (one, other, said, clause) in shared.to_be_alike:\n            with contextlib.suppress(*absent):\n"
+  },
+  {
+   "label": "DF-101 a contained subtype of another definition taken",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            self._hold_alike(target, parent, no_subtype, \"51.3, C.3\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "DF-102 the item of the type contained said",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "_two_definitions(no_subtype, _item_apart(target, parent), \"51.3\")",
+   "new": "_two_definitions(no_subtype, _item_apart(parent, target), \"51.3\")"
+  },
+  {
+   "label": "DF-103 what the types themselves tell not asked",
+   "expects": "test_each_rule_of_the_notation_gives_its_verdict",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if not _maps_to(one, other):\n            raise Asn1SemanticError(\n                _two_definitions(said, _item_apart(_defined(one), _defined(other)), clause)\n            )\n",
+   "new": ""
+  },
+  {
+   "label": "DF-104 a union within a union printed as its parts",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/asn1/constraints.py",
+   "old": "\" | \".join(_inner(p, (Union, Extensible)) for p in self.parts)",
+   "new": "\" | \".join(_inner(p, (Extensible,)) for p in self.parts)"
+  },
+  {
+   "label": "DF-105 an intersection within an intersection printed as its parts",
+   "expects": "test_a_module_of_each_rule_prints_as_it_rereads",
+   "path": "bcir/asn1/constraints.py",
+   "old": "_inner(p, (Union, Intersection, Extensible))",
+   "new": "_inner(p, (Union, Extensible))"
+  }
+ ]
+}

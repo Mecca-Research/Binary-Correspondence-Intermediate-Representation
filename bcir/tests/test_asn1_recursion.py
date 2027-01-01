@@ -22,13 +22,35 @@ Every test here was RED on the parent and states the property, not the repair.
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
+import random
 from unittest import mock
 
 from bcir.asn1 import encode_plan, jer, jer_plan, oer, per, xer
-from bcir.asn1.schema import MAX_RECURSION, SequenceOf, Primitive
-from bcir.asn1.tags import Asn1Error, Universal
+from bcir.asn1.codec import Strictness
+from bcir.asn1.schema import (
+    MAX_RECURSION,
+    Choice,
+    Component,
+    Primitive,
+    Reference,
+    SequenceOf,
+    Way,
+    resolve,
+)
+from bcir.asn1.tags import Asn1Error, TagClass, Universal
+from bcir.asn1.tlv import decode_one, encode_tlv
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module
-from bcir.frontends.asn1.lower import Lowerer, containment_graph
+from bcir.frontends.asn1.lexer import Asn1SyntaxError
+from bcir.frontends.asn1.lower import (
+    Lowerer,
+    _as_far,
+    _defined,
+    _needs_explicit_tag,
+    containment_graph,
+)
+from bcir.tests import asn1_subtype_gen as sg
 
 _SOURCE = """M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   Node ::= SEQUENCE { label INTEGER (0..255), children SEQUENCE (SIZE (0..4)) OF Node }
@@ -190,13 +212,11 @@ def test_a_json_text_nested_past_the_parser_is_a_verdict():
 
 def test_a_recursive_type_compiles_to_a_jer_plan_with_a_back_edge():
     """The plan stays finite: the reference compiles to a `ref` node naming the ancestor's
-    path, the plan says it needs a reader that knows one (version 2), and a decode through
-    the plan traces the value's whole depth. A plan with no recursion is version 1 and has no
-    `ref` -- the bytes of every existing descriptor are unchanged."""
+    path, and a decode through the plan traces the value's whole depth. A plan with no recursion
+    has no `ref`."""
     module = _lowered().module
     plan = jer_plan.compile_plan(module.types["Node"], module="M", type_name="Node")
     text = plan.serialize().decode()
-    assert plan.plan_version == jer_plan.PLAN_VERSION_RECURSIVE
     assert "node ./children[] kind=ref" in text and text.rstrip().endswith("ref=.")
     assert " depth=? " in text
     value, trace = jer_plan.decode_with_plan(
@@ -209,7 +229,7 @@ def test_a_recursive_type_compiles_to_a_jer_plan_with_a_back_edge():
     mutual = jer_plan.compile_plan(module.types["B"], module="M", type_name="B")
     assert "ref=./a" in mutual.serialize().decode()
     flat = jer_plan.compile_plan(module.types["Leaf"].components[0].type, module="M", type_name="X")
-    assert flat.plan_version == jer_plan.PLAN_VERSION and "ref=" not in flat.serialize().decode()
+    assert "ref=" not in flat.serialize().decode()
 
 
 def test_the_write_plan_refuses_a_recursive_type_by_naming_its_cycle():
@@ -237,6 +257,26 @@ def test_the_containment_graph_names_exactly_the_recursive_types():
     }
     graph = containment_graph(lowered.node)
     assert graph["Leaf"] == ("Node",) and graph["Uses"] == () and graph["IntTree"] == ("Tree",)
+
+
+def test_a_type_that_an_instance_holds_by_an_actual_parameter_is_contained():
+    """An actual that is a name in capitals alone may be a type's, or a class's or an object set's (X.683 9.5): where the
+    module assigns it a type, the instance has that type in it. One that hides behind a dummy's name is not that type."""
+    body = """Box {X} ::= SEQUENCE { x X }
+Two {X, INTEGER : n} ::= SEQUENCE { x X, y INTEGER (0..n) }
+B ::= SEQUENCE { a Box {B} OPTIONAL }
+Bee ::= SEQUENCE { a Box {Bee} OPTIONAL }
+C ::= SEQUENCE { a Two {D, 5} OPTIONAL }
+D ::= SEQUENCE { a Box {C} OPTIONAL }
+E ::= SEQUENCE { a Box {INTEGER} OPTIONAL, b B OPTIONAL }
+Hid {B} ::= SEQUENCE { x Box {B} }"""
+    lowered = compile_module(_module(body), "actuals")
+    assert lowered.recursive == {"B": ("B",), "Bee": ("Bee",), "C": ("C", "D"), "D": ("C", "D")}
+    assert containment_graph(lowered.node)["Hid"] == ("Box",)
+    value = {"a": {"x": {"a": {"x": {}}}}}
+    for name in ("B", "Bee"):
+        kind = lowered.module.types[name]
+        assert oer.decode_oer(kind, oer.encode_oer(kind, value)) == value, name
 
 
 def test_recursion_round_trips_in_every_tagging_environment():
@@ -312,23 +352,30 @@ def test_a_recursive_instance_of_a_choice_template_lowers_on_every_rail():
     """X.683 instances recurse as assigned types do. In `E {T} ::= CHOICE { lit T, neg E {T} }`
     the inner `E {T}` is the instance being built, a CHOICE, so the tag over it is EXPLICIT
     (X.680 31.2.7) -- decided from the instance's substituted body, since the instance does not
-    exist yet. The same holds for a template of another module (X.683 9.8), and for an imported
+    exist yet. The tag over the dummy `T` is EXPLICIT whatever it stands for (31.2.7 c). The same
+    holds for a template of another module (X.683 9.8), and for an imported
     template whose tag over a dummy (IMPLICIT by its module's default) stands over this
     module's recursive CHOICE: the tag is EXPLICIT because of what the actual is."""
     value = ("neg", ("neg", ("lit", 5)))
     local = compile_module(
         _module("  E {T} ::= CHOICE { lit T, neg E {T} }\n  IntE ::= E {INTEGER}"), "<t>"
     ).module
-    assert local.encode("IntE", ("neg", ("lit", 5))).hex() == "a103800105"
+    assert local.encode("IntE", ("neg", ("lit", 5))).hex() == "a105a003020105"
     lib = compile_module(_module("  E {T} ::= CHOICE { lit T, neg E {T} }", "Lib"), "<lib>")
     imported = compile_module(
-        _module("  IntE ::= E {INTEGER}", "User", "EXPLICIT"), "<u>", {"Lib": lib}
+        _module("  IMPORTS E FROM Lib;\n  IntE ::= E {INTEGER}", "User", "EXPLICIT"),
+        "<u>",
+        {"Lib": lib},
     ).module
     wrap = compile_module(
         _module("  Wrap {T} ::= SEQUENCE { a [0] T }", "WrapLib", "IMPLICIT"), "<w>"
     )
     wrapped = compile_module(
-        _module("  E ::= CHOICE { lit INTEGER, w Wrap {E} }", "User", "EXPLICIT"),
+        _module(
+            "  IMPORTS Wrap FROM WrapLib;\n  E ::= CHOICE { lit INTEGER, w Wrap {E} }",
+            "User",
+            "EXPLICIT",
+        ),
         "<u>",
         {"WrapLib": wrap},
     ).module
@@ -355,9 +402,47 @@ def test_a_type_defined_only_as_a_reference_to_itself_is_refused_by_name():
         ("  A ::= A", "(A -> A)"),
         ("  A ::= [0] A", "(A -> A)"),
         ("  A ::= B (SIZE (1..2))\n  B ::= A", "(A -> B -> A)"),
-        ("  W {T} ::= W {T}\n  A ::= W {INTEGER}", "(W{...} -> W{...})"),
     ):
         _refused(_module(body), f"is defined only as a reference to itself {cycle}")
+    _refused(_module("  W {T} ::= W {T}\n  A ::= W {INTEGER}"), "type W leads back to itself")
+
+
+def test_a_chain_of_references_names_the_type_at_its_end_however_long_it_is():
+    """And one that comes back to where it has been names none, wherever on the way that is. The walks along references
+    counted 64 steps and took a longer chain for a circle."""
+    null = Component("n", Primitive(Universal.NULL, "NULL"))
+    for many in (1, 2, 63, 64, 65, 300):
+        for end in (Primitive(Universal.INTEGER, "INTEGER"), Choice((null,), name="A0")):
+            names = {"A0": end}
+            names |= {f"A{k}": Reference(f"A{k - 1}", names) for k in range(1, many)}
+            last = Reference(f"A{many - 1}", names)
+            assert resolve(last) is end and _as_far(last) is end and _defined(last) is end, many
+            assert _needs_explicit_tag(last) == isinstance(end, Choice), many
+            if isinstance(end, Choice):
+                assert last.alternative_tags() == end.alternative_tags(), many
+            else:
+                assert last.untagged_tag() == end.base_tag() == last.base_tag(), many
+    for before, circle in itertools.product(range(6), range(1, 10)):
+        on = [*range(before + circle), before]
+        names = {}
+        names |= {f"A{k}": Reference(f"A{then}", names) for k, then in itertools.pairwise(on)}
+        first = Reference("A0", names)
+        for ask in (
+            resolve,
+            Reference.untagged_tag,
+            Reference.base_tag,
+            Reference.alternative_tags,
+        ):
+            try:
+                ask(first)
+            except Asn1Error:
+                continue
+            raise AssertionError(("a circle has a type", before, circle, ask))
+        assert isinstance(_as_far(first), Reference) and isinstance(_defined(first), Reference)
+        way, steps, places = Way(), 0, [object() for _ in on[1:]]
+        while way.on(places[steps if steps < before else before + (steps - before) % circle]):
+            steps += 1
+        assert steps <= 3 * len(places), (before, circle, steps)
 
 
 def test_a_tag_decided_before_its_type_exists_is_held_to_the_type_built():
@@ -366,7 +451,8 @@ def test_a_tag_decided_before_its_type_exists_is_held_to_the_type_built():
     type built, so a misreading is refused rather than encoded -- proven by injecting one: a
     reader that takes every definition for "not a CHOICE"."""
     text = _module("  Expr ::= CHOICE { lit INTEGER, neg Expr }")
-    with mock.patch.object(Lowerer, "_reads_as_choice_or_open", lambda *_: False):
+    misread = lambda self, node, seen, body: (None, self, seen)  # noqa: E731
+    with mock.patch.object(Lowerer, "_reads_as", misread):
         _refused(text, "a tag over Expr was decided IMPLICIT before Expr was built")
     assert compile_module(text, "<t>").module.encode("Expr", ("neg", ("lit", 5))).hex() == (
         "a103800105"
@@ -393,6 +479,71 @@ def test_a_recursive_reference_carries_its_types_assigned_tag():
     choice = {"u": ("u", ("a", 3))}
     assert module.encode("HU", choice).hex() == "300766056603020103"
     assert module.decode("HU", module.encode("HU", choice)) == choice
+
+
+def test_the_tags_over_a_reference_to_a_reference_are_those_of_x690_8_14():
+    """X.690 8.14.3 and 8.14.4: an EXPLICIT tag is around the encoding of what it is on, and an IMPLICIT one is in the
+    place of the tag which that begins with, constructed where that is. So it is over any chain of references, whose
+    first tag is told before there is a value."""
+    number = Primitive(Universal.INTEGER, "INTEGER")
+    for kind, value in ((number, 5), (SequenceOf(number, "L"), [5])):
+        for ways in itertools.product((None, "IMPLICIT", "EXPLICIT"), repeat=4):
+            names, octets = {"T0": kind}, encode_tlv(kind.encode(value))
+            for at, way in enumerate(ways):
+                tags = () if way is None else ((TagClass.CONTEXT, at, way == "EXPLICIT"),)
+                names[f"T{at + 1}"] = Reference(f"T{at}", names, tags=tags)
+                if way == "EXPLICIT":
+                    octets = bytes((0xA0 | at, len(octets))) + octets
+                elif way == "IMPLICIT":
+                    octets = bytes((0x80 | octets[0] & 0x20 | at,)) + octets[1:]
+            made = names["T4"]
+            assert encode_tlv(made.encode(value)) == octets, ways
+            assert made.base_tag() == decode_one(octets).tag, ways
+            assert made.decode(decode_one(octets), strictness=Strictness.DER) == value, ways
+
+
+def _ring(node, way: tuple = (), done: set | None = None) -> list | None:
+    """What of `node`, a type, leads back to itself through everything that a type holds, an object set's rows and
+    what a constraint names with it, if no reference is on the way there."""
+    done = set() if done is None else done
+    if isinstance(node, dict):
+        held = node.values()
+    elif isinstance(node, (tuple, list)):
+        held = node
+    elif dataclasses.is_dataclass(node):
+        held = [getattr(node, field.name) for field in dataclasses.fields(node)]
+    else:
+        return None  # a reference, or no part of a type
+    if any(node is one for one in way):
+        return [type(one).__name__ for one in way]
+    if id(node) in done:
+        return None
+    rings = (_ring(one, (*way, node), done) for one in held)
+    found = next((ring for ring in rings if ring is not None), None)
+    done.add(id(node))
+    return found
+
+
+def test_a_type_leads_back_to_itself_only_through_a_reference():
+    """Each rail counts how deep a value nests where it follows a `Reference`, and a tool that walks a type ends there.
+    So one is on every ring: the front end puts it where a type is met while it is being built, or where the type of an
+    object is one that its own set constrains."""
+    rng, asked = random.Random(417), 0
+    for body in sg.RINGS:
+        lines = body.split("\n")
+        for _ in range(8):
+            text = _module("\n".join(rng.sample(lines, len(lines))))
+            for name, kind in compile_module(text, "ring").module.types.items():
+                assert _ring(kind) is None, (text, name, _ring(kind))
+    for gen in sg.subtype_modules(60, 418):
+        try:
+            types = compile_module(gen.text, "drawn").module.types
+        except (Asn1SemanticError, Asn1SyntaxError):
+            continue
+        for name, kind in types.items():
+            assert _ring(kind) is None, (gen.text, name, _ring(kind))
+            asked += 1
+    assert asked > 100, asked
 
 
 def test_a_contained_subtype_naming_an_alias_of_a_recursive_type_is_that_type():

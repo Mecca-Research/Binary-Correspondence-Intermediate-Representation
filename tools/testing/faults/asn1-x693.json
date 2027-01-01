@@ -1,0 +1,1279 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x693:test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+  "bcir.tests.test_asn1_x693:test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+  "bcir.tests.test_asn1_x693:test_what_a_later_version_sent_is_held_to_its_spelling_however_deep_it_nests",
+  "bcir.tests.test_asn1_x693:test_a_document_is_utf_8",
+  "bcir.tests.test_asn1_x693:test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+  "bcir.tests.test_asn1_x693:test_a_default_that_has_itself_in_it_has_no_cxer",
+  "bcir.tests.test_asn1_x693:test_a_real_of_base_2_comes_back_as_one_of_base_10",
+  "bcir.tests.test_asn1_x693:test_a_later_versions_text_is_read_and_held_to_its_spelling",
+  "bcir.tests.test_asn1_x693:test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands",
+  "bcir.tests.test_asn1_x693:test_the_instructions_of_extended_xer_say_nothing_to_these_rules",
+  "bcir.tests.test_asn1_xer:test_the_prolog_is_the_callers_choice_and_none_of_cxers",
+  "bcir.tests.test_asn1_xer:test_the_text_of_a_real_and_of_a_string",
+  "bcir.tests.test_asn1_xer:test_a_record_is_the_elements_that_its_types_name",
+  "bcir.tests.test_asn1_xer:test_a_sender_of_basic_xer_has_the_order_of_the_definition_and_white_space",
+  "bcir.tests.test_asn1_xer:test_an_open_type_that_the_table_tells_is_a_value_and_another_one_octets",
+  "bcir.tests.test_asn1_xer:test_a_document_is_named_by_the_caller_or_by_its_type",
+  "bcir.tests.test_asn1_xer:test_the_name_of_a_type_is_its_reference_or_the_one_of_table_4",
+  "bcir.tests.test_asn1_xer:test_the_items_of_a_list_built_in_python_are_named_by_their_types",
+  "bcir.tests.test_asn1_xer:test_a_value_may_be_given_in_the_forms_that_the_other_rails_take",
+  "bcir.tests.test_asn1_xer:test_a_type_that_no_notation_has_is_refused_by_its_number",
+  "bcir.tests.test_asn1_xer:test_a_set_with_untagged_choices_is_ordered_by_the_smallest_tag_in_each",
+  "bcir.tests.test_asn1_xer:test_the_rule_object_identifiers",
+  "bcir.tests.test_asn1_canonical_text:test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+  "bcir.tests.test_asn1_time_types:test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+  "bcir.tests.test_asn1_x697:test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+  "bcir.tests.test_asn1_xer:test_a_caller_names_what_no_notation_does",
+  "bcir.tests.test_asn1_x693:test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own",
+  "bcir.tests.test_asn1_order:test_a_type_is_called_what_it_is_written_as_in_every_order",
+  "bcir.tests.test_asn1_x693:test_a_type_of_another_module_has_its_reference_alone_for_a_name",
+  "bcir.tests.test_asn1_expansion:test_what_the_definitions_of_a_module_stand_for",
+  "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_a_type_is_written_as",
+  "bcir.tests.test_asn1_if7:test_a_document_of_xer_is_named_as_the_type_is_and_no_other_encoding_moves",
+  "bcir.tests.test_asn1_if7:test_the_cli_answers_each_request_with_a_verdict",
+  "bcir.tests.test_contract:test_si01_an_xml_document_is_named_as_its_type_is",
+  "bcir.tests.test_asn1_x693:test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+  "bcir.tests.test_asn1_x693:test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+  "bcir.tests.test_asn1_x693:test_a_component_with_a_default_is_read_again_once_for_each_level_around_it",
+  "bcir.tests.test_asn1_x693:test_a_number_has_a_base_that_its_type_has",
+  "bcir.tests.test_asn1_text_rails:test_a_number_too_long_to_write_is_refused_by_the_rails_own_error"
+ ],
+ "faults": [
+  {
+   "label": "XR-1 a byte order mark refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    at = 1 if text.startswith(\"\\ufeff\") else 0\n",
+   "new": "    at = 0\n"
+  },
+  {
+   "label": "XR-2 white space before the prolog",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if text.startswith(XML_PROLOG, at):\n",
+   "new": "    at = _SPACE.match(text, at).end()\n    if text.startswith(XML_PROLOG, at):\n"
+  },
+  {
+   "label": "XR-3 another XML declaration refused as a processing instruction",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    elif text.startswith(\"<?xml\", at):\n",
+   "new": "    elif False:\n"
+  },
+  {
+   "label": "XR-4 what comes after the document element passed over",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if end != len(text):\n        if text[end] == \"<\":\n",
+   "new": "    if False:\n        if text[end] == \"<\":\n"
+  },
+  {
+   "label": "XR-5 a comment after the document element called a second one",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if text[end] == \"<\":\n            scan_tag(text, end)",
+   "new": "        if False:\n            scan_tag(text, end)"
+  },
+  {
+   "label": "XR-6 an end tag that ends whichever element is open",
+   "expects": "test_what_a_later_version_sent_is_held_to_its_spelling_however_deep_it_nests",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if not within or within[-1].name != name:\n",
+   "new": "            if not within:\n"
+  },
+  {
+   "label": "XR-7 a string that is no UTF-8 let through",
+   "expects": "test_a_document_is_utf_8",
+   "path": "bcir/asn1/xer.py",
+   "old": "        text.encode(\"utf-8\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-8 CXER written with a prolog",
+   "expects": "test_the_prolog_is_the_callers_choice_and_none_of_cxers",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if prolog and rules is XerRules.CANONICAL:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-9 the document element of any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if node.name != name:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-10 an empty document read past its end",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if at == len(text) or text[at] != \"<\":\n",
+   "new": "    if at < len(text) and text[at] != \"<\":\n"
+  },
+  {
+   "label": "XR-11 white space after the < of a tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_TAG = re.compile(f\"<(/?)({_NAME})",
+   "new": "_TAG = re.compile(f\"<(/?)[{_WHITE}]*({_NAME})"
+  },
+  {
+   "label": "XR-12 no white space before the end of a tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "({_NAME})[{_WHITE}]*(/?)>\")",
+   "new": "({_NAME})(/?)>\")"
+  },
+  {
+   "label": "XR-13 white space between / and >",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "({_NAME})[{_WHITE}]*(/?)>\")",
+   "new": "({_NAME})[{_WHITE}]*(/?)[{_WHITE}]*>\")"
+  },
+  {
+   "label": "XR-14 a form feed in a tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "({_NAME})[{_WHITE}]*(/?)>\")",
+   "new": "({_NAME})[\\f{_WHITE}]*(/?)>\")"
+  },
+  {
+   "label": "XR-15 </a/> taken for a tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if found is None or (found[1] and found[3]):\n",
+   "new": "    if found is None:\n"
+  },
+  {
+   "label": "XR-16 a name with two hyphens together or one at its end",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_NAME = \"(?:_XML|[A-Za-z])(?:-?[A-Za-z0-9])*\"",
+   "new": "_NAME = \"(?:_XML|[A-Za-z])[-A-Za-z0-9]*\""
+  },
+  {
+   "label": "XR-17 a name with a full stop or a LOW LINE in it",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_NAME = \"(?:_XML|[A-Za-z])(?:-?[A-Za-z0-9])*\"",
+   "new": "_NAME = \"(?:_XML|[A-Za-z])(?:-?[A-Za-z0-9._])*\""
+  },
+  {
+   "label": "XR-18 a LOW LINE before any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_NAME = \"(?:_XML|[A-Za-z])",
+   "new": "_NAME = \"(?:_?[A-Za-z])"
+  },
+  {
+   "label": "XR-19 a type whose name begins with XML named as it is",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return \"_\" + name if name.startswith(\"XML\") else name\n",
+   "new": "    return name\n"
+  },
+  {
+   "label": "XR-20 a type whose name begins with Xml guarded too",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "if name.startswith(\"XML\") else name\n",
+   "new": "if name.upper().startswith(\"XML\") else name\n"
+  },
+  {
+   "label": "XR-21 a comment refused as a document type declaration",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    (\"<!--\", \"a comment\"),\n    (\"<![CDATA[\", \"a CDATA section\"),\n    (\"<!\", \"a document type declaration\"),\n",
+   "new": "    (\"<!\", \"a document type declaration\"),\n    (\"<!--\", \"a comment\"),\n    (\"<![CDATA[\", \"a CDATA section\"),\n"
+  },
+  {
+   "label": "XR-22 a processing instruction refused as no tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    (\"<?\", \"a processing instruction\"),\n",
+   "new": ""
+  },
+  {
+   "label": "XR-23 a qualified name refused as no name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if \":\" in written:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-24 an attribute refused as no tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if more or text.startswith(\"=\", name.end()):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-25 a character by its number refused",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_REFERENCE = re.compile(\"&(?:(amp|lt|gt)|#(?:x0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7})));\")",
+   "new": "_REFERENCE = re.compile(\"&(?:(amp|lt|gt)()());\")"
+  },
+  {
+   "label": "XR-26 a number after a capital X",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "|#(?:x0*(",
+   "new": "|#(?:[xX]0*("
+  },
+  {
+   "label": "XR-27 a number with zeros before it refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "#(?:x0*([0-9A-Fa-f]{1,6})|0*([0-9]{1,7}))",
+   "new": "#(?:x([0-9A-Fa-f]{1,6})|([0-9]{1,7}))"
+  },
+  {
+   "label": "XR-28 a number of capital digits alone",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "#(?:x0*([0-9A-Fa-f]{1,6})",
+   "new": "#(?:x0*([0-9A-F]{1,6})"
+  },
+  {
+   "label": "XR-29 a control character by its number",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return character if character in _NAMED.values() or _PLAIN.fullmatch(character) else \"\"\n",
+   "new": "    return character\n"
+  },
+  {
+   "label": "XR-30 markup by its number refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return character if character in _NAMED.values() or _PLAIN.fullmatch(character) else \"\"\n",
+   "new": "    return character if _PLAIN.fullmatch(character) else \"\"\n"
+  },
+  {
+   "label": "XR-31 a > as itself",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_PLAIN = re.compile(\"[\\t\\n\\r -%'-;=?-",
+   "new": "_PLAIN = re.compile(\"[\\t\\n\\r -%'-;=>?-"
+  },
+  {
+   "label": "XR-32 a control character as itself",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_PLAIN = re.compile(\"[\\t\\n\\r -%",
+   "new": "_PLAIN = re.compile(\"[\\x00-%"
+  },
+  {
+   "label": "XR-33 U+FFFE as itself",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "\\ue000-\\ufffd\\U00010000",
+   "new": "\\ue000-\\uffff\\U00010000"
+  },
+  {
+   "label": "XR-34 the element of a control character with white space or an end tag",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        element.name in _CONTROL_CHARACTER and element.end - element.start == len(element.name) + 3\n",
+   "new": "        element.name in _CONTROL_CHARACTER and not element.children\n"
+  },
+  {
+   "label": "XR-35 control characters written as themselves",
+   "expects": "test_the_text_of_a_real_and_of_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        **{character: f\"<{name}/>\" for name, character in _CONTROL_CHARACTER.items()},\n",
+   "new": ""
+  },
+  {
+   "label": "XR-36 U+FFFE written as itself",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "_NOWHERE = re.compile(\"[\\ud800-\\udfff\\ufffe\\uffff]\")",
+   "new": "_NOWHERE = re.compile(\"[\\ud800-\\udfff]\")"
+  },
+  {
+   "label": "XR-37 a string without the white space round it",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    out.append(_unescaped(node.text, at, node.close))\n    return \"\".join(out)\n",
+   "new": "    out.append(_unescaped(node.text, at, node.close))\n    return \"\".join(out).strip(_WHITE)\n"
+  },
+  {
+   "label": "XR-38 an element in a string passed over",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not _is_character(child):\n            raise _wrong(\n                child, kind, f\"{child.whole:.80} is no",
+   "new": "        if not _is_character(child):\n            continue\n            raise _wrong(\n                child, kind, f\"{child.whole:.80} is no"
+  },
+  {
+   "label": "XR-39 a value that is an element read from two tags",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if element.inner != element.end:\n        raise _wrong(\n            element,",
+   "new": "    if element.children:\n        raise _wrong(\n            element,"
+  },
+  {
+   "label": "XR-40 a BOOLEAN of any name but true",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if name not in (\"true\", \"false\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-41 a text beside an element passed over",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    end = _SPACE.match(node.text, at, stop).end()\n    if end != stop:\n",
+   "new": "    end = _SPACE.match(node.text, at, stop).end()\n    if False:\n"
+  },
+  {
+   "label": "XR-42 the first of two elements taken for the value",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if len(elements) != 1:\n",
+   "new": "    if not elements:\n"
+  },
+  {
+   "label": "XR-43 an element in a text passed over",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if node.children:\n        raise _wrong(node.children[0], kind, \"an element is in",
+   "new": "    if False:\n        raise _wrong(node.children[0], kind, \"an element is in"
+  },
+  {
+   "label": "XR-44 -0 read as an INTEGER",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not _NUMBER.fullmatch(text) or text == \"-0\":\n",
+   "new": "        if not _NUMBER.fullmatch(text):\n"
+  },
+  {
+   "label": "XR-45 an INTEGER with zeros before it",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "_NUMBER = re.compile(\"-?(?:0|[1-9][0-9]*)\")",
+   "new": "_NUMBER = re.compile(\"-?[0-9]+\")"
+  },
+  {
+   "label": "XR-46 a zero with a fraction or an exponent",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    r\"-?(?:0\\.?|(?:0\\.(?=0*[1-9])[0-9]+|",
+   "new": "    r\"-?(?:0\\.?|(?:0(?:\\.[0-9]+)?|"
+  },
+  {
+   "label": "XR-47 a REAL with a zero before its number",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "[0-9]+|[1-9][0-9]*(?:\\.[0-9]*)?)",
+   "new": "[0-9]+|[0-9]+(?:\\.[0-9]*)?)"
+  },
+  {
+   "label": "XR-48 a REAL without its full stop's digits refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "[1-9][0-9]*(?:\\.[0-9]*)?)",
+   "new": "[1-9][0-9]*(?:\\.[0-9]+)?)"
+  },
+  {
+   "label": "XR-49 a REAL with a + before it",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    r\"-?(?:0\\.?|",
+   "new": "    r\"[-+]?(?:0\\.?|"
+  },
+  {
+   "label": "XR-50 an exponent with a capital E alone",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "(?:[eE][-+]?[0-9]+)?)\"",
+   "new": "(?:E[-+]?[0-9]+)?)\""
+  },
+  {
+   "label": "XR-51 an exponent with a + refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "(?:[eE][-+]?[0-9]+)?)\"",
+   "new": "(?:[eE]-?[0-9]+)?)\""
+  },
+  {
+   "label": "XR-52 minus zero written as zero",
+   "expects": "test_the_text_of_a_real_and_of_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return \"-0\" if math.copysign(1.0, value) < 0 else \"0\"\n",
+   "new": "        return \"0\"\n"
+  },
+  {
+   "label": "XR-53 a REAL's fraction left out where it is zero",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "{digits[1:] or '0'}E{",
+   "new": "{digits[1:]}E{"
+  },
+  {
+   "label": "XR-54 both infinities written as the greater",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "f\"<{'PLUS' if value > 0 else 'MINUS'}-INFINITY/>\"",
+   "new": "\"<PLUS-INFINITY/>\""
+  },
+  {
+   "label": "XR-55 a special value of a REAL by another rule's name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    \"NOT-A-NUMBER\": float(\"nan\"),\n",
+   "new": "    \"NOT-A-NUMBER\": float(\"nan\"),\n    \"NaN\": float(\"nan\"),\n"
+  },
+  {
+   "label": "XR-56 an identifier that no version of the type has",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not kind.enum_extensible or not _is_identifier(name):\n",
+   "new": "    if not _is_identifier(name):\n"
+  },
+  {
+   "label": "XR-57 a later item that is no identifier",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not kind.enum_extensible or not _is_identifier(name):\n",
+   "new": "    if not kind.enum_extensible:\n"
+  },
+  {
+   "label": "XR-58 a name that is no item written as one",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if value not in {name for name, _number in items}:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-59 white space in a BIT STRING refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    bits = _WHITE_RUN.sub(\"\", text)\n",
+   "new": "    bits = text\n"
+  },
+  {
+   "label": "XR-60 white space in an OCTET STRING refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    digits = _WHITE_RUN.sub(\"\", text)\n",
+   "new": "    digits = text\n"
+  },
+  {
+   "label": "XR-61 half an octet",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "\"(?:[0-9A-Fa-f]{2})*\"",
+   "new": "\"[0-9A-Fa-f]*\""
+  },
+  {
+   "label": "XR-62 small hexadecimal digits refused",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "\"(?:[0-9A-Fa-f]{2})*\"",
+   "new": "\"(?:[0-9A-F]{2})*\""
+  },
+  {
+   "label": "XR-63 small hexadecimal digits written",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return bytes(value).hex().upper()  # \u00a79.4\n",
+   "new": "    return bytes(value).hex()  # \u00a79.4\n"
+  },
+  {
+   "label": "XR-64 the zero bits at the end of named ones kept",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if kind.named_bits and opts.rules is XerRules.CANONICAL:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-65 the zero bits at the end of any bit string dropped",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if kind.named_bits and opts.rules is XerRules.CANONICAL:\n",
+   "new": "    if opts.rules is XerRules.CANONICAL:\n"
+  },
+  {
+   "label": "XR-66 white space in an IRI refused",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return _hold_notation(kind, xml_iri(text))\n",
+   "new": "        return _hold_notation(kind, text)\n"
+  },
+  {
+   "label": "XR-67 white space before an IRI taken for one between two items",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/arcs.py",
+   "old": "_SOLIDUS = re.compile(\"(?:(?<=[^\\t\\n\\r ])[\\t\\n\\r ]+)?/[\\t\\n\\r ]*\")",
+   "new": "_SOLIDUS = re.compile(\"[\\t\\n\\r ]*/[\\t\\n\\r ]*\")"
+  },
+  {
+   "label": "XR-68 BASIC-XER writing the one text of an instant",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "(opts.rules is XerRules.CANONICAL and universal in _INSTANTS)",
+   "new": "(universal in _INSTANTS)"
+  },
+  {
+   "label": "XR-69 the text of a DURATION as it was given",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return canonical_time(universal, _hold_notation(kind, text))\n",
+   "new": "        return _hold_notation(kind, text)\n"
+  },
+  {
+   "label": "XR-70 CXER leaving out a DEFAULT that the value has",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "(canonical or not holds_default(comp, item))",
+   "new": "(not holds_default(comp, item))"
+  },
+  {
+   "label": "XR-71 CXER leaving out a DEFAULT that the value has not",
+   "expects": "test_a_default_that_has_itself_in_it_has_no_cxer",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if canonical and comp.name not in left_out:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XR-72 BASIC-XER writing each DEFAULT",
+   "expects": "test_a_real_of_base_2_comes_back_as_one_of_base_10",
+   "path": "bcir/asn1/xer.py",
+   "old": "(canonical or not holds_default(comp, item))",
+   "new": "(True)"
+  },
+  {
+   "label": "XR-73 components in any order",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "            if here < at:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XR-74 a component twice",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if name in seen:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-75 a mandatory component that is missing",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        elif not comp.optional:\n            raise _wrong(node, kind, f\"mandatory",
+   "new": "        elif False:\n            raise _wrong(node, kind, f\"mandatory"
+  },
+  {
+   "label": "XR-76 BASIC-XER writing a SET in the order of CXER",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if rules is not XerRules.CANONICAL or not isinstance(kind, Set):\n",
+   "new": "    if not isinstance(kind, Set):\n"
+  },
+  {
+   "label": "XR-77 CXER writing a SET as it is defined",
+   "expects": "test_a_record_is_the_elements_that_its_types_name",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if rules is not XerRules.CANONICAL or not isinstance(kind, Set):\n",
+   "new": "    if True:\n"
+  },
+  {
+   "label": "XR-78 the additions of a SET in the order of their tags",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    root = sorted((c for c in components if not c.extension), key=canonical_rank)\n    return tuple(root + [c for c in components if c.extension])\n",
+   "new": "    return tuple(sorted(components, key=canonical_rank))\n"
+  },
+  {
+   "label": "XR-79 the additions of a SET after a mandatory one that is not there left out",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        lacking = lacking or (missing and isinstance(kind, Sequence))\n",
+   "new": "        lacking = lacking or missing\n"
+  },
+  {
+   "label": "XR-80 the additions of a SEQUENCE after a mandatory one that is not there written",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        lacking = lacking or (missing and isinstance(kind, Sequence))\n",
+   "new": "        lacking = False\n"
+  },
+  {
+   "label": "XR-81 an addition with a DEFAULT in a version bracket that is not there",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        members = (comp,) if comp.group is None else comp.group\n        names = [",
+   "new": "        members = (comp,)\n        names = ["
+  },
+  {
+   "label": "XR-82 an earlier version read into a document that has later elements",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if there is not None and there.keys() <= {comp.name for comp in _flatten(kind.components)}:\n",
+   "new": "    if there is not None:\n"
+  },
+  {
+   "label": "XR-83 the additions before one that is there left out",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        behind = [] if there and any(name in there for name in names) else behind + names\n",
+   "new": "        behind = behind + names\n"
+  },
+  {
+   "label": "XR-84 what a later version added to a SET among this one's additions",
+   "expects": "test_a_later_versions_text_is_read_and_held_to_its_spelling",
+   "path": "bcir/asn1/xer.py",
+   "old": "        at = len(parts) if isinstance(kind, Set) else insertion_point(kind)\n",
+   "new": "        at = insertion_point(kind)\n"
+  },
+  {
+   "label": "XR-85 an unknown element in a type without an extension marker",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not kind.extensible:\n        raise _wrong(\n",
+   "new": "    if False:\n        raise _wrong(\n"
+  },
+  {
+   "label": "XR-86 an unknown element whose name no part of a type has",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not _is_identifier(element.name):\n        raise _wrong(\n",
+   "new": "    if False:\n        raise _wrong(\n"
+  },
+  {
+   "label": "XR-87 an unknown element that is no encoding of any value",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        )\n    _written(element)\n",
+   "new": "        )\n"
+  },
+  {
+   "label": "XR-88 the text of an unknown element as it came",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return escape_xmlcstring(_unescaped(text, at, stop))\n",
+   "new": "        return text[at:stop]\n"
+  },
+  {
+   "label": "XR-89 a text beside an element of a later version",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if end != stop:\n        raise _refused(text, end, \"a text beside",
+   "new": "    if False:\n        raise _refused(text, end, \"a text beside"
+  },
+  {
+   "label": "XR-90 the items of a SET OF as they are given",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        parts.sort()\n",
+   "new": "        pass\n"
+  },
+  {
+   "label": "XR-91 the items of a SET OF by their lengths first",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        parts.sort()\n",
+   "new": "        parts.sort(key=lambda part: (len(part), part))\n"
+  },
+  {
+   "label": "XR-92 BASIC-XER sorting a SET OF",
+   "expects": "test_a_sender_of_basic_xer_has_the_order_of_the_definition_and_white_space",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if isinstance(kind, SetOf) and opts.rules is XerRules.CANONICAL:\n",
+   "new": "    if isinstance(kind, SetOf):\n"
+  },
+  {
+   "label": "XR-93 an item of any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if item.name != name:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-94 a NULL item as two tags",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if null:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-95 an ENUMERATED item in the tags of its type",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "of.universal in (Universal.BOOLEAN, Universal.ENUMERATED)",
+   "new": "of.universal in (Universal.BOOLEAN,)"
+  },
+  {
+   "label": "XR-96 an item by its type where the list names it",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if (identifier := item_identifier(kind)) is not None:\n",
+   "new": "    if (identifier := None) is not None:\n"
+  },
+  {
+   "label": "XR-97 an item by its built-in type where the notation has a reference",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return element_name(kind.element, kind.reference, names)\n",
+   "new": "    return xml_type_name(kind.element, names)\n"
+  },
+  {
+   "label": "XR-98 a string type by the first of its two names",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if _SECOND_NAMES.get(kind.name) == kind.universal:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-99 an alternative of a later version as it came",
+   "expects": "test_a_later_versions_text_is_read_and_held_to_its_spelling",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return _written(element)\n",
+   "new": "        return element.whole\n"
+  },
+  {
+   "label": "XR-100 CXER writing the digits of an open type",
+   "expects": "test_an_open_type_that_the_table_tells_is_a_value_and_another_one_octets",
+   "path": "bcir/asn1/xer.py",
+   "old": "    elif not basic or kind is SINGLE_ASN1_TYPE:\n",
+   "new": "    elif kind is SINGLE_ASN1_TYPE:\n"
+  },
+  {
+   "label": "XR-101 an open type of no octets written",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if not octets:\n        raise Asn1Error(f\"{kind.name}: no octets are",
+   "new": "    if False:\n        raise Asn1Error(f\"{kind.name}: no octets are"
+  },
+  {
+   "label": "XR-102 an open type of no octets read",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not octets:\n            raise _wrong(node, kind, \"no octets",
+   "new": "        if False:\n            raise _wrong(node, kind, \"no octets"
+  },
+  {
+   "label": "XR-103 a value in an open type by any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if inner.name not in names:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-104 octets of another type than the one told refused by BASIC-XER",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not basic or isinstance(given, Contained):\n            raise\n",
+   "new": "        if True:\n            raise\n"
+  },
+  {
+   "label": "XR-105 the content of a BIT STRING that ends within an octet",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if bits.unused:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-106 the digits of a string's content for DER",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "            inner = _document(octets, of, name)\n            return _decode(inner, of, replace(opts, read=None, held=True))\n",
+   "new": "            return BER.decode(of, octets)\n"
+  },
+  {
+   "label": "XR-107 what a string contains written from its octets",
+   "expects": "test_a_later_versions_text_is_read_and_held_to_its_spelling",
+   "path": "bcir/asn1/xer.py",
+   "old": "    known = _known(kind, opts, node)\n    if known is None:\n        name = element_name(kind.contains",
+   "new": "    known = None\n    if known is None:\n        name = element_name(kind.contains"
+  },
+  {
+   "label": "XR-108 what an open type has written from its octets",
+   "expects": "test_a_later_versions_text_is_read_and_held_to_its_spelling",
+   "path": "bcir/asn1/xer.py",
+   "old": "    known = _known(kind, opts, node)\n    if known is not None:\n        return _typed(*known[:3], opts, known[3])\n    typed, basic",
+   "new": "    known = None\n    if known is not None:\n        return _typed(*known[:3], opts, known[3])\n    typed, basic"
+  },
+  {
+   "label": "XR-109 a document named by what is no name",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XR-110 a SET by the name of a SEQUENCE",
+   "expects": "test_the_name_of_a_type_is_its_reference_or_the_one_of_table_4",
+   "path": "bcir/asn1/xer.py",
+   "old": "    (Set, \"SET\"),\n",
+   "new": "    (Set, \"SEQUENCE\"),\n"
+  },
+  {
+   "label": "XR-111 a recursive reference by its built-in name",
+   "expects": "test_the_items_of_a_list_built_in_python_are_named_by_their_types",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if isinstance(kind, Reference):\n        return xml_type_name(kind.resolved(), names)\n",
+   "new": "    if isinstance(kind, Reference):\n        return xml_type_name(kind.resolved(), None)\n"
+  },
+  {
+   "label": "XR-112 a value that CXER has no text of refused in words about another text",
+   "expects": "test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands",
+   "path": "bcir/asn1/spelling.py",
+   "old": "        if mark == at:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XR-113 the clause of a refusal after a difference left out",
+   "expects": "test_a_value_that_cxer_has_no_text_of_is_refused_where_it_stands",
+   "path": "bcir/asn1/spelling.py",
+   "old": "        stop, more = mark, f\" ({why})\"\n",
+   "new": "        stop = mark\n"
+  },
+  {
+   "label": "XR-114 a number written as a BOOLEAN",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if not isinstance(value, bool):\n            raise Asn1Error(f\"{kind.name}: expected bool",
+   "new": "        if False:\n            raise Asn1Error(f\"{kind.name}: expected bool"
+  },
+  {
+   "label": "XR-115 a BOOLEAN written as an INTEGER",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if isinstance(value, bool) or not isinstance(value, int):\n            raise Asn1Error(f\"{kind.name}: expected int, got",
+   "new": "        if not isinstance(value, int):\n            raise Asn1Error(f\"{kind.name}: expected int, got"
+  },
+  {
+   "label": "XR-116 an item by its identifier refused",
+   "expects": "test_a_value_may_be_given_in_the_forms_that_the_other_rails_take",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if isinstance(value, str):\n        if value not in {name for name, _number in items}:\n",
+   "new": "    if False:\n        if value not in {name for name, _number in items}:\n"
+  },
+  {
+   "label": "XR-117 the arcs of an object identifier as a text refused",
+   "expects": "test_a_value_may_be_given_in_the_forms_that_the_other_rails_take",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if isinstance(value, str):\n        arcs = dotted_arcs(kind.name, value)\n    elif isinstance",
+   "new": "    if isinstance"
+  },
+  {
+   "label": "XR-118 a set bit past the last one written",
+   "expects": "test_a_value_that_is_none_of_the_type_is_refused_by_the_encoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if padding_set(value):\n        raise Asn1Error(f\"{kind.name}: a padding bit is set (X.690 11.2.1)\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-119 a type that no notation has given a name",
+   "expects": "test_a_type_that_no_notation_has_is_refused_by_its_number",
+   "path": "bcir/asn1/xer.py",
+   "old": "        name = _XMLASN1TYPENAME.get(kind.universal)\n",
+   "new": "        name = _XMLASN1TYPENAME.get(kind.universal, \"ODD\")\n"
+  },
+  {
+   "label": "XR-120 the root of a SET by the tags that its components have themselves",
+   "expects": "test_a_set_with_untagged_choices_is_ordered_by_the_smallest_tag_in_each",
+   "path": "bcir/asn1/xer.py",
+   "old": "if not c.extension), key=canonical_rank)",
+   "new": "if not c.extension), key=lambda c: (c.tag is None, c.tag or 0))"
+  },
+  {
+   "label": "XR-121 CXER by the object identifier of EXTENDED-XER",
+   "expects": "test_the_rule_object_identifiers",
+   "path": "bcir/asn1/xer.py",
+   "old": "CANONICAL_XER_OID: tuple[int, ...] = (2, 1, 5, 1)\n",
+   "new": "CANONICAL_XER_OID: tuple[int, ...] = (2, 1, 5, 2)\n"
+  },
+  {
+   "label": "XR-122 the instructions of EXTENDED-XER refused in a module",
+   "expects": "test_the_instructions_of_extended_xer_say_nothing_to_these_rules",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "_REFUSED_INSTRUCTIONS = {\"PER\": \"X.695\"}\n",
+   "new": "_REFUSED_INSTRUCTIONS = {\"PER\": \"X.695\", \"XER\": \"X.693\"}\n"
+  },
+  {
+   "label": "XR-123 what is in an element of a later version in the opposite order",
+   "expects": "test_a_later_versions_text_is_read_and_held_to_its_spelling",
+   "path": "bcir/asn1/xer.py",
+   "old": "            todo += reversed(within)\n",
+   "new": "            todo += within\n"
+  },
+  {
+   "label": "XR-124 a type that is written in full called as a caller calls it",
+   "expects": "test_a_caller_names_what_no_notation_does",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _guarded(reference) if reference else xml_type_name(kind)\n",
+   "new": "    return _guarded(reference) if reference else xml_type_name(kind, names)\n"
+  },
+  {
+   "label": "XR-125 a type that no notation names called by Table 4 alone",
+   "expects": "test_a_caller_names_what_no_notation_does",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if reference is None:\n        return xml_type_name(kind, names)\n",
+   "new": "    if reference is None:\n        return xml_type_name(kind)\n"
+  },
+  {
+   "label": "XR-126 a reference that begins with XML as it is",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _guarded(reference) if reference else xml_type_name(kind)\n",
+   "new": "    return reference or xml_type_name(kind)\n"
+  },
+  {
+   "label": "XR-127 a type by the name that a caller has for it where the notation names it",
+   "expects": "test_a_caller_names_what_no_notation_does",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if reference is None:\n        return xml_type_name(kind, names)\n",
+   "new": "    if reference is None or names:\n        return xml_type_name(kind, names)\n"
+  },
+  {
+   "label": "XR-128 what a string contains called by its type, whatever that is written as",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        name = element_name(kind.contains, kind.reference, opts.names)\n",
+   "new": "        name = element_name(kind.contains, None, opts.names)\n"
+  },
+  {
+   "label": "XR-129 the value of an open type called as the last object has the type",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "ways_told(kind, value)[0].reference",
+   "new": "ways_told(kind, value)[-1].reference"
+  },
+  {
+   "label": "XR-130 one name read where two objects write a type with two",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if inner.name not in names:\n",
+   "new": "        if inner.name != names[0]:\n"
+  },
+  {
+   "label": "XR-131 CXER with the name that the document has",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "opts.read.inside[id(node), id(kind)] = (names[0], of, value, inner)",
+   "new": "opts.read.inside[id(node), id(kind)] = (inner.name, of, value, inner)"
+  },
+  {
+   "label": "XR-132 the octets of a string's contents without the name of their type",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        name = element_name(of, ways[0].reference, opts.names)\n",
+   "new": "        name = xml_type_name(of, opts.names)\n"
+  },
+  {
+   "label": "XR-133 a document in a string by XER without the name of its type",
+   "expects": "test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return encode_xer(kind, value, name=element_name(kind, reference), rules=rules)\n",
+   "new": "        return encode_xer(kind, value, rules=rules)\n"
+  },
+  {
+   "label": "XR-134 a document in a string by XER read without the name of its type",
+   "expects": "test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return read_document(octets, kind, rules, name=element_name(kind, reference))\n",
+   "new": "        return read_document(octets, kind, rules)\n"
+  },
+  {
+   "label": "XR-135 the rule of a string's contents not told how their type is written",
+   "expects": "test_a_string_that_is_encoded_by_xer_has_a_document_of_its_own",
+   "path": "bcir/asn1/schema.py",
+   "old": "    return own.called(kind.reference)\n",
+   "new": "    return own\n"
+  },
+  {
+   "label": "XR-136 a decoder not told how what a string contains is written",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "    way = Told(kind.contains, kind.reference, kind.notation)\n",
+   "new": "    way = Told(kind.contains, None, kind.notation)\n"
+  },
+  {
+   "label": "XR-137 the names that a type has in the objects in no order of theirs",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return tuple(ways.values())\n",
+   "new": "        return tuple(sorted(ways.values(), key=lambda way: way.reference))\n"
+  },
+  {
+   "label": "XR-138 a reference under a constraint as the name of a value",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed, ast.Constrained)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-139 a reference under a tag called by the built-in type",
+   "expects": "test_a_type_is_called_what_it_is_written_as_in_every_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-175 a reference under an encoding instruction called by the built-in type",
+   "expects": "test_a_type_is_called_what_it_is_written_as_in_every_order",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, ast.Tagged):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-140 an actual parameter of another module called by the built-in type",
+   "expects": "test_a_type_of_another_module_has_its_reference_alone_for_a_name",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-141 a dummy called by the built-in type",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.DummyType):\n            node = node.actual\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n",
+   "new": "        if isinstance(node, (ast.Tagged, ast.Prefixed)):\n            node = node.inner\n        elif isinstance(node, ast.PreLowered) and node.written is not None:\n            node = node.written[0]\n        else:\n            return \"\"\n"
+  },
+  {
+   "label": "XR-142 the types of an object called by the reference under a constraint",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            obj.row.names[name] = _reference_itself(node)\n",
+   "new": "            obj.row.names[name] = _reference_name(node) or \"\"\n"
+  },
+  {
+   "label": "XR-143 the types of linked objects without their names",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            said = obj.called, obj.row.names, obj.row.notations\n",
+   "new": "            said = obj.called, obj.row.names if links else {}, obj.row.notations\n"
+  },
+  {
+   "label": "XR-144 what a string contains called by the reference under its constraint",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            called = self._called_type(node.contained, label)\n",
+   "new": "            called = {\"reference\": _reference_name(node.contained) or \"\"}\n"
+  },
+  {
+   "label": "XR-145 what a name is looked up in counted",
+   "expects": "test_what_the_definitions_of_a_module_stand_for",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, \"\")\n        with self._counted(again=True):\n",
+   "new": "        names, passed, owner, found = self._shared.names, {}, self, (None, None, None, \"\")\n        with self._counted():\n"
+  },
+  {
+   "label": "XR-146 an inventory without what the objects of a table call their types",
+   "expects": "test_the_inventory_holds_what_a_type_is_written_as",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "{f}={_said(names.get(f))}{self._cell(v)}",
+   "new": "{f}={self._cell(v)}"
+  },
+  {
+   "label": "XR-147 an inventory without what a string's contents are written as",
+   "expects": "test_the_inventory_holds_what_a_type_is_written_as",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                contains = f\"<{_said(kind.reference)}{self._sub(kind.contains)}>\"\n",
+   "new": "                contains = f\"<{self._sub(kind.contains)}>\"\n"
+  },
+  {
+   "label": "XR-148 a BASIC-XER document called by the built-in type for a caller that names its type",
+   "expects": "test_a_document_of_xer_is_named_as_the_type_is_and_no_other_encoding_moves",
+   "path": "bcir/asn1/tool.py",
+   "old": "return {\"name\": name} if name and rule in (\"cxer\", \"xer\") else {}",
+   "new": "return {\"name\": name} if name and rule == \"cxer\" else {}"
+  },
+  {
+   "label": "XR-149 a transcoder that reads and does not write the name of the type",
+   "expects": "test_a_document_of_xer_is_named_as_the_type_is_and_no_other_encoding_moves",
+   "path": "bcir/asn1/tool.py",
+   "old": "    return encode(kind, as_contained(kind, value, carrier(source)), target, name)\n",
+   "new": "    return encode(kind, as_contained(kind, value, carrier(source)), target)\n"
+  },
+  {
+   "label": "XR-150 the CLI transcodes and does not say which type",
+   "expects": "test_the_cli_answers_each_request_with_a_verdict",
+   "path": "tools/asn1/cli.py",
+   "old": "        octets = tool.transcode(kind, data, args.source, args.target, args.type)\n",
+   "new": "        octets = tool.transcode(kind, data, args.source, args.target)\n"
+  },
+  {
+   "label": "XR-151 the CLI validates and does not say which type",
+   "expects": "test_the_cli_answers_each_request_with_a_verdict",
+   "path": "tools/asn1/cli.py",
+   "old": "        verdict = tool.validate(kind, data, args.rule, args.type)\n",
+   "new": "        verdict = tool.validate(kind, data, args.rule)\n"
+  },
+  {
+   "label": "XR-152 a contract's document called by the built-in type",
+   "expects": "test_si01_an_xml_document_is_named_as_its_type_is",
+   "path": "bcir/contract/providers.py",
+   "old": "        return tool.encode(kind, raw, self.rule, name)\n",
+   "new": "        return tool.encode(kind, raw, self.rule)\n"
+  },
+  {
+   "label": "XR-153 a contract's document read whatever it is called",
+   "expects": "test_si01_an_xml_document_is_named_as_its_type_is",
+   "path": "bcir/contract/providers.py",
+   "old": "            raw = tool.decode(self._types(c)[name], data, self.rule, name)\n",
+   "new": "            raw = tool.decode(self._types(c)[name], data, self.rule)\n"
+  },
+  {
+   "label": "XR-154 an instance of a parameterized type called by the name of its definition",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    while not isinstance(node, ast.TypeRef):\n",
+   "new": "    while not isinstance(node, (ast.TypeRef, ast.ParameterizedRef)):\n"
+  },
+  {
+   "label": "XR-155 an item of a list called by the reference under its constraint",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "        return {\"reference\": _reference_itself(node), \"notation\": self._notation(node, label)}\n",
+   "new": "        return {\"reference\": _reference_name(node) or \"\", \"notation\": self._notation(node, label)}\n"
+  },
+  {
+   "label": "XR-156 a document called by any name that an element may have",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if name not in _TABLE_4 and (name in RESERVED or not re.fullmatch(_NAME, called)):\n"
+  },
+  {
+   "label": "XR-157 a document called by a reserved word",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if name not in _TABLE_4 and (not _TYPE.fullmatch(called)):\n"
+  },
+  {
+   "label": "XR-158 a document that is called by a name of Table 4 refused",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if name not in _TABLE_4 and (name in RESERVED or not _TYPE.fullmatch(called)):\n",
+   "new": "    if (name in RESERVED or not _TYPE.fullmatch(called)):\n"
+  },
+  {
+   "label": "XR-159 a type registered by what is no name of one",
+   "expects": "test_a_document_is_named_by_the_caller_or_by_its_type",
+   "path": "bcir/asn1/xer.py",
+   "old": "            self._by_id[id(kind)] = _name_given(name)\n",
+   "new": "            self._by_id[id(kind)] = _guarded(name)\n"
+  },
+  {
+   "label": "XR-162 a time that DER has no text of read in a string",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, text)):\n            raise _wrong(node, kind, why)\n",
+   "new": ""
+  },
+  {
+   "label": "XR-163 octets of an open type that are not DER's read in a string",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and (why := _no_octets(kind, octets)):\n            raise _wrong(node, kind, why)\n",
+   "new": ""
+  },
+  {
+   "label": "XR-164 a time that DER has no text of written in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.held and universal in _INSTANTS and (why := _no_octets(kind, value)):\n            raise Asn1Error(f\"{kind.name}: {why}\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-165 octets of an open type that are not DER's written in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if opts.held and (why := _no_octets(kind, octets)):\n        raise Asn1Error(f\"{kind.name}: {why}\")\n",
+   "new": ""
+  },
+  {
+   "label": "XR-166 what a string holds written as a document of its own",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _typed(*known[:3], opts.beneath(), known[3])\n",
+   "new": "    return _typed(*known[:3], opts, known[3])\n"
+  },
+  {
+   "label": "XR-167 what an open type holds written as a document of its own",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/xer.py",
+   "old": "            return _typed(name, *typed, opts.beneath())\n",
+   "new": "            return _typed(name, *typed, opts)\n"
+  },
+  {
+   "label": "XR-168 what a string or an open type holds read as a document of its own",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "        value = _decode(inner, of, opts.beneath())\n",
+   "new": "        value = _decode(inner, of, opts)\n"
+  },
+  {
+   "label": "XR-169 the text in a string's digits read as a document of its own",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/xer.py",
+   "old": "            return _decode(inner, of, replace(opts, read=None, held=True))\n",
+   "new": "            return _decode(inner, of, replace(opts, read=None))\n"
+  },
+  {
+   "label": "XR-170 a time at its DEFAULT refused in a string",
+   "expects": "test_an_open_type_or_a_string_holds_what_der_has_octets_of",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if not (held and comp.has_default):\n            raise\n",
+   "new": "        raise\n"
+  },
+  {
+   "label": "XR-171 any time that DER has no text of read in a string where the component has a DEFAULT",
+   "expects": "test_what_der_has_no_octets_of_is_refused_where_it_stands_in_an_open_type_or_a_string",
+   "path": "bcir/asn1/schema.py",
+   "old": "        value = read(False)\n        if not holds_default(comp, value):\n            raise\n        return value\n",
+   "new": "        return read(False)\n"
+  },
+  {
+   "label": "XR-172 what is read again at a DEFAULT read again in it, twice for each level",
+   "expects": "test_a_component_with_a_default_is_read_again_once_for_each_level_around_it",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if not (held and comp.has_default):\n",
+   "new": "        if not comp.has_default:\n"
+  },
+  {
+   "label": "XR-173 the document in a string's digits of any name",
+   "expects": "test_what_is_no_encoding_of_the_type_is_refused_under_both_rules",
+   "path": "bcir/asn1/xer.py",
+   "old": "            inner = _document(octets, of, name)\n",
+   "new": "            inner = parse(octets)\n"
+  },
+  {
+   "label": "XR-174 the refusal of an enumeration's number with all of its digits",
+   "expects": "test_a_number_too_long_to_write_is_refused_by_the_rails_own_error",
+   "path": "bcir/asn1/xer.py",
+   "old": "        f\"{kind.name}: {value_shown(value)} names no enumeration item",
+   "new": "        f\"{kind.name}: {value} names no enumeration item"
+  },
+  {
+   "label": "XR-176 a number of a base that the type does not have written",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    _held_base(kind, value)\n    if isinstance(value, Decimal)",
+   "new": "    if isinstance(value, Decimal)"
+  },
+  {
+   "label": "XR-177 a number read for a type that has none",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    return _held_base(kind, binary64(text) if base2 else base10_value(text))\n",
+   "new": "    return binary64(text) if base2 else base10_value(text)\n"
+  },
+  {
+   "label": "XR-178 a zero held to the base of the numbers",
+   "expects": "test_a_number_has_a_base_that_its_type_has",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if base not in bases and \"*\" in real_key(value):  # a zero has no base (\u00a721.5 NOTE 2)\n",
+   "new": "    if base not in bases:\n"
+  }
+ ]
+}

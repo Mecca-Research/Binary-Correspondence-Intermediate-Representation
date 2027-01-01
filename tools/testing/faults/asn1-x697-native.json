@@ -1,0 +1,92 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_c_jer:_CC",
+  "--require",
+  "bcir.tests.test_cpp_jer_index:_CXX",
+  "bcir.tests.test_c_jer:test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+  "bcir.tests.test_cpp_jer_index:test_a_ceiling_on_children_is_met_where_the_container_closes_at_every_tier",
+  "bcir.tests.test_asn1_jer_peer:test_the_c_reader_reads_each_text_that_the_rail_reads_and_gives_its_events"
+ ],
+ "faults": [
+  {
+   "label": "JN-1 a ceiling on children one too high where a container closes",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.h",
+   "old": "  if (holds && level->count + 1 > cap)\n",
+   "new": "  if (holds && level->count > cap)\n"
+  },
+  {
+   "label": "JN-2 no ceiling on children where the scan leaves a container",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "      st = bcir_jer_level_closed(&stack[depth - 1], stack[depth - 1].state, limits, pos, diag);\n      if (st != BCIR_JER_OK) return st;\n",
+   "new": ""
+  },
+  {
+   "label": "JN-3 a container in a container not counted by the scan",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "      if (depth != 0) stack[depth - 1].state = 1;\n      depth++;\n",
+   "new": "      depth++;\n"
+  },
+  {
+   "label": "JN-4 a scalar in a container not counted by the scan",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "    if (depth != 0) stack[depth - 1].state = 1;\n    if (byte == '\"') {\n",
+   "new": "    if (byte == '\"') {\n"
+  },
+  {
+   "label": "JN-5 no ceiling on children where the parser leaves a container",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "        st = bcir_jer_level_closed(\n            level, level->state == ST_ARRAY_VALUE || level->state == ST_OBJECT_VALUE, limits,\n            pos, diag);\n        if (st != BCIR_JER_OK) return st;\n",
+   "new": ""
+  },
+  {
+   "label": "JN-6 a child counted by the parser in an empty container",
+   "expects": "test_each_limit_answers_alike_at_each_value_a_small_document_can_meet",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "            level, level->state == ST_ARRAY_VALUE || level->state == ST_OBJECT_VALUE, limits,\n",
+   "new": "            level, 1, limits,\n"
+  },
+  {
+   "label": "JN-7 no ceiling on children where the hosted index leaves a container",
+   "expects": "test_a_ceiling_on_children_is_met_where_the_container_closes_at_every_tier",
+   "path": "runtime/cpp/bcir_jer_index.cpp",
+   "old": "      st = bcir_jer_level_closed(&stack[depth - 1], stack[depth - 1].state, limits, pos, diag);\n      if (st != BCIR_JER_OK)\n        return st;\n",
+   "new": ""
+  },
+  {
+   "label": "JN-8 a container in a container not counted by the hosted index",
+   "expects": "test_a_ceiling_on_children_is_met_where_the_container_closes_at_every_tier",
+   "path": "runtime/cpp/bcir_jer_index.cpp",
+   "old": "      if (depth != 0)\n        stack[depth - 1].state = 1;\n      depth++;\n",
+   "new": "      depth++;\n"
+  },
+  {
+   "label": "JN-9 a scalar in a container not counted by the hosted index",
+   "expects": "test_a_ceiling_on_children_is_met_where_the_container_closes_at_every_tier",
+   "path": "runtime/cpp/bcir_jer_index.cpp",
+   "old": "    if (depth != 0)\n      stack[depth - 1].state = 1;\n    if (byte == '\"') {\n",
+   "new": "    if (byte == '\"') {\n"
+  },
+  {
+   "label": "JN-10 an exponent read after a small letter alone (ECMA-404 8)",
+   "expects": "test_the_c_reader_reads_each_text_that_the_rail_reads_and_gives_its_events",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "  if (pos < len && (data[pos] == 'e' || data[pos] == 'E')) {\n",
+   "new": "  if (pos < len && data[pos] == 'e') {\n"
+  },
+  {
+   "label": "JN-11 the hexadecimal digits of an escape read in small letters alone (ECMA-404 9)",
+   "expects": "test_the_c_reader_reads_each_text_that_the_rail_reads_and_gives_its_events",
+   "path": "runtime/c/bcir_jer.c",
+   "old": "  if (c >= 'A' && c <= 'F') return c - 'A' + 10;\n",
+   "new": ""
+  }
+ ]
+}

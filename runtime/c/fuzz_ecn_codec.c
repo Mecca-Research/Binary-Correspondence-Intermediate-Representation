@@ -1,0 +1,128 @@
+/*===- fuzz_ecn_codec.c - libFuzzer entry for the codecs of X.692 from tables (bcir_ecn_codec.h) ----------------===
+ *
+ * The first octet picks one of the codecs of ecn_fixture_codec.c, which together have all that a table can have; the
+ * next two say how much scratch memory there is at first, in units of eight octets; what is left is a message.
+ *
+ * - The answer is a verdict on the message, never that the caller has asked for something wrong, and there is a value
+ *   exactly where the message has one.
+ * - With less scratch memory there is the same answer, or that the memory is too small.
+ * - What was read can be written without what the decoder marks, which nobody has to give. Not each message is one that
+ *   an encoder writes, so it may refuse; but what it writes is read as the same value, and is written the same way
+ *   again. An output that is too small is told with the size that is needed.
+ *
+ * bcir/tests/test_cgen_ecn_codec.py holds the answers themselves to the oracle's.
+ *===----------------------------------------------------------------------===*/
+#include "ecn_codec_text.h"
+#include "ecn_fixture_codec.c" /* a unit of the harness, whose tables a fuzzer has as text: a source has one unit */
+
+#define ECN_CODEC(codec) &ecn_fixture_##codec,
+#define ECN_WRITES(codec, bits, octets, value, read)
+#define ECN_NO_ENCODING(codec, value, where)
+#define ECN_REFUSES(codec, octets, where)
+static const bcir_ecn_codec *const kCodecs[] = {
+#include "ecn_fixture_cases.inc"
+};
+
+enum { HEAD = 3, SCRATCH = 1 << 16 };
+
+static void hold(int cond, const char *said) {
+  if (cond) return;
+  fprintf(stderr, "fuzz_ecn_codec: %s\n", said);
+  abort();
+}
+
+/* The text of a value, by its own memory until `ecn_clean`. */
+static const char *shown(const bcir_ecn_value *value, int how) {
+  ecn_text t = {NULL, 0, 0};
+  char *out;
+  ecn_show_value(&t, value, how);
+  out = (char *)ecn_room(t.held + 1u);
+  memcpy(out, t.of, t.held + 1u);
+  free(t.of);
+  return out;
+}
+
+static bcir_ecn_status read_message(const bcir_ecn_codec *codec, const uint8_t *data, size_t size, size_t scratch,
+                                    const bcir_ecn_value **value, uint64_t *bits) {
+  bcir_ecn_why why;
+  bcir_ecn_status got;
+  uint8_t *given = (uint8_t *)ecn_room(size);
+  if (size) memcpy(given, data, size);
+  got = bcir_ecn_decode(codec, given, size, value, bits, ecn_room(scratch), scratch, &why);
+  hold(got != BCIR_ECN_ARG && got != BCIR_ECN_CAPACITY, "a decoder says that it was asked for something wrong");
+  hold((got == BCIR_ECN_OK) == (*value != NULL), "a value without a message that has it, or the other way round");
+  hold((got == BCIR_ECN_OK) == (why.what == NULL), "a cause without a refusal, or the other way round");
+  hold(got != BCIR_ECN_OK || *bits <= 8u * (uint64_t)size, "more bits than there are");
+  return got;
+}
+
+/* Writes what was read, but for what nobody has to give. */
+static bcir_ecn_status write_again(const bcir_ecn_codec *codec, const bcir_ecn_value *value, uint8_t **out,
+                                   uint64_t *bits) {
+  bcir_ecn_value given;
+  bcir_ecn_status got;
+  uint64_t same = 0;
+  size_t size;
+  const char *text = shown(value, ECN_NEEDED);
+  ecn_read_value(&text, &given);
+  got = bcir_ecn_encode(codec, &given, NULL, 0, bits, ecn_room(SCRATCH), SCRATCH, NULL);
+  hold(got != BCIR_ECN_ARG, "an encoder says that it was asked for something wrong");
+  if (got != BCIR_ECN_CAPACITY && got != BCIR_ECN_OK) return got;
+  size = (size_t)((*bits + 7u) / 8u);
+  hold((got == BCIR_ECN_OK) == (size == 0u), "an output of no octets is too small for any");
+  *out = (uint8_t *)ecn_room(size);
+  got = bcir_ecn_encode(codec, &given, *out, size, &same, ecn_room(SCRATCH), SCRATCH, NULL);
+  hold(got == BCIR_ECN_OK && same == *bits, "an output of the size that was told is not enough");
+  return got;
+}
+
+/* Whether two values are the same one, but for what an encoder may set otherwise than another one has. */
+static int is_same(const bcir_ecn_value *one, const bcir_ecn_value *other) {
+  size_t i, parts = one->count, size = one->count;
+  const bcir_ecn_value *a = one->of.first, *b = other->of.first;
+  if (one->mark == BCIR_ECN_SET_BY_ENCODER || other->mark == BCIR_ECN_SET_BY_ENCODER) return 1;
+  if (one->form != other->form) return 0;
+  if (one->form == BCIR_ECN_INTEGER || one->form == BCIR_ECN_BOOLEAN) return one->of.number == other->of.number;
+  if (one->form < BCIR_ECN_BITS) return 1;
+  if (one->count != other->count) return 0;
+  if (one->form == BCIR_ECN_BITS) size = (one->count + 7u) / 8u;
+  if (one->form == BCIR_ECN_BITS || one->form == BCIR_ECN_OCTETS)
+    return size == 0u || memcmp(one->of.octets, other->of.octets, size) == 0;
+  if (one->form == BCIR_ECN_TEXT)
+    return size == 0u || memcmp(one->of.text, other->of.text, size * sizeof *one->of.text) == 0;
+  if (one->form == BCIR_ECN_CHOSEN) parts = 1;
+  for (i = 0; i < parts; i++, a = a->next, b = b->next)
+    if (!is_same(a, b)) return 0;
+  return 1;
+}
+
+static void one_message(const bcir_ecn_codec *codec, size_t least, const uint8_t *data, size_t size) {
+  const bcir_ecn_value *value = NULL, *less = NULL, *back = NULL;
+  uint64_t bits = 0, few = 0, written = 0, used = 0, again = 0;
+  uint8_t *out = NULL, *more = NULL;
+  bcir_ecn_status first = read_message(codec, data, size, least, &less, &few);
+  bcir_ecn_status got = read_message(codec, data, size, SCRATCH, &value, &bits);
+  if (first != BCIR_ECN_SCRATCH) {
+    hold(first == got && few == bits, "another answer with less scratch memory");
+    hold(got != BCIR_ECN_OK || strcmp(shown(less, ECN_MARKED), shown(value, ECN_MARKED)) == 0,
+         "another value with less scratch memory");
+  }
+  if (got != BCIR_ECN_OK || write_again(codec, value, &out, &written) != BCIR_ECN_OK) return;
+  got = read_message(codec, out, (size_t)((written + 7u) / 8u), SCRATCH, &back, &used);
+  if (got == BCIR_ECN_SCRATCH) return;
+  /* where nothing fills an octet, a decoder may take the zeros behind the last bit for something */
+  if (written % 8u != 0u && (got != BCIR_ECN_OK || used != written)) return;
+  hold(got == BCIR_ECN_OK && used == written, "what an encoder has written is no encoding");
+  hold(is_same(value, back), "what an encoder has written has another value");
+  got = write_again(codec, back, &more, &again);
+  hold(got == BCIR_ECN_OK && again == written, "a value is written in two ways");
+  hold(written == 0u || memcmp(out, more, (size_t)((written + 7u) / 8u)) == 0, "a value is written in two ways");
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  const size_t codecs = sizeof kCodecs / sizeof kCodecs[0];
+  if (size < HEAD) return 0;
+  one_message(kCodecs[data[0] % codecs], 8u * (data[1] * 256u + data[2]) % (SCRATCH + 8u), data + HEAD, size - HEAD);
+  ecn_clean();
+  return 0;
+}

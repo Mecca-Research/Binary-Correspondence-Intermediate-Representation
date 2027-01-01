@@ -1,0 +1,149 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_per_presence:_CC",
+  "bcir.tests.test_asn1_per_presence:test_a_root_and_its_additions_have_a_bit_for_each_component",
+  "bcir.tests.test_asn1_per_presence:test_a_version_passes_over_the_additions_of_a_later_one",
+  "bcir.tests.test_asn1_per_presence:test_a_bracket_has_the_bits_of_a_root",
+  "bcir.tests.test_asn1_per_presence:test_an_alternative_and_an_item_behind_the_marker_are_a_normally_small_number",
+  "bcir.tests.test_asn1_per_presence:test_a_number_that_seven_bits_hold_has_no_longer_form",
+  "bcir.tests.test_asn1_per_presence:test_bits_of_many_components_are_sent_in_fragments"
+ ],
+ "faults": [
+  {
+   "label": "BT1 the number of 64 additions is sent as a length of any size",
+   "expects": "test_a_root_and_its_additions_have_a_bit_for_each_component",
+   "path": "bcir/asn1/per.py",
+   "old": "    if count <= 64:\n        writer.put_bit(0)\n",
+   "new": "    if count < 64:\n        writer.put_bit(0)\n"
+  },
+  {
+   "label": "BT2 the number of 64 additions is read from a length of any size",
+   "expects": "test_a_number_that_seven_bits_hold_has_no_longer_form",
+   "path": "bcir/asn1/per.py",
+   "old": "    if count <= 64:\n        raise Asn1Error(\n",
+   "new": "    if count < 64:\n        raise Asn1Error(\n"
+  },
+  {
+   "label": "BT3 the number of the additions is that up to the last one that is there",
+   "expects": "test_a_root_and_its_additions_have_a_bit_for_each_component",
+   "path": "bcir/asn1/per.py",
+   "old": "    _encode_additions_present(writer, flags)\n",
+   "new": "    _encode_additions_present(writer, flags[: len(flags) - flags[::-1].index(True)])\n"
+  },
+  {
+   "label": "BT4 the additions of a later version are taken for the end",
+   "expects": "test_a_version_passes_over_the_additions_of_a_later_one",
+   "path": "bcir/asn1/per.py",
+   "old": "            # recoverable: the octets are skipped, not misparsed.\n            continue\n",
+   "new": "            # recoverable: the octets are skipped, not misparsed.\n            break\n"
+  },
+  {
+   "label": "BT5 a bracket is there where nothing of it is",
+   "expects": "test_a_bracket_has_the_bits_of_a_root",
+   "path": "bcir/asn1/per.py",
+   "old": "        return any(_supplied(member, value, rules) for member in comp.group)\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "BT6 the place 63 behind a marker is sent in octets",
+   "expects": "test_an_alternative_and_an_item_behind_the_marker_are_a_normally_small_number",
+   "path": "bcir/asn1/per.py",
+   "old": "    if value <= 63:  # §11.6.1\n",
+   "new": "    if value < 63:  # §11.6.1\n"
+  },
+  {
+   "label": "BT7 the place 63 behind a marker is read from octets",
+   "expects": "test_a_number_that_seven_bits_hold_has_no_longer_form",
+   "path": "bcir/asn1/per.py",
+   "old": "    if value <= 63:\n        raise Asn1Error(\n",
+   "new": "    if value < 63:\n        raise Asn1Error(\n"
+  },
+  {
+   "label": "BT8 the bits of 65,536 components are sent without a length",
+   "expects": "test_bits_of_many_components_are_sent_in_fragments",
+   "path": "bcir/asn1/per.py",
+   "old": "    if len(flags) < _64K:\n",
+   "new": "    if len(flags) <= _64K:\n"
+  },
+  {
+   "label": "BT9 the bits of 65,536 components are read without a length",
+   "expects": "test_bits_of_many_components_are_sent_in_fragments",
+   "path": "bcir/asn1/per.py",
+   "old": "    if count < _64K:\n        consume(count)\n",
+   "new": "    if count <= _64K:\n        consume(count)\n"
+  },
+  {
+   "label": "BT10 the bits of 16,384 additions are sent behind a length alone",
+   "expects": "test_bits_of_many_components_are_sent_in_fragments",
+   "path": "bcir/asn1/per.py",
+   "old": "    if len(flags) < _FRAG_UNIT:\n        _encode_normally_small_length(writer, len(flags))\n        emit(0, len(flags))\n    else:\n        writer.put_bit(1)\n",
+   "new": "    if len(flags) < _FRAG_UNIT:\n        _encode_normally_small_length(writer, len(flags))\n        emit(0, len(flags))\n    else:\n"
+  },
+  {
+   "label": "BT11 the C sends the number of 64 additions as a length of any size",
+   "expects": "test_a_root_and_its_additions_have_a_bit_for_each_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            if n <= 64:\n                out.append(f\"st = P_put(w, {n - 1}u, 7u);",
+   "new": "            if n < 64:\n                out.append(f\"st = P_put(w, {n - 1}u, 7u);"
+  },
+  {
+   "label": "BT12 the C reads the number of 64 additions from a length of any size",
+   "expects": "test_a_number_that_seven_bits_hold_has_no_longer_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                \"  if (x_count <= 64u) return P_E_MALFORMED;",
+   "new": "                \"  if (x_count < 64u) return P_E_MALFORMED;"
+  },
+  {
+   "label": "BT13 the C sends the place 63 of an alternative in octets",
+   "expects": "test_an_alternative_and_an_item_behind_the_marker_are_a_normally_small_number",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                        if k <= 63\n",
+   "new": "                        if k < 63\n"
+  },
+  {
+   "label": "BT14 the C sends the place 63 of an item in octets",
+   "expects": "test_an_alternative_and_an_item_behind_the_marker_are_a_normally_small_number",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"    if ({x} <= 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n",
+   "new": "            f\"    if ({x} < 63u) {{\\n      st = P_put(w, {x}, 7u);\\n\"\n"
+  },
+  {
+   "label": "BT15 the C reads the place 63 from octets",
+   "expects": "test_a_number_that_seven_bits_hold_has_no_longer_form",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"        if ({t} <= 63u) return P_E_MALFORMED;",
+   "new": "            f\"        if ({t} < 63u) return P_E_MALFORMED;"
+  },
+  {
+   "label": "BT16 the C has more bits of components in one word than fit behind a bit",
+   "expects": "test_a_root_and_its_additions_have_a_bit_for_each_component",
+   "path": "bcir/asn1/cgen.py",
+   "old": "_BITS_PER_CALL = 57\n",
+   "new": "_BITS_PER_CALL = 64\n"
+  },
+  {
+   "label": "BT17 the C does not pass over the additions of a later version",
+   "expects": "test_a_version_passes_over_the_additions_of_a_later_one",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"    st = P_skip_frag(r);\\n    if (st != P_OK) return st;\\n    {passed}break;\\n\"\n",
+   "new": "                f\"    {passed}break;\\n\"\n"
+  },
+  {
+   "label": "BT18 the C reads the additions that it knows alone",
+   "expects": "test_a_version_passes_over_the_additions_of_a_later_one",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                \"for (x_i = 0u; x_i < x_count; x_i++) {\\n\"\n                \"  if (!P_bit_at(r, x_map + x_i)) continue;\\n\"\n",
+   "new": "                f\"for (x_i = 0u; x_i < x_count && x_i < {len(slots)}u; x_i++) {{\\n\"\n                \"  if (!P_bit_at(r, x_map + x_i)) continue;\\n\"\n"
+  },
+  {
+   "label": "BT19 the C has a bracket there where nothing of it is",
+   "expects": "test_a_bracket_has_the_bits_of_a_root",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"  const unsigned {f} = ({' || '.join(f'({self._present(m)})' for m in slot)})\"\n",
+   "new": "                f\"  const unsigned {f} = ({'1' if slot[0].in_group else self._present(slot[0])})\"\n"
+  }
+ ]
+}

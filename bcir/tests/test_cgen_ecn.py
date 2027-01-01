@@ -32,6 +32,7 @@ import tempfile
 from bcir.asn1 import cgen_ecn
 from bcir.asn1 import ecn_user as U
 from bcir.asn1.ecn_transform import Composite
+from bcir.tests.test_gen_c import _sanitizing_compiler
 
 _ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _C = os.path.join(_ROOT, "runtime", "c")
@@ -639,35 +640,6 @@ def test_generation_is_deterministic():
         assert cgen_ecn.generate(objects, cls, outer=outer, prefix="d") == first
 
 
-def _sanitizing_compiler(flags: tuple) -> str | None:
-    """A clang that builds and runs a program under `flags`, or None."""
-    llvm_bin = os.environ.get(
-        "LLVM_BIN", ""
-    )  # the toolchain check_latest.sh exports: LLVM 23's clang first
-    names = ([os.path.join(llvm_bin, "clang")] if llvm_bin else []) + [shutil.which("clang")]
-    env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0")
-    with tempfile.TemporaryDirectory() as tmp:
-        source, exe = os.path.join(tmp, "probe.c"), os.path.join(tmp, "probe")
-        with open(source, "w", encoding="utf-8") as fh:
-            fh.write("int main(void) { return 0; }\n")
-        for cc in dict.fromkeys(n for n in names if n and os.path.exists(n)):
-            try:
-                if (
-                    subprocess.run(
-                        [cc, *flags, source, "-o", exe], capture_output=True, timeout=120
-                    ).returncode
-                    == 0
-                ):
-                    if (
-                        subprocess.run([exe], capture_output=True, timeout=60, env=env).returncode
-                        == 0
-                    ):
-                        return cc
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-    return None
-
-
 def test_the_generated_encoders_hold_under_the_sanitizers():
     """ASan and UBSan over the generated encodings, when the thorough tier runs the C twins."""
     if os.environ.get("BCIR_THOROUGH") != "1" or not _usable():
@@ -679,9 +651,7 @@ def test_the_generated_encoders_hold_under_the_sanitizers():
         "-fno-omit-frame-pointer",
     )
     cc = _sanitizing_compiler(flags)
-    if (
-        cc is None
-    ):  # no clang here with the sanitizers' runtimes: the C-runtime job's gate runs them
+    if cc is None:  # none here has the sanitizers' runtimes: the C-runtime job's gate runs them
         return
     from bcir.tests import ecn_fixtures
 

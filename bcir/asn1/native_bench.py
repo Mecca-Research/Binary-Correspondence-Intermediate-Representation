@@ -14,18 +14,17 @@ number" is a refusal that names what is missing, never a substitute that looks l
 
 **Two candidates are absent for different reasons, and the difference matters.**
 
-* **PER cannot have one.** X.691 §7.2: a PER encoding is not self-delimiting — "without
-  knowledge of the type of the value" the octets cannot be walked at all. There is no
+* **PER cannot have one.** X.691 §7.2: a PER encoding is not self-delimiting — a reader that
+  does not know the type of the value cannot walk the octets at all. There is no
   schema-free structural pass to time, so a comparable native number does not exist and
   will not exist. `bcir_per.c` implements the reading *primitives*; timing those against a
   whole-document scan would compare unlike work and call the difference an encoding cost.
 * **OER cannot either, and this entry was wrong at first.** It read "no C OER decoder
   exists yet", which called a law an ordinary gap. X.696 §6.2 states the same rule as
-  X.691 §7.2: *"without knowledge of the type of the value encoded, it is not possible to
-  determine the structure of the encoding"*. `runtime/c/bcir_oer.c` now decodes OER
-  natively — and that did **not** make it measurable here, because it is schema-*directed*
-  while everything in this table is a schema-free structural pass. Writing the decoder is
-  what exposed the mislabel.
+  X.691 §7.2: whoever does not know the type cannot tell where anything in the octets
+  begins or ends. `runtime/c/bcir_oer.c` now decodes OER natively — and that did **not** make
+  it measurable here, because it is schema-*directed* while everything in this table is a
+  schema-free structural pass. Writing the decoder is what exposed the mislabel.
 
 Both reasons are recorded in `NATIVE_OPS` rather than left implicit, because a reader who
 cannot tell "not yet" from "not ever" will either wait for a row that is never coming or
@@ -113,13 +112,12 @@ NATIVE_OPS: dict[str, NativeOp] = {
         reason="X.691 §7.2: a PER encoding is not self-delimiting (see the aligned entry)",
     ),
     # CORRECTED. These previously read "no C OER decoder exists yet; this closes when one
-    # is written", which called X.696 §6.2's law an ordinary gap. It is not: §6.2 says
-    # "without knowledge of the type of the value encoded, it is not possible to determine
-    # the structure of the encoding" — the same law X.691 §7.2 states for PER. A C OER
-    # decoder now exists (`runtime/c/bcir_oer.c`) and it did NOT make OER measurable here,
-    # because it is schema-directed and everything else in this table is a schema-free
-    # structural pass. Timing the two against each other would compare unlike work and
-    # report the difference as an encoding cost.
+    # is written", which called X.696 §6.2's law an ordinary gap. It is not: by §6.2 only a
+    # reader that knows the type can tell what the octets are — the same law X.691 §7.2
+    # states for PER. A C OER decoder now exists (`runtime/c/bcir_oer.c`) and it did NOT make
+    # OER measurable here, because it is schema-directed and everything else in this table is a
+    # schema-free structural pass. Timing the two against each other would compare unlike work
+    # and report the difference as an encoding cost.
     "COER": NativeOp(
         None,
         permanent=True,
@@ -168,7 +166,7 @@ class EncodeOp:
 #: - **X.690 is self-describing in both directions.** `encode_der` takes a value and no type;
 #:   a TLV tree carries its own tags and lengths, so a re-emit is the complete operation
 #:   rather than a stand-in for one.
-#: - **Every other candidate needs the type to encode.** X.697 §22.2 puts member
+#: - **Every other candidate needs the type to encode.** X.697 §27.3.2 puts member
 #:   *identifiers* in a JER document, and an identifier exists only in the schema — the value
 #:   has never heard of it. X.693 needs element names for the same reason, and OER and PER
 #:   need the type to fix field widths and presence bits.
@@ -189,13 +187,13 @@ ENCODE_OPS: dict[str, EncodeOp] = {
     "JER": EncodeOp(
         False,
         native_op="jer",
-        reason="X.697 §22.2: a JER document carries member IDENTIFIERS, which exist only in "
+        reason="X.697 §27.3.2: a JER document carries member IDENTIFIERS, which exist only in "
         "the type — the value has never heard of them",
     ),
     "JER-BCIR-CANONICAL": EncodeOp(
         False,
         native_op="jer",
-        reason="X.697 §22.2: member identifiers come from the type (see the JER entry)",
+        reason="X.697 §27.3.2: member identifiers come from the type (see the JER entry)",
     ),
     "COER": EncodeOp(
         False,
@@ -539,10 +537,14 @@ def per_fields_for(plan) -> str:
                     )
                 fields.append(f"{_PER_FIXED_OCTETS}:0:0:0:{upper}:{optional}")
             else:
-                # `lb` is §11.9.3.3's lower bound for the constrained length form; the decoder
-                # reads it only while `ub` (the `fixed` slot) is below 64K.
+                # The SIZE, whole: `lb` and (under _PER_CONSTRAINED) `ub` are its own bounds,
+                # held on every length form; the `fixed` slot is §11.9.3.3's constrained length
+                # bound, only below 64K. The plan wrote `lb` as zero, and no `ub`, wherever the
+                # upper bound was absent or at least 64K, so the decoder read three octets as a
+                # `SIZE (5..MAX)` string the oracle refuses.
                 bound = upper if upper is not None and upper < 65536 else 0
-                fields.append(f"{_PER_VAR_OCTETS}:0:{lower if bound else 0}:0:{bound}:{optional}")
+                shape, top = (_PER_CONSTRAINED, upper) if upper is not None else (0, 0)
+                fields.append(f"{_PER_VAR_OCTETS}:{shape}:{lower}:{top}:{bound}:{optional}")
         else:
             raise Asn1Error(
                 f"X.691: the schema-directed decode arm has no field kind for a {node.kind!r} "

@@ -1,0 +1,1952 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_tls:test_a_full_handshake_carries_data_both_ways_on_every_suite",
+  "bcir.tests.test_tls:test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+  "bcir.tests.test_tls:test_ci_runs_the_interop_gate",
+  "bcir.tests.test_tls:test_client_authentication_key_update_and_compatibility_mode",
+  "bcir.tests.test_tls:test_every_client_refusal_names_its_alert",
+  "bcir.tests.test_tls:test_every_server_refusal_names_its_alert",
+  "bcir.tests.test_tls:test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+  "bcir.tests.test_tls:test_extensions_are_held_to_the_messages_the_standard_allows",
+  "bcir.tests.test_tls:test_the_gate_reads_a_trace_and_pads_as_nss_does",
+  "bcir.tests.test_tls:test_the_key_schedule_derives_rfc_8448s_secrets",
+  "bcir.tests.test_tls:test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+  "bcir.tests.test_tls:test_a_key_share_is_drawn_from_the_configurations_own_source",
+  "bcir.tests.test_tls:test_each_message_takes_its_extensions_in_their_bounds",
+  "bcir.tests.test_tls:test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+  "bcir.tests.test_tls:test_a_key_update_is_asked_for_once_and_answered_once",
+  "bcir.tests.test_tls:test_each_direction_closes_by_itself",
+  "bcir.tests.test_tls:test_a_failed_connection_keeps_no_secret_and_no_ticket",
+  "bcir.tests.test_tls:test_the_exporter_gives_what_hkdf_can",
+  "bcir.tests.test_tls:test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+  "bcir.tests.test_tls:test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+  "bcir.tests.test_tls:test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+  "bcir.tests.test_tls:test_a_store_of_tickets_is_bounded_and_drops_what_is_over",
+  "bcir.tests.test_tls:test_only_what_the_engine_and_its_provider_run_is_offered",
+  "bcir.tests.test_tls:test_a_client_hello_has_what_it_needs_before_it_is_answered",
+  "bcir.tests.test_tls:test_a_server_tells_its_groups_where_it_prefers_another",
+  "bcir.tests.test_tls:test_a_second_retry_is_refused_whatever_it_says",
+  "bcir.tests.test_tls:test_a_psk_is_taken_in_the_mode_that_the_client_lists",
+  "bcir.tests.test_tls:test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+  "bcir.tests.test_tls:test_early_data_go_by_the_ticket_they_came_under",
+  "bcir.tests.test_tls:test_a_peer_is_held_to_the_record_size_that_it_was_told",
+  "bcir.tests.test_tls:test_a_server_is_named_and_held_to_its_name",
+  "bcir.tests.test_tls:test_a_certificate_has_to_be_one_that_signs_in_tls",
+  "bcir.tests.test_tls:test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+  "bcir.tests.test_tls:test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+  "bcir.tests.test_tls:test_a_server_and_a_client_choose_by_what_was_said",
+  "bcir.tests.test_tls:test_the_shares_of_a_hello_are_held_to_its_groups_in_one_pass",
+  "bcir.tests.test_tls:test_a_hello_of_an_earlier_version_is_answered_by_its_version",
+  "bcir.tests.test_tls:test_a_limit_on_records_is_said_by_a_side_that_has_none",
+  "bcir.tests.test_tls:test_the_schemes_of_certificates_are_held_as_the_schemes_of_signatures_are",
+  "bcir.tests.test_tls:test_a_refusal_is_kept_without_the_frames_it_was_raised_in",
+  "bcir.tests.test_tls:test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it",
+  "bcir.tests.test_tls:test_a_ticket_that_has_outlived_itself_is_not_in_the_second_client_hello",
+  "bcir.tests.test_tls:test_the_peers_close_within_the_handshake_ends_it",
+  "bcir.tests.test_tls:test_a_hello_of_many_identities_costs_one_binder_and_one_validation",
+  "bcir.tests.test_tls:test_a_clients_alert_goes_under_the_key_that_the_server_reads",
+  "bcir.tests.test_tls:test_what_came_before_a_refusal_is_the_callers",
+  "bcir.tests.test_tls:test_a_key_that_the_policy_refuses_is_told_as_a_certificate_is"
+ ],
+ "faults": [
+  {
+   "label": "TL-1 a vector shorter than its lower bound read",
+   "old": "        if not lo <= size <= hi:\n",
+   "new": "        if not size <= hi:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-2 a vector longer than its upper bound read",
+   "old": "        if not lo <= size <= hi:\n",
+   "new": "        if not lo <= size:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-3 a vector of integers not a whole number of entries",
+   "old": "        if len(raw) % size:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-4 octets after a structure's end read",
+   "old": "        if self.left():\n            raise TlsError(\"decode_error\", f\"{self.left()} octets after",
+   "new": "        if False:\n            raise TlsError(\"decode_error\", f\"{self.left()} octets after",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-5 a vector past its bounds written",
+   "old": "    if not lo <= len(data) <= hi:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-6 an extension twice read",
+   "old": "        if kind in seen:\n            raise TlsError(\"illegal_parameter\", f\"extension",
+   "new": "        if False:\n            raise TlsError(\"illegal_parameter\", f\"extension",
+   "expects": "test_extensions_are_held_to_the_messages_the_standard_allows",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-7 an extension in a message it is not allowed in",
+   "old": "        if kind in WHERE and message not in WHERE[kind]:\n",
+   "new": "        if False:\n",
+   "expects": "test_extensions_are_held_to_the_messages_the_standard_allows",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-8 a ServerHello without supported_versions read",
+   "old": "    if not versions:\n",
+   "new": "    if False:\n",
+   "expects": "test_extensions_are_held_to_the_messages_the_standard_allows",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-9 the downgrade sentinel unchecked",
+   "old": "    if random[-8:] in (DOWNGRADE_TLS12, DOWNGRADE_TLS11):\n",
+   "new": "    if False:\n",
+   "expects": "test_extensions_are_held_to_the_messages_the_standard_allows",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-10 a ticket lifetime past seven days",
+   "old": "    if lifetime > 604800:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-11 a KeyUpdateRequest other than 0 or 1",
+   "old": "    if request not in (0, 1):\n",
+   "new": "    if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-12 a record_size_limit under 64",
+   "old": "    if value < 64:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-13 a host name with a trailing dot",
+   "old": "    return dns_name_ok(host, wildcard=False)\n",
+   "new": "    return dns_name_ok(host.removesuffix(\".\"), wildcard=False)\n",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-14 PSK binders not matching the identities",
+   "old": "    if len(out) != len(identities):\n",
+   "new": "    if False:\n",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-15 a ClientHello without extensions read as TLS 1.3",
+   "old": "    if not r.left():\n        # \u00a74.2.2",
+   "new": "    if False:\n        # \u00a74.2.2",
+   "expects": "test_every_vector_is_held_to_its_bounds_and_every_message_reads_back",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-16 a record past 2^14 + 256 octets buffered",
+   "old": "        if length > MAX_CIPHERTEXT:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-17 a record of an unknown content type buffered",
+   "old": "        if kind not in CONTENT_TYPES:\n            raise TlsError(\"unexpected_message\", f\"a record of content type",
+   "new": "        if False:\n            raise TlsError(\"unexpected_message\", f\"a record of content type",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-18 the sequence number not advanced",
+   "old": "        self.sequence += 1\n",
+   "new": "        self.sequence += 0\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-19 the additional data not the record's own header",
+   "old": "        header = bytes([APPLICATION_DATA]) + u16(record.version) + u16(len(record.fragment))\n",
+   "new": "        header = bytes([APPLICATION_DATA]) + u16(0x0303) + u16(len(record.fragment))\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-20 the padding not stripped",
+   "old": "        while end and inner[end - 1] == 0:\n",
+   "new": "        while False:\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-21 a change_cipher_spec inside a protected record",
+   "old": "        if kind not in CONTENT_TYPES or kind == CHANGE_CIPHER_SPEC:\n",
+   "new": "        if kind not in CONTENT_TYPES:\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-22 a TLSInnerPlaintext past the limit",
+   "old": "        if len(inner) > self.limit:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-23 a failed trial open consuming a sequence number",
+   "old": "            self.sequence = saved\n",
+   "new": "            pass\n",
+   "expects": "test_the_record_layer_refuses_before_it_buffers_and_strips_padding",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-24 HKDF-Expand-Label without its tls13 prefix",
+   "old": "    full = b\"tls13 \" + label\n",
+   "new": "    full = b\"tls13\" + label\n",
+   "expects": "test_the_key_schedule_derives_rfc_8448s_secrets",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-25 a retry's first ClientHello kept whole",
+   "old": "        self.messages = [bytes([254, 0, 0, len(h)]) + h] + self.messages[1:]\n",
+   "new": "        self.messages = [first] + self.messages[1:]\n",
+   "expects": "test_the_key_schedule_derives_rfc_8448s_secrets",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-26 Derive-Secret without the empty transcript's hash",
+   "old": "        derived = self.derive(\"derived for handshake\", self.early, b\"derived\", self.empty_hash)\n",
+   "new": "        derived = self.derive(\"derived for handshake\", self.early, b\"derived\", b\"\")\n",
+   "expects": "test_the_key_schedule_derives_rfc_8448s_secrets",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-27 the Finished keyed by the traffic secret itself",
+   "old": "        return self.p.mac(\"hmac-\" + self.h, self.finished_key(base), transcript_hash)\n",
+   "new": "        return self.p.mac(\"hmac-\" + self.h, base, transcript_hash)\n",
+   "expects": "test_the_key_schedule_derives_rfc_8448s_secrets",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-28 a Finished that does not verify accepted",
+   "old": "        if len(body) != len(expected) or not _hmac.compare_digest(expected, body):\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-29 a CertificateVerify not verified",
+   "old": "            self.p.verify(name, key.key, content, signature, salt_length=salt)\n",
+   "new": "            pass\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-30 a scheme not offered accepted",
+   "old": "        if scheme not in self.schemes or scheme not in SCHEMES:\n",
+   "new": "        if scheme not in SCHEMES:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-31 a scheme that does not fit the key accepted",
+   "old": "        if not _fits(scheme, key):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-32 a session id not echoed",
+   "old": "        if sh.session_id != self.session_id:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-33 a suite not offered accepted",
+   "old": "        if sh.cipher_suite not in self.suites or sh.cipher_suite not in SUITES:\n",
+   "new": "        if sh.cipher_suite not in SUITES:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-34 a ServerHello compression method accepted",
+   "old": "        if sh.compression != 0:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-35 a ServerHello legacy_version other than 1.2",
+   "old": "        if sh.legacy_version != wire.TLS12:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-36 a version not offered accepted",
+   "old": "        if version != wire.TLS13:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-37 a ServerHello extension not offered accepted",
+   "old": "            if kind not in self.offered and not (sh.retry and kind == wire.COOKIE):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-38 a share for a group not shared",
+   "old": "        if group not in self.shares:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-39 a ServerHello without a key share",
+   "old": "        if share is None:  # \u00a74.3.11: with a PSK,",
+   "new": "        if False:  # \u00a74.3.11: with a PSK,",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-40 a second HelloRetryRequest",
+   "old": "        if self.retried and body[2:34] == wire.HRR_RANDOM:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-41 a HelloRetryRequest that changes nothing",
+   "old": "        if share is None and cookie is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-42 a retry for a group already shared",
+   "old": "            if group not in self.groups or group in self.shares:\n",
+   "new": "            if group not in self.groups:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-43 an empty server certificate_list",
+   "old": "        if not cert.entries:\n            raise TlsError(\"decode_error\"",
+   "new": "        if False:\n            raise TlsError(\"decode_error\"",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-44 a server Certificate with a context",
+   "old": "        if cert.context:\n            raise TlsError(\"illegal_parameter\", \"a server Certificate with a context\")",
+   "new": "        if False:\n            raise TlsError(\"illegal_parameter\", \"a server Certificate with a context\")",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-45 an EncryptedExtensions extension not offered",
+   "old": "            if kind not in self.offered:\n                raise TlsError(\"unsupported_extension\", f\"extension {kind} was not offered\")\n            if kind == wire.SERVER_NAME:",
+   "new": "            if False:\n                raise TlsError(\"unsupported_extension\", f\"extension {kind} was not offered\")\n            if kind == wire.SERVER_NAME:",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-46 application data under a handshake key",
+   "old": "        if self.read_epoch != \"application\":\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-47 a change_cipher_spec of another value",
+   "old": "                record.fragment != b\"\\x01\"\n",
+   "new": "                False\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-48 dummy change_cipher_specs without a bound",
+   "old": "                or self.ccs_seen >= MAX_DUMMY_CCS\n",
+   "new": "                or False\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-49 a change_cipher_spec before any ClientHello",
+   "old": "                or not self.first_hello_seen\n",
+   "new": "                or False\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-50 a zero-length handshake fragment",
+   "old": "            if not content:\n                raise TlsError(\"unexpected_message\", \"a zero-length handshake fragment\")",
+   "new": "            if False:\n                raise TlsError(\"unexpected_message\", \"a zero-length handshake fragment\")",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-51 a handshake message spanning a key change",
+   "old": "        if self.hs_buffer:\n            # \u00a75.1",
+   "new": "        if False:\n            # \u00a75.1",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-52 a record between a message's fragments",
+   "old": "        if self.hs_buffer and kind != HANDSHAKE:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-53 a handshake message past the bound buffered",
+   "old": "            if length > self.config.max_handshake:\n",
+   "new": "            if False:\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-54 a message the state does not expect",
+   "old": "                raise TlsError(\"unexpected_message\", f\"a {name} in state {self.state}\")\n",
+   "new": "                return\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-55 a ClientHello without supported_versions",
+   "old": "    if all(kind != SUPPORTED_VERSIONS for kind, _ in raw):\n",
+   "new": "    if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-56 a ClientHello without TLS 1.3",
+   "old": "        if wire.TLS13 not in offered_versions:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-57 a ClientHello compression method",
+   "old": "        if ch.compression != b\"\\x00\":\n",
+   "new": "        if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-58 pre_shared_key not last",
+   "old": "        if wire.PRE_SHARED_KEY in kinds and kinds[-1] != wire.PRE_SHARED_KEY:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-59 a second ClientHello that is not the first",
+   "old": "            raise TlsError(\"illegal_parameter\", \"the second ClientHello is not the first's\")\n",
+   "new": "            pass\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-60 early_data after a retry",
+   "old": "            raise TlsError(\"illegal_parameter\", \"early_data after a HelloRetryRequest\")\n",
+   "new": "            pass\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-61 a cookie not the one sent",
+   "old": "        if echoed != self.hrr_cookie:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-62 a cookie nothing asked for",
+   "old": "            raise TlsError(\"illegal_parameter\", \"a cookie no HelloRetryRequest asked for\")\n",
+   "new": "            pass\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-63 supported_groups or key_share without the other",
+   "old": "        if (groups_raw is None) != (shares_raw is None):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-64 pre_shared_key without its modes",
+   "old": "                raise TlsError(\"missing_extension\", \"pre_shared_key without psk_key_exchange_modes\")\n",
+   "new": "                pass\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-65 a PSK binder not verified",
+   "old": "            if len(binder) != len(expected) or not _hmac.compare_digest(binder, expected):\n",
+   "new": "            if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-66 0-RTT on a ticket used before",
+   "old": "                issued.early_used = True  # single use: \u00a78.1's anti-replay\n",
+   "new": "                pass\n",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-67 0-RTT whatever the ticket's age",
+   "old": "                and chosen.age_ok\n",
+   "new": "",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-68 rejected early data skipped without a bound",
+   "old": "        if size > self.skip_early:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-69 a required client certificate not required",
+   "old": "            if cfg.require_client_certificate:\n",
+   "new": "            if False:\n",
+   "expects": "test_client_authentication_key_update_and_compatibility_mode",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-70 no application protocol in common accepted",
+   "old": "                raise TlsError(\"no_application_protocol\", \"no application protocol in common\")\n",
+   "new": "                pass\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-71 the client's record_size_limit ignored",
+   "old": "            self.peer_record_limit = min(MAX_PLAINTEXT, wire.record_size_limit(limit_raw) - 1)\n",
+   "new": "            wire.record_size_limit(limit_raw)\n",
+   "expects": "test_a_full_handshake_carries_data_both_ways_on_every_suite",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-72 a requested KeyUpdate not answered",
+   "old": "        self.update_owed = self.update_owed or requested\n",
+   "new": "",
+   "expects": "test_client_authentication_key_update_and_compatibility_mode",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-73 a refusal without its alert",
+   "old": "            self._send_alert(exc.alert)\n",
+   "new": "            pass\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-74 data read after the connection closed",
+   "old": "        if self.closed or self.peer_closed:\n            events, self.events = self.events, []\n",
+   "new": "        if False:\n            events, self.events = self.events, []\n",
+   "expects": "test_every_client_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-75 the client's ClientHello offering pre_shared_key not last",
+   "old": "        exts = list(ordered) + ([(wire.PRE_SHARED_KEY, psk_ext)] if psk_ext is not None else [])\n",
+   "new": "        exts = ([(wire.PRE_SHARED_KEY, psk_ext)] if psk_ext is not None else []) + list(ordered)\n",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-76 a key pair that cannot be drawn leaves as the provider's error",
+   "old": "            raise TlsError(\"internal_error\", f\"a key share for {name}: {exc.detail}\") from None\n",
+   "new": "            raise\n",
+   "expects": "test_a_key_share_is_drawn_from_the_configurations_own_source",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-77 the key share drawn from another source than the connection's",
+   "old": "self.p.ephemeral(name, random=self.config.random)",
+   "new": "self.p.ephemeral(name)",
+   "expects": "test_a_key_share_is_drawn_from_the_configurations_own_source",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-78 a key that has done its records not updated",
+   "old": "        if self.write is None or self.write.left > records:\n",
+   "new": "        if True:\n",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-79 a key used up without a record left for the KeyUpdate that ends it",
+   "old": "self.write.left > records:",
+   "new": "self.write.left >= records:",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-80 a record sealed by a key that has done its records",
+   "old": "        if self.left < 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-81 AES-GCM's limit one record further",
+   "old": "23_726_566",
+   "new": "23_726_567",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-82 ChaCha20-Poly1305 held to AES-GCM's limit",
+   "old": "\"chacha20-poly1305\", \"sha256\", 32, _SEQUENCE)",
+   "new": "\"chacha20-poly1305\", \"sha256\", 32, _GCM)",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-83 a KeyUpdate under a key of the handshake",
+   "old": "        if self.write_epoch != \"application\" or self.updates >= MAX_KEY_UPDATES:\n",
+   "new": "        if self.updates >= MAX_KEY_UPDATES:\n",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-84 a KeyUpdate after the last, for a key that is used up",
+   "old": "        if self.write_epoch != \"application\" or self.updates >= MAX_KEY_UPDATES:\n",
+   "new": "        if self.write_epoch != \"application\":\n",
+   "expects": "test_a_key_protects_the_records_that_its_cipher_allows_and_no_more",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-85 a KeyUpdate after the last, for the caller",
+   "old": "        if self.updates + 1 + (self.update_owed and request_peer) > MAX_KEY_UPDATES:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-86 the answer that is owed not counted among the key updates",
+   "old": "        if self.updates + 1 + (self.update_owed and request_peer) > MAX_KEY_UPDATES:\n",
+   "new": "        if self.updates + 1 > MAX_KEY_UPDATES:\n",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-87 a peer asked again before it has answered",
+   "old": "        self._step(request_peer and not self.update_asked)\n",
+   "new": "        self._step(request_peer)\n",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-88 a request for a KeyUpdate taken for the answer to one",
+   "old": "        if self.update_owed and request_peer:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-89 a KeyUpdate that is owed left out before the next data",
+   "old": "        if self.update_owed and self.updates < MAX_KEY_UPDATES:\n",
+   "new": "        if False:\n",
+   "expects": "test_client_authentication_key_update_and_compatibility_mode",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-90 a KeyUpdate that is owed sent after the last",
+   "old": "        if self.update_owed and self.updates < MAX_KEY_UPDATES:\n",
+   "new": "        if self.update_owed:\n",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-91 a KeyUpdate that was answered owed still",
+   "old": "        else:\n            self.update_owed = False\n",
+   "new": "",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-92 the peer's answer not noticed",
+   "old": "        self.update_asked = False\n        self.update_owed",
+   "new": "        self.update_owed",
+   "expects": "test_a_key_update_is_asked_for_once_and_answered_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-93 close() ends what the peer still sends",
+   "old": "        if self.peer_closed or not self.handshake_done:\n",
+   "new": "        if True:\n",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-94 a connection closed by both sides left open",
+   "old": "            if self.sent_close:\n                self._end(failed=False)\n            elif not self.handshake_done:\n",
+   "new": "            if not self.handshake_done:\n",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-95 a connection closed first by the peer left open",
+   "old": "        if self.peer_closed or not self.handshake_done:\n",
+   "new": "        if not self.handshake_done:\n",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-96 data after this side's close_notify",
+   "old": "        if self.closed or self.sent_close:\n            raise TlsError(\"internal_error\", f\"{what} after",
+   "new": "        if self.closed:\n            raise TlsError(\"internal_error\", f\"{what} after",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-97 an alert after this side's close_notify",
+   "old": "        elif not self.sent_close:  # \u00a76.1: nothing goes after a close_notify\n",
+   "new": "        else:\n",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-98 the octets of a start that was refused sent",
+   "old": "            self.out.clear()  # nothing has gone out yet, and nothing does\n",
+   "new": "            pass\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-99 a record of the type alert without one",
+   "old": "        if not content:\n            raise TlsError(\"unexpected_message\", \"a record of the type alert without one (\u00a75.4)\")\n",
+   "new": "",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-100 a user_canceled that ends the connection",
+   "old": "        if name != \"user_canceled\":  # \u00a76",
+   "new": "        if True:  # \u00a76",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-101 an alert that is not known passed over",
+   "old": "        if name != \"user_canceled\":  # \u00a76",
+   "new": "        if content[1] in ALERT_NAMES and name != \"user_canceled\":  # \u00a76",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-102 the secrets of a failed connection kept",
+   "old": "            self.secrets.clear()\n",
+   "new": "",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-103 the traffic secrets to come of a failed connection kept",
+   "old": "            self.c_hs = self.s_hs = self.c_ap = b\"\"\n            self.secrets",
+   "new": "            self.secrets",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-104 the keys in use kept behind the end",
+   "old": "        self.read_secret = self.write_secret = b\"\"\n        self._spent()\n",
+   "new": "        self._spent()\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-105 the handshake's traffic secrets kept behind it",
+   "old": "        self.c_hs = self.s_hs = b\"\"  # \u00a77.1: nothing is derived from them any more\n",
+   "new": "",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-106 every secret kept without a trace",
+   "old": "        if self.config.trace:\n",
+   "new": "        if True:\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-107 a ticket of a failed connection offered",
+   "old": "            ticket.lifetime, ticket.psk = 0, b\"\"\n",
+   "new": "            ticket.psk = b\"\"\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-108 a ticket of a failed connection taken",
+   "old": "            self.config.ticket_store.pop(ticket, None)\n",
+   "new": "            pass\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-109 the exporter gives what HKDF cannot",
+   "old": "        if not 1 <= length <= 255 * self.size:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_exporter_gives_what_hkdf_can",
+   "path": "bcir/tls/schedule.py"
+  },
+  {
+   "label": "TL-110 a PSK taken in a mode that the client does not list",
+   "old": "            if wire.PSK_DHE_KE in self.modes:\n                chosen",
+   "new": "            if True:\n                chosen",
+   "expects": "test_a_psk_is_taken_in_the_mode_that_the_client_lists",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-111 a ticket given to a client that lists no mode for it",
+   "old": "        if wire.PSK_DHE_KE in self.modes and lifetime > 0:\n",
+   "new": "        if lifetime > 0:\n",
+   "expects": "test_a_psk_is_taken_in_the_mode_that_the_client_lists",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-112 early data accepted without their PSK",
+   "old": "            self.resumed and (self.suite.code, self.alpn) ==",
+   "new": "            (self.suite.code, self.alpn) ==",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-113 early data accepted under another suite",
+   "old": "            self.resumed and (self.suite.code, self.alpn) == (self.ticket.suite, self.ticket.alpn)\n",
+   "new": "            self.resumed and self.alpn == self.ticket.alpn\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-114 early data accepted under another protocol",
+   "old": "            self.resumed and (self.suite.code, self.alpn) == (self.ticket.suite, self.ticket.alpn)\n",
+   "new": "            self.resumed and self.suite.code == self.ticket.suite\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-115 early data past what their ticket allows",
+   "old": "            if self.early_left < 0:\n",
+   "new": "            if False:\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-116 the last octet that a ticket allows refused",
+   "old": "            if self.early_left < 0:\n",
+   "new": "            if self.early_left <= 0:\n",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-117 early data held to the server's own bound and not the ticket's",
+   "old": "                self.early_left = issued.max_early_data\n",
+   "new": "                self.early_left = cfg.max_early_data\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-118 early data accepted under a suite that is not the ticket's",
+   "old": "                and issued.suite == suite_code\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-119 early data accepted for a protocol that is not the ticket's",
+   "old": "                and issued.alpn == alpn\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-120 early data accepted under a ticket that allows none",
+   "old": "                and issued.max_early_data > 0\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-121 early data accepted by a server that takes none any more",
+   "old": "                and cfg.max_early_data > 0\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-122 early data accepted under another PSK than the first",
+   "old": "                chosen.index == 0\n                and chosen.age_ok\n",
+   "new": "                chosen.age_ok\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-123 the tag of rejected early data counted among them",
+   "old": "        size = max(1, len(record.fragment) - _OVERHEAD)\n",
+   "new": "        size = len(record.fragment)\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-124 empty records of rejected early data without an end",
+   "old": "        size = max(1, len(record.fragment) - _OVERHEAD)\n",
+   "new": "        size = max(0, len(record.fragment) - _OVERHEAD)\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-125 rejected early data skipped as far as a server without any allows",
+   "old": "        return max(self.config.max_early_data, 1 << 14)\n",
+   "new": "        return self.config.max_early_data\n",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-126 a record that does not open after rejected early data skipped",
+   "old": "                self.skip_early = None\n                kind, content = opened\n",
+   "new": "                kind, content = opened\n",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-127 early data behind a second ClientHello skipped",
+   "old": "        self.skip_early = None  # what the first one announced came before the second\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-128 0-RTT data held to a limit that the client could not know",
+   "old": "        self.read.limit = MAX_PLAINTEXT + 1 if epoch == \"early\" else self.read_limit\n",
+   "new": "        self.read.limit = self.read_limit\n",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-129 early data sent past what the ticket allows",
+   "old": "                or ticket.max_early_data < max(1, len(early_data))\n",
+   "new": "",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-130 early data sent without a ticket that allows any, if they are empty",
+   "old": "ticket.max_early_data < max(1, len(early_data))",
+   "new": "ticket.max_early_data < len(early_data)",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-131 early data sent for a protocol that is not offered",
+   "old": "                or (ticket.alpn is not None and ticket.alpn not in cfg.alpn)\n",
+   "new": "",
+   "expects": "test_early_data_go_by_the_ticket_they_came_under",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-132 a ClientHello without signature_algorithms or supported_groups asked to try again",
+   "old": "        if wire.PRE_SHARED_KEY not in kinds and (algs_raw is None or groups_raw is None):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-133 a ClientHello without signature_algorithms asked to try again",
+   "old": "(algs_raw is None or groups_raw is None):",
+   "new": "groups_raw is None:",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-134 supported_groups without key_share",
+   "old": "        if (groups_raw is None) != (shares_raw is None):\n",
+   "new": "        if groups_raw is None and shares_raw is not None:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-135 key shares in any order",
+   "old": "        if places != sorted(places):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-136 key shares sent in the order that the caller gave",
+   "old": "        for group in self.groups:  # \u00a74.3.8: the shares are in the order of supported_groups\n            if group in shares:\n",
+   "new": "        for group in shares:\n            if True:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-137 a client that cannot be answered asked to try again",
+   "old": "        credential = None\n        if chosen is None:\n            if algs_raw",
+   "new": "        credential = None\n        if target not in by_group:\n            self._retry(ch, raw, suite_code, target)\n            return\n        if chosen is None:\n            if algs_raw",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-138 another share than the one asked for",
+   "old": "            if list(by_group) != [target]:\n",
+   "new": "            if target not in by_group:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-139 a second ClientHello answered by another suite",
+   "old": "            suites = [c for c in suites if c == self.suite.code]\n",
+   "new": "            pass\n",
+   "expects": "test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-140 a ServerHello by another suite than the retry's",
+   "old": "        if self.retried and sh.cipher_suite != self.retry_suite:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-141 a PSK whose hash is not the suite's",
+   "old": "            if SUITES[self.ticket.suite].hash != suite.hash:\n",
+   "new": "            if False:\n",
+   "expects": "test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-142 a PSK identity that was not offered",
+   "old": "            if wire.single_u16(selected, \"pre_shared_key\") != 0 or not self.psk_offered:\n",
+   "new": "            if not self.psk_offered:\n",
+   "expects": "test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-143 a PSK of another hash offered after a retry",
+   "old": "            SUITES[self.ticket.suite].hash != self.suite.hash or not self._alive(self.ticket)\n",
+   "new": "            not self._alive(self.ticket)\n",
+   "expects": "test_the_suite_of_a_retry_stays_and_a_psk_goes_with_its_hash",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-144 a ClientHello's legacy_version other than 1.2",
+   "old": "        if ch.legacy_version != wire.TLS12:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_server_refusal_names_its_alert",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-145 a group twice in supported_groups",
+   "old": "    if len(set(groups)) != len(groups):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_client_hello_has_what_it_needs_before_it_is_answered",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-146 a ServerHello without extensions refused whatever its sentinel says",
+   "old": "        raise _earlier(random, \"a ServerHello without extensions (TLS 1.2 or below)\")\n",
+   "new": "        raise TlsError(\"protocol_version\", \"a ServerHello without extensions\")\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-147 a PSK answered without a key share told as a missing extension",
+   "old": "                \"illegal_parameter\" if self.resumed else \"missing_extension\",\n",
+   "new": "                \"missing_extension\",\n",
+   "expects": "test_a_psk_is_taken_in_the_mode_that_the_client_lists",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-148 a server that prefers another group does not say so",
+   "old": "            advertised = self.groups if self.groups[0] != group else ()\n",
+   "new": "            advertised = ()\n",
+   "expects": "test_a_server_tells_its_groups_where_it_prefers_another",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-149 the server's groups not kept",
+   "old": "                self.peer_groups = tuple(wire.named_groups(data))\n",
+   "new": "                pass\n",
+   "expects": "test_a_server_tells_its_groups_where_it_prefers_another",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-150 a server's EncryptedExtensions not held to the limit they answer",
+   "old": "                self.read_limit = self.read.limit = self._own_limit()\n",
+   "new": "                self.read_limit = self._own_limit()\n",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-151 the record that carries the server's limit not held to this side's",
+   "old": "                if self.read.largest > self.read_limit:\n",
+   "new": "                if False:\n",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-152 the longest record not noted",
+   "old": "        self.largest = max(self.largest, len(inner))\n",
+   "new": "",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/record.py"
+  },
+  {
+   "label": "TL-153 a client's records not held to the server's limit",
+   "old": "            self.read_limit = self._own_limit()\n",
+   "new": "",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-154 a record_size_limit out of its range said",
+   "old": "        if limit is not None and not 64 <= limit <= MAX_PLAINTEXT + 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-155 a ticket offered under a suite that is not",
+   "old": "            ticket.suite not in self.suites\n            or ticket.suite not in SUITES\n",
+   "new": "            ticket.suite not in SUITES\n",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-156 a ticket offered to a server of another name",
+   "old": "            or ticket.server_name != cfg.server_name\n",
+   "new": "",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-157 a ticket offered past its lifetime",
+   "old": "            _expired(now, ticket.received_ms, ticket.lifetime)\n            or _expired(now, begun, MAX_TICKET_LIFETIME)\n",
+   "new": "            _expired(now, begun, MAX_TICKET_LIFETIME)\n",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-158 a ticket offered seven days after the certificate",
+   "old": "            or _expired(now, begun, MAX_TICKET_LIFETIME)\n",
+   "new": "",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-159 a ticket of a server that showed no certificate offered",
+   "old": "            or not ticket.peer_chain\n",
+   "new": "",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-160 a ticket offered whatever the verifier says now",
+   "old": "            cfg.verifier(list(ticket.peer_chain), cfg.server_name)\n",
+   "new": "            pass\n",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-161 a ticket taken past its lifetime",
+   "old": "                or _expired(now, issued.issued_ms, issued.lifetime)\n",
+   "new": "",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-162 a ticket taken seven days after the client's certificate",
+   "old": "                or _expired(now, issued.established_ms, MAX_TICKET_LIFETIME)\n",
+   "new": "",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-163 a ticket taken whoever its client was",
+   "old": "            if not self._still_known(issued):\n",
+   "new": "            if False:\n",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-164 a session without a client certificate resumed where one is required",
+   "old": "            return not cfg.require_client_certificate\n",
+   "new": "            return True\n",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-165 a client's certificate taken by a server that verifies none",
+   "old": "        if cfg.client_verifier is None:\n            return False\n",
+   "new": "        if cfg.client_verifier is None:\n            return True\n",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-166 a client's certificate that is refused now resumed",
+   "old": "            cfg.client_verifier(list(issued.peer_chain), None)\n",
+   "new": "            pass\n",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-167 the server's chain of resumptions without an end",
+   "old": "            self.established_ms = chosen.issued.established_ms\n",
+   "new": "",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-168 the client's chain of resumptions without an end",
+   "old": "            self.established_ms = t.received_ms if t.established_ms is None else t.established_ms\n",
+   "new": "",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-169 a ticket given past the seven days",
+   "old": "        lifetime = min(cfg.ticket_lifetime, left)\n",
+   "new": "        lifetime = cfg.ticket_lifetime\n",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-170 a ticket given where no time is left",
+   "old": "        if wire.PSK_DHE_KE in self.modes and lifetime > 0:\n",
+   "new": "        if wire.PSK_DHE_KE in self.modes:\n",
+   "expects": "test_the_chain_of_resumptions_ends_seven_days_after_a_certificate",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-171 the messages without protection held to the peer's limit",
+   "old": "        limit = MAX_PLAINTEXT if self.write is None else self.peer_record_limit\n",
+   "new": "        limit = self.peer_record_limit\n",
+   "expects": "test_a_peer_is_held_to_the_record_size_that_it_was_told",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-172 a ticket alive at the end of its lifetime",
+   "old": "    return now - begun >= seconds * 1000\n",
+   "new": "    return now - begun > seconds * 1000\n",
+   "expects": "test_a_store_of_tickets_is_bounded_and_drops_what_is_over",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-173 a resumed client that does not know its server",
+   "old": "            self.peer_chain = tuple(self.ticket.peer_chain)\n",
+   "new": "",
+   "expects": "test_a_retry_then_resumption_with_early_data_accepted_rejected_and_used_once",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-174 a resumed server that does not know its client",
+   "old": "            self.peer_chain = tuple(chosen.issued.peer_chain)\n",
+   "new": "",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-175 a certificate that is required not asked for",
+   "old": "            self.requested = cfg.request_client_certificate or cfg.require_client_certificate\n",
+   "new": "            self.requested = cfg.request_client_certificate\n",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-176 a store of tickets without a bound",
+   "old": "            if len(store) < cfg.max_tickets and not _expired(now, kept.issued_ms, kept.lifetime):\n",
+   "new": "            if not _expired(now, kept.issued_ms, kept.lifetime):\n",
+   "expects": "test_a_store_of_tickets_is_bounded_and_drops_what_is_over",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-177 tickets kept past their lifetime",
+   "old": "            if len(store) < cfg.max_tickets and not _expired(now, kept.issued_ms, kept.lifetime):\n",
+   "new": "            if len(store) < cfg.max_tickets:\n",
+   "expects": "test_a_store_of_tickets_is_bounded_and_drops_what_is_over",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-178 a ticket of the lifetime 0 kept",
+   "old": "        if nst.lifetime == 0:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-179 the tickets of a connection remembered without a bound",
+   "old": "deque(maxlen=MAX_TICKETS_KNOWN)",
+   "new": "deque()",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-180 an address in server_name",
+   "old": "        if cfg.server_name and not wire.is_address(cfg.server_name):\n",
+   "new": "        if cfg.server_name:\n",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-181 a trailing dot in server_name",
+   "old": "cfg.server_name.removesuffix(\".\")",
+   "new": "cfg.server_name",
+   "expects": "test_a_ticket_is_offered_where_it_was_given_and_while_it_lives",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-182 a verifier that takes a server without a name",
+   "old": "        if not server_name and self.needs_name:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-183 a ClientHello to a server without a name",
+   "old": "        if getattr(cfg.verifier, \"needs_name\", False) and not cfg.server_name:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-184 a name of a later type refused",
+   "old": "        if kind != 0:\n            continue\n",
+   "new": "        if kind != 0:\n            raise TlsError(\"illegal_parameter\", \"a later type\")\n",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-185 two names of one type in server_name",
+   "old": "        if kind in seen:\n            raise TlsError(\"illegal_parameter\", f\"two names of type",
+   "new": "        if False:\n            raise TlsError(\"illegal_parameter\", f\"two names of type",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-186 a host name that is none read",
+   "old": "        if not host_name_ok(host):\n            raise TlsError(\"illegal_parameter\"",
+   "new": "        if False:\n            raise TlsError(\"illegal_parameter\"",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-187 a host name that is none written",
+   "old": "    if not host_name_ok(host):\n        raise TlsError(\"internal_error\"",
+   "new": "    if False:\n        raise TlsError(\"internal_error\"",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-188 an end-entity certificate of another version",
+   "old": "    if cert.version != 2:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-189 a certificate whose key is not for signatures",
+   "old": "    if cert.key_usage is not None and \"digitalSignature\" not in cert.key_usage:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-190 a certificate key that TLS has no scheme for",
+   "old": "    if key is None or key.kind not in (\"rsa\", \"ec\", \"ed25519\"):\n",
+   "new": "    if key is None:\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-191 an RSASSA-PSS key's own parameters passed over",
+   "old": "        alike = key.pss is None or key.pss == (name.rpartition(\"-\")[2], salt)\n",
+   "new": "        alike = True\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-192 a credential without a certificate",
+   "old": "        if not self.chain:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-193 a path to no anchor told as a bad certificate",
+   "old": "    \"no-path\": \"unknown_ca\",\n",
+   "new": "",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-194 a certificate out of its time told as a bad one",
+   "old": "    \"time\": \"certificate_expired\",\n",
+   "new": "",
+   "expects": "test_a_session_is_resumed_as_the_server_would_authenticate_its_client_now",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-195 a revoked certificate told as a bad one",
+   "old": "    \"revoked\": \"certificate_revoked\",\n",
+   "new": "",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-196 a certificate of an unknown status told as a bad one",
+   "old": "    \"revocation-unknown\": \"certificate_unknown\",\n",
+   "new": "",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-197 a certificate for another purpose told as a bad one",
+   "old": "    \"extended-key-usage\": \"unsupported_certificate\",\n",
+   "new": "",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-198 an algorithm that is not supported told as a bad certificate",
+   "old": "    \"unsupported\": \"unsupported_certificate\",\n",
+   "new": "",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-199 a signature over SHA-1 told as one that is not supported",
+   "old": "                alert = \"bad_certificate\"  # \u00a74.5.1.3: a signature over MD5 or SHA-1\n",
+   "new": "                pass\n",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-200 the CRLs of a verifier not asked",
+   "old": "{\"crls\": tuple(map(path.read_crl, crls)), \"revocation\": revocation}",
+   "new": "{\"crls\": (), \"revocation\": revocation}",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-201 a certificate's extension that was not offered",
+   "old": "            if kind not in self.offered:\n                raise TlsError(\"unsupported_extension\", f\"certificate extension {kind} not offered\")\n",
+   "new": "            pass\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-202 a client certificate's extension that was not asked for",
+   "old": "            if exts:  # the CertificateRequest asks for none (\u00a74.5.1)\n",
+   "new": "            if False:\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-203 a list that names what is not run",
+   "old": "        elif not self.config.advertise_unsupported and not all(map(runs, named)):\n",
+   "new": "        elif False:\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-204 everything offered whatever the provider runs",
+   "old": "            named = tuple(filter(runs, default))\n",
+   "new": "            named = default\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-205 the provider not asked what it runs",
+   "old": "            return code in needs and all(map(self.p.supports, needs[code]))\n",
+   "new": "            return code in needs\n",
+   "expects": "test_a_certificate_has_to_be_one_that_signs_in_tls",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-206 a list that names one thing twice",
+   "old": "        if not named or len(set(named)) != len(named):\n",
+   "new": "        if not named:\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-207 a list of nothing",
+   "old": "        if not named or len(set(named)) != len(named):\n",
+   "new": "        if len(set(named)) != len(named):\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-208 a key share for a group that is not offered",
+   "old": "        if not set(shares) <= set(self.groups) or len(set(shares)) != len(shares):\n",
+   "new": "        if len(set(shares)) != len(shares):\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-209 two key shares for one group",
+   "old": "        if not set(shares) <= set(self.groups) or len(set(shares)) != len(shares):\n",
+   "new": "        if not set(shares) <= set(self.groups):\n",
+   "expects": "test_only_what_the_engine_and_its_provider_run_is_offered",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-210 a client that does not say what its verifier checks",
+   "old": "            exts[wire.SIGNATURE_ALGORITHMS_CERT] = _write_schemes(accepted)\n",
+   "new": "            pass\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-211 a server that does not say what its verifier checks",
+   "old": "            exts.append((wire.SIGNATURE_ALGORITHMS_CERT, _write_schemes(accepted)))\n",
+   "new": "            pass\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-212 signature_algorithms_cert where signature_algorithms says it all",
+   "old": "        return tuple(listed) if listed and set(listed) != set(self.schemes) else None\n",
+   "new": "        return tuple(listed) if listed else None\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-213 a client's signature_algorithms_cert passed over",
+   "old": "_schemes(algs_raw if accepted is None else accepted, \"signature_algorithms_cert\")",
+   "new": "_schemes(algs_raw, \"signature_algorithms_cert\")",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-214 a server's signature_algorithms_cert passed over",
+   "old": "_schemes(algs if accepted is None else accepted, \"signature_algorithms_cert\")",
+   "new": "_schemes(algs, \"signature_algorithms_cert\")",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-215 oid_filters passed over in the choice",
+   "old": "        if scheme is None or not cred.matches(filters or {}):\n",
+   "new": "        if scheme is None:\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-216 a chain signed over SHA-1 sent",
+   "old": "        if any(strange):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-217 a certificate chosen whatever its name",
+   "old": "            not cred.names(host),\n",
+   "new": "",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-218 a certificate chosen whatever signed its chain",
+   "old": "            bool(strange),\n",
+   "new": "",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-219 a certificate chosen whatever its issuer",
+   "old": "            not cred.issued_by(authorities),\n",
+   "new": "",
+   "expects": "test_a_server_and_a_client_choose_by_what_was_said",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-220 a certificate chosen whatever its scheme's place",
+   "old": "            order.index(scheme),\n",
+   "new": "",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-221 a certificate signed by itself held to the peer's schemes",
+   "old": "            for c in self.certificates\n            if not _self_signed(c)\n",
+   "new": "            for c in self.certificates\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-222 a certificate without the extension that a filter asks for",
+   "old": "            getattr(leaf, name) is not None and asked <= getattr(leaf, name)\n",
+   "new": "            getattr(leaf, name) is None or asked <= getattr(leaf, name)\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-223 a filter that asks for anyExtendedKeyUsage",
+   "old": "    if path.ANY_EKU in out.get(\"ext_key_usage\", ()):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-224 a filter whose value does not read passed over",
+   "old": "                raise TlsError(\"illegal_parameter\", f\"oid_filters: {exc.detail}\") from None\n",
+   "new": "                pass\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-225 an authority whose name does not read refused",
+   "old": "        except x509.PkixError:\n            continue\n",
+   "new": "        except x509.PkixError:\n            raise\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-226 an extension's OID twice in oid_filters",
+   "old": "    if len({kind for kind, _ in out}) != len(out):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-227 the scheme of a certificate's signature told without its issuer's key",
+   "old": "        and (key is None or _fits(scheme, key))\n",
+   "new": "",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-228 the salt of a certificate's signature passed over",
+   "old": "        and salt == sig.salt_length\n",
+   "new": "",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-229 general_error not known",
+   "old": "    \"general_error\": 117,\n",
+   "new": "",
+   "expects": "test_each_direction_closes_by_itself",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-230 server_name in a CertificateRequest",
+   "old": "    SERVER_NAME: {CH, EE, CR},\n",
+   "new": "    SERVER_NAME: {CH, EE},\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-231 a ClientHello's extensions of seven octets",
+   "old": "        Reader(write_extensions(raw, 0, (1 << 16) - 1), \"x\"), 7, (1 << 16) - 1, CH\n",
+   "new": "        Reader(write_extensions(raw, 0, (1 << 16) - 1), \"x\"), 8, (1 << 16) - 1, CH\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-232 a CertificateRequest without extensions",
+   "old": "    exts = read_extensions(r, 0, (1 << 16) - 1, CR)\n",
+   "new": "    exts = read_extensions(r, 2, (1 << 16) - 1, CR)\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-233 a NewSessionTicket's extensions of 2^16 - 1 octets",
+   "old": "    exts = read_extensions(r, 0, (1 << 16) - 1, NST)\n",
+   "new": "    exts = read_extensions(r, 0, (1 << 16) - 2, NST)\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-234 certificate_authorities without a name",
+   "old": "    names = r.vector(3, (1 << 16) - 1, \"authorities\")\n",
+   "new": "    names = r.vector(0, (1 << 16) - 1, \"authorities\")\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-235 two names of a later type in server_name",
+   "old": "        if kind in seen:\n            raise TlsError(\"illegal_parameter\", f\"two names of type",
+   "new": "        if kind == 0 and kind in seen:\n            raise TlsError(\"illegal_parameter\", f\"two names of type",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-236 an empty name of a later type refused",
+   "old": "names.opaque(0 if kind else 1,",
+   "new": "names.opaque(1,",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-237 an empty host name",
+   "old": "names.opaque(0 if kind else 1,",
+   "new": "names.opaque(0,",
+   "expects": "test_a_server_is_named_and_held_to_its_name",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-238 a ClientHello's extensions of 2^16 - 1 octets",
+   "old": "        Reader(write_extensions(raw, 0, (1 << 16) - 1), \"x\"), 7, (1 << 16) - 1, CH\n",
+   "new": "        Reader(write_extensions(raw, 0, (1 << 16) - 1), \"x\"), 7, (1 << 16) - 2, CH\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-239 an EncryptedExtensions' extensions of 2^16 - 1 octets",
+   "old": "    exts = read_extensions(r, 0, (1 << 16) - 1, EE)\n",
+   "new": "    exts = read_extensions(r, 0, (1 << 16) - 2, EE)\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-240 a CertificateRequest's extensions of 2^16 - 1 octets",
+   "old": "    exts = read_extensions(r, 0, (1 << 16) - 1, CR)\n",
+   "new": "    exts = read_extensions(r, 0, (1 << 16) - 2, CR)\n",
+   "expects": "test_each_message_takes_its_extensions_in_their_bounds",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-241 a share looked for by a scan of the groups",
+   "old": "        if any(group not in first for group, _ in shares):\n",
+   "new": "        first = client_groups\n        if any(group not in first for group, _ in shares):\n",
+   "expects": "test_the_shares_of_a_hello_are_held_to_its_groups_in_one_pass",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-242 the place of a share found by a scan of the groups",
+   "old": "        places = [first[group] for group, _ in shares]\n",
+   "new": "        places = [client_groups.index(group) for group, _ in shares]\n",
+   "expects": "test_the_shares_of_a_hello_are_held_to_its_groups_in_one_pass",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-243 a chain over SHA-1 sent though another could be",
+   "old": "            any(weak for _, weak in cred.signatures),\n",
+   "new": "",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-244 a chain without SHA-1 for another name before one for the name asked for",
+   "old": "            not cred.names(host),\n            any(weak for _, weak in cred.signatures),\n",
+   "new": "            any(weak for _, weak in cred.signatures),\n            not cred.names(host),\n",
+   "expects": "test_the_certificate_sent_is_the_one_that_the_peer_asks_for",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-245 an earlier version's hello held to the fewest octets of TLS 1.3's extensions",
+   "old": "    block = Reader(r.opaque(0, (1 << 16) - 1, \"the ClientHello extensions\"), \"extensions\")\n",
+   "new": "    block = Reader(r.opaque(7, (1 << 16) - 1, \"the ClientHello extensions\"), \"extensions\")\n",
+   "expects": "test_a_hello_of_an_earlier_version_is_answered_by_its_version",
+   "path": "bcir/tls/wire.py"
+  },
+  {
+   "label": "TL-246 a limit on records not answered by a server that has none",
+   "old": "        if ch.ext(wire.RECORD_SIZE_LIMIT) is not None:\n",
+   "new": "        if ch.ext(wire.RECORD_SIZE_LIMIT) is not None and cfg.record_size_limit is not None:\n",
+   "expects": "test_a_limit_on_records_is_said_by_a_side_that_has_none",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-247 a limit on records said only by a client that has one",
+   "old": "        exts[wire.RECORD_SIZE_LIMIT] = wire.u16(self._own_limit())\n",
+   "new": "        if cfg.record_size_limit is not None:\n            exts[wire.RECORD_SIZE_LIMIT] = wire.u16(self._own_limit())\n",
+   "expects": "test_a_limit_on_records_is_said_by_a_side_that_has_none",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-248 a certificate of a peer's list that no path needs held to the profile",
+   "old": "            if not (extraneous and place and exc.code in (\"profile\", \"unsupported\")):\n",
+   "new": "            if True:\n",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-249 a leaf that is not of the profile passed over",
+   "old": "            if not (extraneous and place and exc.code in (\"profile\", \"unsupported\")):\n",
+   "new": "            if not (extraneous and exc.code in (\"profile\", \"unsupported\")):\n",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-250 what is no certificate passed over in a peer's list",
+   "old": "            if not (extraneous and place and exc.code in (\"profile\", \"unsupported\")):\n",
+   "new": "            if not (extraneous and place):\n",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-251 a name that no certificate is held to leaves the verifier as another refusal",
+   "old": "            except path.PathError as exc:  # the caller's name, and no fault of the peer\n",
+   "new": "            except ZeroDivisionError as exc:\n",
+   "expects": "test_a_chain_that_does_not_validate_is_answered_by_its_reason",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-252 the schemes of certificates offered as they are given",
+   "old": "        elif not self.config.advertise_unsupported:\n            known = (\n",
+   "new": "        elif False:\n            known = (\n",
+   "expects": "test_the_schemes_of_certificates_are_held_as_the_schemes_of_signatures_are",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-253 a scheme that the verifier does not take offered for certificates",
+   "old": "                set(taken)\n                if taken is not None\n",
+   "new": "                set(taken) | set(_SHA1_SCHEMES.values())\n                if taken is not None\n",
+   "expects": "test_the_schemes_of_certificates_are_held_as_the_schemes_of_signatures_are",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-254 a scheme over SHA-1 left where it was listed",
+   "old": "            listed = sorted(listed, key=lambda scheme: scheme in _SHA1_SCHEMES.values())\n",
+   "new": "            listed = list(listed)\n",
+   "expects": "test_the_schemes_of_certificates_are_held_as_the_schemes_of_signatures_are",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-255 a refusal kept with the frames it was raised in",
+   "old": "        self.error = TlsError(exc.alert, exc.detail)\n",
+   "new": "        self.error = exc\n",
+   "expects": "test_a_refusal_is_kept_without_the_frames_it_was_raised_in",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-256 a ticket that a hello has no room for offered",
+   "old": "            if 4 + 2 + (2 + len(t.ticket) + 4) + binders_size > room:\n",
+   "new": "            if False:\n",
+   "expects": "test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-257 early data sent under a ticket that is not offered",
+   "old": "                if self.early_data is not None:\n                    raise TlsError(\"internal_error\", \"no ticket allows this early data\")\n                binders_size, self.ticket = 0, None\n",
+   "new": "                binders_size, self.ticket = 0, None\n",
+   "expects": "test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-258 a cookie that no hello has room for told as this side's fault",
+   "old": "            alert = \"illegal_parameter\" if retry and self.cookie is not None else \"internal_error\"\n",
+   "new": "            alert = \"internal_error\"\n",
+   "expects": "test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-259 a configuration that overfills the hello told as the peer's fault",
+   "old": "            alert = \"illegal_parameter\" if retry and self.cookie is not None else \"internal_error\"\n",
+   "new": "            alert = \"illegal_parameter\"\n",
+   "expects": "test_a_hello_has_room_for_what_it_offers_or_does_not_offer_it",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-260 a ticket past its lifetime in the second ClientHello",
+   "old": "            SUITES[self.ticket.suite].hash != self.suite.hash or not self._alive(self.ticket)\n",
+   "new": "            SUITES[self.ticket.suite].hash != self.suite.hash\n",
+   "expects": "test_a_ticket_that_has_outlived_itself_is_not_in_the_second_client_hello",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-261 the peer's close within the handshake leaves it open",
+   "old": "            elif not self.handshake_done:\n                # the peer has ended before there was a connection: this side ends too, in words (\u00a76.1), and nothing\n                # is left of what it held (\u00a76)\n                self.close()\n",
+   "new": "",
+   "expects": "test_the_peers_close_within_the_handshake_ends_it",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-262 a second HelloRetryRequest judged by what it says",
+   "old": "        if self.retried and body[2:34] == wire.HRR_RANDOM:\n            raise TlsError(\"unexpected_message\", \"a second HelloRetryRequest\")\n        sh = wire.read_server_hello(body)\n",
+   "new": "        sh = wire.read_server_hello(body)\n        if self.retried and sh.retry:\n            raise TlsError(\"unexpected_message\", \"a second HelloRetryRequest\")\n",
+   "expects": "test_a_second_retry_is_refused_whatever_it_says",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-263 every identity of a hello asked about",
+   "old": "                # about for that one, behind its binder: a hello of many identities costs one validation\n                return None\n",
+   "new": "                # about for that one, behind its binder: a hello of many identities costs one validation\n                continue\n",
+   "expects": "test_a_hello_of_many_identities_costs_one_binder_and_one_validation",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-264 a client's alert in the clear though it has its handshake key",
+   "old": "                self._rekey_for_alert()\n                self._send_alert(exc.alert)\n",
+   "new": "                self._send_alert(exc.alert)\n",
+   "expects": "test_a_clients_alert_goes_under_the_key_that_the_server_reads",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-265 an alert under the handshake key to a server that reads early data",
+   "old": "        if self.write_epoch == \"early\" and (self.early_accepted or waits):\n            return\n",
+   "new": "",
+   "expects": "test_a_clients_alert_goes_under_the_key_that_the_server_reads",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-266 an alert under the early key to a server that has said that it reads none",
+   "old": "        waits = self.resumed and self.state == \"wait_ee\"\n",
+   "new": "        waits = True\n",
+   "expects": "test_a_clients_alert_goes_under_the_key_that_the_server_reads",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-267 a close within the handshake in the clear though the key is there",
+   "old": "            if not self.handshake_done:\n                self._rekey_for_alert()\n            self._send_alert(\"close_notify\")\n",
+   "new": "            self._send_alert(\"close_notify\")\n",
+   "expects": "test_a_clients_alert_goes_under_the_key_that_the_server_reads",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-268 the secret that tickets come of kept behind the end",
+   "old": "        self.resumption = b\"\"  # no ticket comes any more\n",
+   "new": "        pass\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-269 the PSK of a ticket of a failed connection kept",
+   "old": "            ticket.lifetime, ticket.psk = 0, b\"\"\n",
+   "new": "            ticket.lifetime = 0\n",
+   "expects": "test_a_failed_connection_keeps_no_secret_and_no_ticket",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-270 what came before a refusal lost",
+   "old": "            events, self.events = self.events, []\n            return events  # \u00a76.1: data after a closure alert is ignored\n",
+   "new": "            return []\n",
+   "expects": "test_what_came_before_a_refusal_is_the_callers",
+   "path": "bcir/tls/engine.py"
+  },
+  {
+   "label": "TL-271 a key that the policy refuses told as a negotiation that failed",
+   "old": "                raise TlsError(\"unsupported_certificate\", f\"the key policy: {exc.detail}\") from None\n",
+   "new": "                raise TlsError(\"insufficient_security\", f\"the key policy: {exc.detail}\") from None\n",
+   "expects": "test_a_key_that_the_policy_refuses_is_told_as_a_certificate_is",
+   "path": "bcir/tls/engine.py"
+  }
+ ]
+}

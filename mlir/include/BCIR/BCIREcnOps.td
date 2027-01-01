@@ -21,7 +21,7 @@
 //   22.8.2.5 DECODER-TRANSFORMS only with `field-to-be-used`
 //   22.12.2.3 no bit reversal when the unit is one bit (it is the identity)
 //   21.14.5  the half-unit reversals need an even unit
-//   23.7.2.4 at most one of IF, IF-ALL and ELSE
+//   23.7.2.4 IF, IF-ALL and ELSE exclude one another
 //   23.7.2.7 `subtract:lower-bound` only under a condition guaranteeing a lower bound
 //   22.1.2.8 REPLACE STRUCTURE forbids INSERT AT HEAD and requires ENCODED BY
 //
@@ -115,8 +115,8 @@ def BCIR_EcnStructureOp : BCIR_Op<"ecn.structure", [Symbol, NoTerminator]> {
   let description = [{
     The structure whose TEXTUAL ORDER is the transmission order. 22.10.1.1 gives a
     concatenation object only `{textual, tag, random}` and no property naming a component
-    order, and 22.10.3.1 reads `textual` from "the ASN.1 type specification **or the ECN
-    structure definition**" -- so this operation is where a wire order that differs from the
+    order, and by 22.10.3.1 `textual` is the order of the definition, an ASN.1 type's or an
+    ECN structure's -- so this operation is where a wire order that differs from the
     abstract type's actually lives.
 
     The body holds `bcir.ecn.field` operations. R25 rejects a repeated field name: 16.3.1's
@@ -138,10 +138,9 @@ def BCIR_EcnFieldOp : BCIR_Op<"ecn.field"> {
     deviation the oracle makes, and for the same reason: this rail has no ELM.
 
     R25 requires every field a REFERENCE names to be `auxiliary` when the determination sets
-    it. 21.3.4 sets a field; 21.3.5's `field-to-be-used` reads one "whose value may be set
-    from the abstract syntax", which is the opposite -- so the two determinations want
-    opposite answers here, and a law that checked only one of them would pass the wrong
-    specifications.
+    it. 21.3.4 sets a field; 21.3.5's `field-to-be-used` reads one that the abstract value
+    may fill, which is the opposite -- so the two determinations want opposite answers here,
+    and a law that checked only one of them would pass the wrong specifications.
   }];
   let arguments = (ins StrAttr:$name,
                        FlatSymbolRefAttr:$encoding_class,
@@ -161,8 +160,8 @@ def BCIR_EcnObjectOp : BCIR_Op<"ecn.object", [Symbol, NoTerminator]> {
 
     Encoding space (21.2, 22.4): `space_size` in `space_unit`s. `space_determination` and
     `space_reference` are 21.3's determinant; R25 requires the reference exactly when a
-    determination is stated, since 21.3.4 and 21.3.5 both "require the specification of a
-    REFERENCE". `space_encoder_transforms` and `space_decoder_transforms` are 22.4.2.3 and
+    determination is stated, since 21.3.4 and 21.3.5 both need one.
+    `space_encoder_transforms` and `space_decoder_transforms` are 22.4.2.3 and
     22.4.2.4's lists, which the oracle's `SpaceDeterminant` has always carried and this op
     could not express -- so R25's rule about them read the UNUSED BITS flags instead, and
     rejected an object whose value padding legitimately had transforms.
@@ -176,8 +175,8 @@ def BCIR_EcnObjectOp : BCIR_Op<"ecn.object", [Symbol, NoTerminator]> {
     Bit reversal (22.12): `reversal` over `space_unit`s. R25 enforces 22.12.2.3 and 21.14.5.
 
     Replacement (22.1): `replace` with `replacement_structure`, `replacement_object` and
-    `head_end`. R25 enforces 22.1.2.8 and 23.3.2.2's "if REPLACE is set, then no other
-    encoding property group shall be set", which every category restates.
+    `head_end`. R25 enforces 22.1.2.8 and 23.3.2.2, by which an object that replaces says
+    nothing else; every category restates it.
 
     Identification handle (22.9): `exhibited_handle` names it, `handle_positions` is 22.9.1.6's
     set of bit positions, and `handle_value_kind` is which 21.16 alternative states the value
@@ -269,10 +268,9 @@ def BCIR_EcnConditionOp : BCIR_Op<"ecn.condition"> {
   let summary = "One 21.11 RangeCondition guarding a #CONDITIONAL-INT object";
   let description = [{
     21.11.5 splits this type in two, and the split is what R25 checks: the last three values
-    "shall be provided" with a `Comparison` and an integer comparator, and "if the other
-    enumeration values are used, these shall not be provided". Both directions are faults --
-    a comparison on a shape condition tests nothing, and a shape on `test-range` has nothing
-    to compare against.
+    take a `Comparison` and an integer comparator, and the other five take neither. Both
+    directions are faults -- a comparison on a shape condition tests nothing, and a shape on
+    `test-range` has nothing to compare against.
 
     Several conditions in one object's body are 23.7.1's `IF-ALL`, which 23.7.2.2 reads as a
     conjunction across corresponding positions of its lists.

@@ -1,0 +1,168 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_oer_sizes:_CC",
+  "bcir.tests.test_asn1_oer_sizes:test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+  "bcir.tests.test_asn1_oer_sizes:test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+  "bcir.tests.test_asn1_oer_sizes:test_only_basic_oer_reads_named_bits_with_more_0_bits_behind_them",
+  "bcir.tests.test_asn1_oer_sizes:test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read"
+ ],
+ "faults": [
+  {
+   "label": "OS1 named bits are sent at a size of the type, as by PER",
+   "expects": "test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+   "path": "bcir/asn1/oer.py",
+   "old": "    value = _sent_bits(kind, settled_bits(kind, value))  # X.680 22.7\n",
+   "new": "    value = settled_bits(kind, value)\n"
+  },
+  {
+   "label": "OS2 CANONICAL-OER reads named bits in any number",
+   "expects": "test_only_basic_oer_reads_named_bits_with_more_0_bits_behind_them",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "OS3 BASIC-OER is held to 31.6 too",
+   "expects": "test_only_basic_oer_reads_named_bits_with_more_0_bits_behind_them",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if rules is OerRules.CANONICAL and _sent_bits(kind, value) != value:\n",
+   "new": "    if _sent_bits(kind, value) != value:\n"
+  },
+  {
+   "label": "OS4 a reader has the bits as they were sent",
+   "expects": "test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+   "path": "bcir/asn1/oer.py",
+   "old": "            offset,\n        )\n    return settled_bits(kind, value), end\n",
+   "new": "            offset,\n        )\n    return value, end\n"
+  },
+  {
+   "label": "OS5 the C sends named bits at a size of the type, as by PER",
+   "expects": "test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                return self._settle(k, lv, self._enc_prim_coer, _oer_sizes(k))\n",
+   "new": "                return self._settle(k, lv, self._enc_prim_coer, _sizes_of(k))\n"
+  },
+  {
+   "label": "OS6 the C reads no others",
+   "expects": "test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                + self._settled_check(k, lv, _oer_sizes(k))\n",
+   "new": "                + self._settled_check(k, lv, _sizes_of(k))\n"
+  },
+  {
+   "label": "OS7 the C hands on the bits as they were sent",
+   "expects": "test_named_bits_are_sent_in_the_fewest_that_the_range_of_oer_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if own != sent:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "OS8 a length whose range has two ends that are not the same is left out",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/oer.py",
+   "old": "    if low is not None and low == high:\n        return low\n    return None\n\n\ndef _size_held",
+   "new": "    if low is not None and high is not None:\n        return high\n    return None\n\n\ndef _size_held"
+  },
+  {
+   "label": "OS9 the root of a constraint with a marker is seen",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return True\n\n    def known(self, value) -> bool:\n",
+   "new": "        return True\n\n    def values(self) -> Ranges:\n        return self.root.values()\n\n    def sizes(self) -> Ranges:\n        return self.root.sizes()\n\n    def known(self, value) -> bool:\n"
+  },
+  {
+   "label": "OS10 the marker of a constraint before the last one stays",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        part if index == len(applied) - 1 else without_extension(part)\n",
+   "new": "        part\n"
+  },
+  {
+   "label": "OS11 an intersection is what is seen of its first part",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return _all(part.sizes() for part in self.parts)\n",
+   "new": "        return self.parts[0].sizes()\n"
+  },
+  {
+   "label": "OS12 a union is what is seen of its parts, without those that are not",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return _either(part.sizes() for part in self.parts)\n",
+   "new": "        return _either([part.sizes() for part in self.parts if part.sizes() != EVERY] or [EVERY])\n"
+  },
+  {
+   "label": "OS13 what has an EXCEPT is not seen",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/asn1/constraints.py",
+   "old": "        return EVERY if self.base is None else self.base.sizes()\n",
+   "new": "        return EVERY\n"
+  },
+  {
+   "label": "OS14 a contained type keeps its marker",
+   "expects": "test_a_string_has_no_length_where_the_range_that_oer_sees_is_one_number",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            parts.append(_constraints.without_extension(constraint))\n",
+   "new": "            parts.append(constraint)\n"
+  },
+  {
+   "label": "OS15 octets outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        _size_held(kind, len(value), \"octets\", \"14\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS16 characters outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(value), \"characters\", \"27\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS17 bits outside of their SIZE written",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "    _size_held(kind, value.bit_length, \"bits\", \"13\")\n",
+   "new": ""
+  },
+  {
+   "label": "OS18 octets outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        _size_held(kind, length, \"octets\", \"14\", offset)\n",
+   "new": ""
+  },
+  {
+   "label": "OS19 characters outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(text), \"characters\", \"27\", offset)\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "OS20 bits outside of their SIZE read",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "    _size_held(kind, value.bit_length, \"bits\", \"13\", offset)\n",
+   "new": ""
+  },
+  {
+   "label": "OS21 a string of characters read by the number of its octets",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "            _size_held(kind, len(text), \"characters\", \"27\", offset)\n",
+   "new": "            _size_held(kind, length, \"characters\", \"27\", offset)\n"
+  },
+  {
+   "label": "OS22 a refusal that does not say where the string stands",
+   "expects": "test_a_string_outside_of_the_range_that_oer_sees_is_neither_written_nor_read",
+   "path": "bcir/asn1/oer.py",
+   "old": "        raise Asn1Error(f\"{kind.name}: {problem} (X.696 {clause})\", offset)\n",
+   "new": "        raise Asn1Error(f\"{kind.name}: {problem} (X.696 {clause})\")\n"
+  }
+ ]
+}

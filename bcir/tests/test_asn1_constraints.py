@@ -21,21 +21,29 @@ from __future__ import annotations
 
 from bcir.asn1.codec import Strictness
 from bcir.asn1.constraints import (
+    Except,
     Extensible,
     Intersection,
     PermittedAlphabet,
     SingleValue,
     Size,
     Union,
+    Unmodelled,
     ValueRange,
+    character_admitted,
     effective_size_constraint,
     effective_value_constraint,
+    is_modelled,
     is_unsatisfiable,
+    size_of,
+    type_alphabet,
 )
 from bcir.asn1.oer import decode_oer, encode_oer
+from bcir.asn1.per import encode_per
 from bcir.asn1.schema import Primitive, SequenceOf
 from bcir.asn1.tags import Asn1Error, Universal
 from bcir.asn1.tlv import encode_tlv
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import Asn1SemanticError, compile_module, parse_module, print_module
 from bcir.frontends.asn1.parser import Parser
 
@@ -93,6 +101,77 @@ def test_a_permitted_alphabet_collects_its_characters():
     digits = PermittedAlphabet(ValueRange("0", "9"))
     assert digits.alphabet() == frozenset("0123456789")
     assert digits.permits("2026") and not digits.permits("20x6")
+
+
+def test_what_a_permitted_alphabet_says_of_each_character():
+    """§51.7: a FROM leaves the characters of the strings that its constraint has. It says nothing of one where that
+    turns on an element kept as text, or on whether a longer string with the character in it is left."""
+    word, letters, text = SingleValue("ABC"), ValueRange("A", "Z"), Unmodelled('PATTERN "A*"')
+    grown = PermittedAlphabet(Extensible(SingleValue("A"), SingleValue("BC")))
+    for inner, admitted in (
+        (word, {"A": True, "C": True, "D": False}),
+        (SingleValue(5), {"5": False}),  # no string, and so no character
+        (letters, {"A": True, "Z": True, "a": False}),
+        (ValueRange("A", "Z", True, True), {"A": False, "B": True, "Z": False}),
+        (ValueRange("AB", "Z"), {"B": False}),  # a range is one between two characters
+        (ValueRange(None, None), {"\x00": True, "z": True}),
+        (Size(ValueRange(0, 0)), {"A": False}),
+        (Size(ValueRange(2, 5)), {"A": True}),
+        (grown, {"A": True, "C": True, "D": False}),
+        (Intersection((grown, Size(SingleValue(1)))), {"A": True, "C": True, "D": False}),
+        (text, {"A": None}),
+        (Union((letters, text)), {"B": True, "b": None}),
+        (Intersection((letters, text)), {"B": None, "b": False}),
+        (Intersection((letters, word)), {"B": None, "D": False}),
+        (Except(letters, SingleValue("Q")), {"P": True, "Q": False, "q": False}),
+        (Except(letters, word), {"D": True, "B": None}),
+        (Except(None, text), {"B": None}),
+    ):
+        got = {ch: character_admitted(inner, ch) for ch in admitted}
+        assert got == admitted, (str(inner), got)
+    assert is_modelled(grown) and not is_modelled(PermittedAlphabet(Union((letters, text))))
+
+
+def test_the_alphabet_of_a_type_is_of_its_own_characters():
+    """X.680 51.7: what a FROM leaves is characters of the type it is on. 18 code points stand between a space and `1`, and a
+    PrintableString has 11 of them; with those that have no meaning in the type a character would take five bits, not four."""
+    between = PermittedAlphabet(ValueRange(" ", "1"))
+    for universal, characters in (
+        (Universal.PRINTABLE_STRING, " '()+,-./01"),
+        (Universal.NUMERIC_STRING, " 01"),
+        (Universal.IA5_STRING, "".join(map(chr, range(0x20, 0x32)))),
+    ):
+        assert type_alphabet(universal, between) == frozenset(characters), universal
+    grown = PermittedAlphabet(Extensible(SingleValue("A"), None))
+    for says_nothing in (None, Size(SingleValue(1)), grown):  # X.691 10.3.11 of the last
+        assert type_alphabet(Universal.PRINTABLE_STRING, says_nothing) is None, says_nothing
+
+
+def test_min_in_a_size_is_zero():
+    """X.680 51.4.4, 51.5.3: a SIZE is a constraint on an INTEGER (0..MAX), so MIN in it is 0 and `MIN..<0` has no size.
+    It was every number below 0, and the sizes of a union with it were counted from 0: five bits for the length where a
+    peer takes four."""
+    for written in ("3..18 | MIN..<0", "MIN..<0 | 3..18", "3..18 | MIN<..1 ^ MIN..<0"):
+        text = f"M DEFINITIONS ::= BEGIN T ::= IA5String (SIZE ({written})) END"
+        kind = compile_module(text).types["T"]
+        assert effective_size_constraint(kind.constraint) == (3, 18), written
+        assert encode_per(kind, "abc") == bytes.fromhex("0c38b180"), written
+
+
+def test_a_size_counts_what_a_value_is_made_of():
+    """§51.5: characters, octets, bits or items; a value of any other type has no size, and is in no SIZE."""
+    for value, size in (
+        ("abc", 3),
+        (b"abcd", 4),
+        (BitString(b"\xa0", 5), 3),
+        ([1, 2], 2),
+        ("", 0),
+        (5, None),
+        (None, None),
+        (2.5, None),
+    ):
+        assert size_of(value) == size, value
+        assert Size(ValueRange(0, None)).permits(value) is (size is not None), value
 
 
 # --- extensibility removes the bounds ---------------------------------------------------
@@ -158,7 +237,9 @@ def test_a_value_outside_its_constraints_word_is_refused_rather_than_truncated()
         encode_oer(kind, 256)
         raise AssertionError("256 was encoded into a one-octet word")
     except Asn1Error as exc:
-        assert "does not fit" in str(exc), exc
+        # Refused by the constraint itself now (oer._value_violation, IF-4f), before the word
+        # it selects is reached; either way the clause is 10.3's.
+        assert "10.3" in str(exc), exc
 
 
 def test_a_fixed_size_octet_string_drops_its_length_determinant():
@@ -255,12 +336,28 @@ def test_every_constraint_form_the_model_represents_parses_with_the_right_bounds
         assert effective_size_constraint(built) == size_bounds, text
 
 
-def test_a_constraint_form_the_model_cannot_represent_leaves_the_type_unconstrained():
-    """The SAFE direction. An unrepresented constraint must not narrow the encoding: the
-    length-prefixed form carries every value the narrow form could, so falling back is
-    lossless on the wire. Narrowing on a guess would not be."""
-    for text in ("(WITH COMPONENTS { a PRESENT })", '(PATTERN "[0-9]#(3)")', "(0..255 EXCEPT 128)"):
-        assert _parse_constraint(text) is None, text
+def test_a_constraint_the_model_does_not_evaluate_is_kept_and_not_seen():
+    """A constraint an encoding rule does not see is kept by its text, because what is around it
+    decides the encoding a peer uses (X.691 10.3.20, 10.3.21): alone it leaves the type
+    unconstrained, beside a SIZE under `^` it leaves the SIZE, and under `|` it leaves nothing.
+    This parser dropped the whole constraint instead, "the safe direction" -- which it is for a
+    codec that talks to itself, and for no other. EXCEPT is not one of these: its base is seen and
+    what it excludes is ignored (10.3.21), so `(0..255 EXCEPT 128)` is one octet."""
+    from bcir.asn1.constraints import Except, Intersection, Union, Unmodelled
+
+    assert (
+        str(_parse_constraint("(WITH COMPONENTS { a PRESENT })"))
+        == "(WITH COMPONENTS { a PRESENT })"
+    )  # the type it is on says whether it is seen (`test_asn1_pdv`)
+    pattern = _parse_constraint('(PATTERN "[0-9]#(3)")')
+    assert pattern == Unmodelled('PATTERN "[0-9]#(3)"')
+    assert effective_value_constraint(pattern) == effective_size_constraint(pattern) == (None, None)
+    both = _parse_constraint('(SIZE (1..4) ^ PATTERN "a*")')
+    assert isinstance(both, Intersection) and effective_size_constraint(both) == (1, 4)
+    either = _parse_constraint('(SIZE (1..4) | PATTERN "a*")')
+    assert isinstance(either, Union) and effective_size_constraint(either) == (None, None)
+    without = _parse_constraint("(0..255 EXCEPT 128)")
+    assert isinstance(without, Except) and effective_value_constraint(without) == (0, 255)
 
 
 def test_constraints_survive_the_round_trip_law():
@@ -349,8 +446,11 @@ _ADDITIONS = """T DEFINITIONS AUTOMATIC TAGS ::= BEGIN
   Y ::= INTEGER (0..7, ...)
   S ::= OCTET STRING (SIZE (8, ..., 9..20))
   Bounded{INTEGER:VS} ::= INTEGER (VS)
-  A ::= Bounded{{0..7, ..., 8..255}}
-  B ::= Bounded{{0..7, ..., 8..100}}
+  Holder{T} ::= SEQUENCE { v T }
+  A ::= Holder{INTEGER (0..7, ..., 8..255)}
+  B ::= Holder{INTEGER (0..7, ..., 8..100)}
+  C ::= Bounded{{0..7, ..., 8..255}}
+  V INTEGER ::= {0..7, ..., 8..ub}
 END"""
 
 
@@ -362,7 +462,8 @@ def test_an_extensible_constraint_keeps_its_additional_set():
     their additions were one. Now the model carries it, the walkers resolve and report the names
     in it, and this version's value set (root and additions) is what `known` answers -- while
     nothing a codec reads moves: the root bounds PER sees, the absent bounds OER sees, and §50.11's
-    serial application, which drops the marker and the additions together."""
+    serial application, which drops the marker and the additions together. A value set used as a
+    contained subtype gives neither to the type built from it (§52.4), so `C` is `0..7`."""
     from bcir.asn1.constraints import (
         ValueReference,
         references,
@@ -379,8 +480,10 @@ def test_an_extensible_constraint_keeps_its_additional_set():
     x, y = t["X"].constraint, t["Y"].constraint
     assert x == Extensible(ValueRange(0, 7), ValueRange(8, 255)), x  # `ub`, resolved
     assert y == Extensible(ValueRange(0, 7)) and x != y
-    assert str(t["A"].constraint) == "(0..7, ..., 8..255)"
-    assert str(t["B"].constraint) == "(0..7, ..., 8..100)"
+    assert str(t["A"].components[0].type.constraint) == "(0..7, ..., 8..255)"
+    assert str(t["B"].components[0].type.constraint) == "(0..7, ..., 8..100)"
+    assert str(t["C"].constraint) == "(0..7)"
+    assert t["V"].constraint == x  # a value set assignment (X.680 16.7) keeps them
     assert t["S"].constraint == Size(Extensible(SingleValue(8), ValueRange(9, 20)))
     assert [x.known(v) for v in (0, 7, 8, 255, 256, -1)] == [True] * 4 + [False] * 2
     assert [y.known(v) for v in (7, 8)] == [True, False]

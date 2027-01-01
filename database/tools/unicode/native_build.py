@@ -137,12 +137,14 @@ def schema_check(lib):
     if census(ct.byref(module), 1, None, 0, 1, None, target, len(target), ct.byref(n)):
         raise ValueError("native ASN.1 module lowering refused")
     first, *lines = target[: n.value].decode().splitlines()
+    # its types, and not what else is said under the row
+    types = [line[2:] for line in lines if line.startswith("I ")]
     row = json.loads(first.removeprefix('M "uc/BCIR-Unicode" '))
     expected = inventory_digest(oracle)
     if (
         row.get("status") != "compiled"
         or row.get("digest") != expected
-        or sha("\n".join(x.removeprefix("I ") for x in lines).encode()) != expected
+        or sha("\n".join(types).encode()) != expected
     ):
         raise ValueError("PORT-9 type inventories differ")
     return row
