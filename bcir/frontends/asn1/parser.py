@@ -40,6 +40,26 @@ _ALONE = (
     "alone, without an extension marker or another element (X.680 51.8.3)"
 )
 
+#: A form that a module of an earlier edition writes and X.680 (02/2021) refuses, by the clause that
+#: refuses it. A caller that names one has the module read with that form in it; nobody names one by
+#: default. X.880's module of 1994, which MAP, CAP, TCAP and X.500 import, puts a user-defined
+#: constraint into one side of a union of inner type constraints. Such a constraint is one that no
+#: model reads, there as where it stands alone. Two things stay refused under the name too: a
+#: contents or a table constraint beside other elements, which would be read of values that it does
+#: not constrain, and any of the three in what an EXCEPT leaves out, since a constraint that no model
+#: reads leaves nothing out.
+USER_DEFINED_BESIDE = "X.680 51.8.3"
+EARLIER = frozenset({USER_DEFINED_BESIDE})
+
+
+def earlier_readings(names) -> frozenset[str]:
+    """`names` as the earlier readings that they are: one that is none is the caller's mistake."""
+    asked = frozenset(names)
+    if unknown := sorted(asked - EARLIER):
+        raise ValueError(f"no earlier reading is known as {unknown[0]!a}")
+    return asked
+
+
 #: X.680 Table 1 built-in types that need no extra notation to parse.
 _SIMPLE_BUILTINS = {
     "BOOLEAN",
@@ -158,7 +178,11 @@ class _UnreadRelation(Asn1SyntaxError):
 
 
 class Parser:
-    def __init__(self, text: str, source: str = "<asn1>", _bootstrap: bool = False):
+    def __init__(
+        self, text: str, source: str = "<asn1>", _bootstrap: bool = False, earlier=frozenset()
+    ):
+        #: The forms of an earlier edition that this text may have (`EARLIER`).
+        self.earlier = earlier_readings(earlier)
         # X.680 reserves the useful classes' names (12.38); as references to their X.681
         # definitions they are objectclassreferences, read like any other.
         self.tokens = [
@@ -171,8 +195,10 @@ class Parser:
         self.source = source
         #: Where each brace of the text is closed, by the place of the token that opens it (`_closing`).
         self._closed: dict[int, int] | None = None
-        #: Whether the inner type constraint being read holds a general constraint (`_holds_general`).
+        #: Whether the inner type constraint being read holds a general constraint (`_holds_general`),
+        #: and whether one that a model reads (`_holds_read`).
         self._general = False
+        self._read = False
         #: Whether a name is one of a parameterized assignment, for an object in the syntax of its class,
         #: read where the module's assignments are known (`Lowerer._reparse`), else None: `_takes_actuals`.
         self.templates = None
@@ -2099,7 +2125,9 @@ class Parser:
 
     def _inner_text(self) -> str:
         start = self.index
-        self._general = _holds_general(self.parse_inner_constraint()) or self._general
+        inner = self.parse_inner_constraint()
+        self._general = _holds_general(inner) or self._general
+        self._read = _holds_read(inner) or self._read
         return self._raw_span(start, self.index)
 
     def parse_inner_constraint(self):
@@ -2188,7 +2216,9 @@ class Parser:
             # tell `(0..7, ..., 8..255)` from `(0..7, ...)`.
             additions = self._element_set_spec() if self.accept("punct", ",") else None
             read = constraints.Extensible(read, additions)
-        if _holds_general(read) and not isinstance(read, constraints.Unmodelled):
+        beside = _holds_general(read) and not isinstance(read, constraints.Unmodelled)
+        earlier = USER_DEFINED_BESIDE in self.earlier
+        if beside and not (earlier and not _holds_read(read) and not _leaves_out_general(read)):
             raise self.error(_ALONE, first)
         return read
 
@@ -2334,7 +2364,7 @@ class Parser:
         (`constraints.Unmodelled`): what it says is the type's to tell, which the lowering has."""
         self.index = start
         tok = self.current
-        outer, self._general = self._general, False
+        outer, self._general, self._read = (self._general, self._read), False, False
         try:
             read()
         except Asn1SyntaxError:
@@ -2342,9 +2372,11 @@ class Parser:
                 raise self.error(f"expected a subtype element, found {tok.text!a}", tok) from None
             raise
         finally:
-            general, self._general = self._general, outer
+            general, held = self._general, self._read
+            self._general, self._read = outer
         self._hold_kept(start, "a constraint")
-        return constraints.Unmodelled(self._raw_span(start, self.index), general=general)
+        text = self._raw_span(start, self.index)
+        return constraints.Unmodelled(text, general=general, read=held)
 
     def _worded_element(self) -> None:
         """An element that a word begins (X.680 51.1): a pattern, the property settings of a TIME
@@ -2428,6 +2460,30 @@ def _holds_general(constraint) -> bool:
     return isinstance(constraint, general) or getattr(constraint, "general", False)
 
 
+def _holds_read(constraint) -> bool:
+    """Whether a contents or a table constraint is `constraint`, or is in an inner type constraint in it:
+    the general constraints that a model reads (`_holds_general` has the user-defined ones too)."""
+    if isinstance(constraint, (constraints.Union, constraints.Intersection)):
+        return any(map(_holds_read, constraint.parts))
+    if isinstance(constraint, constraints.Extensible):
+        return _holds_read(constraint.root) or _holds_read(constraint.additions)
+    if isinstance(constraint, constraints.Except):
+        return _holds_read(constraint.base) or _holds_read(constraint.excluded)
+    read = (ast.ContentsConstraintNode, ast.TableConstraintNode)
+    return isinstance(constraint, read) or getattr(constraint, "read", False)
+
+
+def _leaves_out_general(constraint) -> bool:
+    """Whether what an EXCEPT in `constraint` leaves out holds a general constraint (`_holds_general`)."""
+    if isinstance(constraint, (constraints.Union, constraints.Intersection)):
+        return any(map(_leaves_out_general, constraint.parts))
+    if isinstance(constraint, constraints.Extensible):
+        return _leaves_out_general(constraint.root) or _leaves_out_general(constraint.additions)
+    if isinstance(constraint, constraints.Except):
+        return _holds_general(constraint.excluded) or _leaves_out_general(constraint.base)
+    return False
+
+
 def _unqualified(name: str) -> str:
     """A reference without the module `Module.name` names (X.680 14.6)."""
     return name.rpartition(".")[2]
@@ -2485,12 +2541,14 @@ def render_tokens(tokens) -> str:
     return " ".join(out)
 
 
-def parse_module(text: str, source: str = "<asn1>") -> ast.ModuleNode:
-    """Parse exactly one ModuleDefinition; trailing text is an error, not ignored."""
-    parser = Parser(text, source)
+def parse_module(text: str, source: str = "<asn1>", earlier=frozenset()) -> ast.ModuleNode:
+    """Parse exactly one ModuleDefinition; trailing text is an error, not ignored. `earlier` names the
+    forms of an earlier edition that the module may have (`EARLIER`): none, unless the caller says so."""
+    parser = Parser(text, source, earlier=earlier)
     module = parser.parse_module()
     if parser.current.kind != "end":
         raise parser.error(f"unexpected {parser.current.text!a} after END")
+    module.earlier = parser.earlier
     return module
 
 

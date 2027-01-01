@@ -77,7 +77,9 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,
   and one that moves a verdict on asn1c's compiler tests, or its words, `--exam DIR --update`, with a clause for each verdict that is not asn1c's.
-  3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
+  3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`),
+  and so are ITU-T's and ETSI's modules, file by file (a source's `parts`; `test_asn1_bodies`); a module of an earlier edition is read with
+  the form that its manifest entry names and with no other (`parser.EARLIER`);
   `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both.
   Where each rule belongs -- on a ring, in IPC, between devices, in what is signed, in a shard of tokens -- is `placement.py`, whose
   record `python3 tools/asn1/placement.py --check` holds; a field read where it lies, without a decoder, is `views.py`. Review each corpus, test suite or comparator's license before use, and fetch by

@@ -142,20 +142,47 @@ roadmap's design rules and SI tests apply unchanged.
 | **IF-6** | **The backend in the artifact path.** *Landed 2026-12-12: `bcir/asn1/realization.py` records a generated codec (source digest; object digest with its toolchain) and `certified.select_certified(realizations=...)` names it in the certificate, which `realization.replay` checks; IF-3's cgen differential compares `bcir_emit.c` with the generated codecs directly; `if6.json`.* A generated codec becomes a candidate K_BCIR's encoding selection (phase H) can choose. Its source and object digests are bound into the selection certificate. The plan interpreters (`bcir_oer.c`, `bcir_per_plan.c`, `bcir_emit.c`) stay the reference it is differentialed against. | For every corpus module and rule, generated and interpreted codecs agree byte for byte. A certificate naming a generated codec replays. |
 | **IF-7** | **Tooling:** *IF-7a landed 2026-12-12: `tools/asn1/cli.py` over `bcir/asn1/tool.py` (transcode, validate, layout over twelve rules), the bit-layout report `bcir/asn1/layout.py` (UPER, APER, COER; sound bounds, exact where fixed) carried by a certificate with `select_certified(layout=True)`, every rule pair transcoded over the corpus; `if7.json`. IF-7b landed 2026-12-12: `runtime/c/security-regression/`, the four defects of `7cbfc5cc`, each passing on today's code and failing on its pre-fix code (`tools/c/security_regression.py`). IF-7c landed 2026-12-12: `#BCIR-CHECKSUM` (`bcir/asn1/ecn_bcir.py`), RFC 1071's checksum and CRC-32 over the whole encoding or the octets before the field, refused by the ECN checker unless `extensions={"checksum"}` and by cgen_ecn always; held to the IPv4 header's `b861` and CRC-32's check value. IF-7 is complete.*<br>• `tools/asn1` with `transcode`, `validate` and `layout`;<br>• the bit-layout report, emitted as part of the selection certificate (asn1scc's interface control document in intent);<br>• the security-regression corpus `runtime/c/security-regression/<case>/`, back-filled with the four defects the earlier sweep fixed;<br>• ACN's checksum construct (`post-encoding-function` with `save-position`) as a BCIR ECN extension in its own namespace, outside the X.692 conformance claim and refused unless enabled. The 8-bit sum-to-zero form that ACPI's table checksums need ([`kernel/BCIR_ACPI_AML_ROADMAP.md`](kernel/BCIR_ACPI_AML_ROADMAP.md) §2.2) landed 2026-12-29, on X.692's codec. | The CLI transcodes every built rule pair over the corpus. Each regression case fails on its pre-fix code. The ECN checker refuses the extension by default. |
 
-#### IF-1S — the standards bodies' corpus (deferred objective)
+#### IF-1S — the standards bodies' corpus
 
 *Deferred 2026-12-04, at the owner's direction:* too many documents to weigh inside one port, so this
 gets a session of its own. PORT-9 needs none of it, since its parity target is the oracle. The objective is
 to take IF-1's corpus from the IETF's modules to the ITU-T's and 3GPP's, one source per PR, under IF-1's
-rules unchanged. *3GPP's half landed 2026-12-28; the ITU-T's stays deferred.*
+rules unchanged. *3GPP's half landed 2026-12-28. ITU-T's X.880, Q.773 and Q.775 and ETSI's TS 101 671 and
+ITS modules landed 2027-01-01, at the owner's word, with the RFCs in force for OCSP's nonce and for CMP (RFC
+9654, RFC 9810). What is left is in the manifest's `pending`, each with its reason.*
+
+- **What landed of the bodies' own files (2027-01-01).**
+  - **A source in parts.** ITU-T publishes a Recommendation's modules as files, and ETSI's forge has a
+    project's at a commit: such a source is its `parts`, each with a URL, a length and a SHA-256 of its
+    own. ETSI's archive of a deliverable holds the files and no document (`document` false). A source whose
+    files are not UTF-8 says what they are (`encoding`; ETSI's are Windows-1252), and no file is read by a
+    guess. Nothing of either body is vendored. `test_asn1_bodies` holds the kinds to files made up in the
+    tests, and CI's `asn1-corpus` job fetches each part by its pin.
+  - **One form of an earlier edition, read only where it is named.** X.880's module of 1994 writes a
+    user-defined constraint in one side of a union of inner type constraints, which X.680 (02/2021) 51.8.3
+    refuses, and both front ends refuse it as before. A caller that names the form has the module read with
+    it: `parser.EARLIER` on the Python front end, `BCIR_AL_READ_USER_DEFINED_BESIDE` on the C++ one, and
+    `--earlier "X.680 51.8.3"` on both command lines. The corpus names it for that one module, in its
+    manifest entry. Under the name a contents or a table constraint beside other elements stays refused,
+    since a model would read it of values that it does not constrain, and so does any of the three in what
+    an EXCEPT leaves out. It is a deviation from the edition in force, declared and off unless asked for
+    (LangRef §17.2).
+  - **What it moved.** MAP's operations, the supplementary services and two modules of CAP compile, since
+    X.880's, Q.773's and Q.775's do; ETSI's ITS modules compile whole.
+  - **What it did not close.** The PKCS rows, and with them the CMP of RFC 4210 and of RFC 9810. The X.500
+    family of 1997 does not compile out of what is published: X.520's `SelectedAttributeTypes` imports
+    X.411's `MTSAbstractService`, and what that needs runs through X.413, X.419, X.420 and T.415 to
+    `ISO8571-FTAM` of ISO/IEC 8571-4, which ISO sells. Lawful Interception stays refused for `TS101909201`,
+    and CAP for its CS1 and CS2 data types: ETSI prints all three in PDFs alone, and the corpus takes a
+    module from a file of modules or from a document whose marks are known, never from the layout of a page.
 
 - **What it closes first.** Three census rows of the RFCs fail only because an import has no source:
   `rfc2985/PKCS-9`, `rfc2986/PKCS-10` and `rfc7292/PKCS-12` import X.501's `UsefulDefinitions`.
   Through it they reach the X.500 family: `InformationFramework`, `AuthenticationFramework` (X.509),
   `CertificateExtensions`, `SelectedAttributeTypes` (X.520) and their imports, from one edition.
-  3GPP's half waits for X.880's `Remote-Operations-Information-Objects`, Q.773's `TCAPMessages` and
+  3GPP's half waited for X.880's `Remote-Operations-Information-Objects`, Q.773's `TCAPMessages` and
   `DialoguePDUs` and Q.775's `TC-Notation-Extensions`, which the operations of MAP, CAP and the
-  supplementary services import.
+  supplementary services import; they are in the corpus since 2027-01-01.
 - **The ITU-T candidates**, each weighed before it is taken:
   - the X.500 directory (X.501, X.509, X.511, X.518, X.519, X.520, X.521);
   - the OSI upper layers (X.227's ACSE, X.226's presentation, X.880's remote operations);

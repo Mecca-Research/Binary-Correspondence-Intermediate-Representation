@@ -66,8 +66,8 @@
    "label": "AC5 a source's length is not held to its pin",
    "expects": "test_a_source_is_held_to_its_length_digest_module_set_and_module_digests",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "    if len(data) != source[\"bytes\"]:\n",
-   "new": "    if len(data) > source[\"bytes\"] + 1:\n"
+   "old": "        if len(octets) != part[\"bytes\"]:\n",
+   "new": "        if len(octets) > part[\"bytes\"] + 1:\n"
   },
   {
    "label": "AC6 a source's extracted module set is not held to its pin",
@@ -101,7 +101,7 @@
    "label": "AC10 the license text leaves the vendored header",
    "expects": "test_the_vendored_header_carries_the_license_and_parses_as_comments",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        \"-- pursuant to, and subject to the license terms contained in, the Simplified BSD License set forth\\n\"\n",
+   "old": "        f\"-- pursuant to, and subject to the license terms contained in, the {license_name} set forth\\n\"\n",
    "new": "        \"-- pursuant to, and subject to the license terms contained in, the license set forth\\n\"\n"
   },
   {
@@ -185,8 +185,8 @@
    "label": "AC20c a vendored module's errata are not applied",
    "expects": "test_the_corpus_quotes_only_errata_that_make_a_module_readable",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "    return Module(source[\"id\"], entry[\"name\"], corrected(data.decode(\"utf-8\"), entry, key))\n",
-   "new": "    return Module(source[\"id\"], entry[\"name\"], data.decode(\"utf-8\"))\n"
+   "old": "    return Module(source[\"id\"], entry[\"name\"], corrected(data.decode(\"utf-8\"), entry, key), earlier)\n",
+   "new": "    return Module(source[\"id\"], entry[\"name\"], data.decode(\"utf-8\"), earlier)\n"
   },
   {
    "label": "AC21 a wrapped comment is no longer named",
@@ -255,8 +255,8 @@
    "label": "AC29 a source's modules read as printed, their errata unread",
    "expects": "test_an_erratum_a_module_quotes_corrects_what_is_printed_once_or_refuses",
    "path": "bcir/frontends/asn1/corpus.py",
-   "old": "        out.append(Module(what, entry[\"name\"], corrected(text, entry, key)))\n",
-   "new": "        out.append(Module(what, entry[\"name\"], text))\n"
+   "old": "        out.append(Module(what, entry[\"name\"], corrected(text, entry, key), earlier))\n",
+   "new": "        out.append(Module(what, entry[\"name\"], text, earlier))\n"
   },
   {
    "label": "AC30 a file that is no notation is one that asn1c reads",

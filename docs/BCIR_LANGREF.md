@@ -1857,6 +1857,14 @@ type that the constraint is on.
   PRESENT, ABSENT or OPTIONAL where the standard has them. The constraint it gives a component is one
   on that component's own type, read the same way, `CONTAINING` included. One with a contents, table or
   user-defined constraint in it stands alone (§51.8.3).
+- **A form of an earlier edition is read only where the caller names it.** An earlier edition let such an
+  inner type constraint stand beside other elements, and X.880's module of 1994 writes a user-defined
+  constraint so, in one side of a union. Named by the clause that refuses it (`parser.EARLIER`, `--earlier
+  "X.680 51.8.3"`; `BCIR_AL_READ_USER_DEFINED_BESIDE` on the C++ front end), the form is read, and the module
+  says what it says without that constraint, which no model reads. Under the name a contents or a table
+  constraint beside other elements is refused all the same, and so is any of the three in what an `EXCEPT`
+  leaves out: a constraint that no model reads leaves nothing out. Nothing names a form by default; the
+  grammar corpus names this one for X.880's module, in its manifest entry.
 - **What no encoding rule sees leaves the octets alone.** An inner type constraint on a type with
   components changes no encoding. The generated C has one struct and one codec for a type and all its
   subtypes of that kind, and an encoding instruction given to the type holds for them

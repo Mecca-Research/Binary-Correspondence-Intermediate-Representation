@@ -31,6 +31,7 @@ Skips cleanly where no C++23 compiler is visible (the quick tier hides the host'
 from __future__ import annotations
 
 import atexit
+import collections
 import functools
 import hashlib
 import importlib
@@ -45,7 +46,7 @@ import tempfile
 
 from bcir.frontends.asn1 import corpus as asn1_corpus
 from bcir.frontends.asn1.lexer import Asn1SyntaxError
-from bcir.frontends.asn1.parser import parse_module
+from bcir.frontends.asn1.parser import USER_DEFINED_BESIDE, parse_module
 from bcir.frontends.asn1.printer import print_module
 from bcir.tests import (
     asn1_definition_gen,
@@ -64,6 +65,7 @@ from bcir.tests import (
     test_asn1_x682_values,
     test_asn1_x683,
 )
+from bcir.tests import asn1_earlier_rows
 from bcir.tests import asn1_expansion_fixtures as ef
 from bcir.tests import asn1_front_fixtures as fx
 from bcir.tests import asn1_lower_fixtures as lf
@@ -243,11 +245,21 @@ def _run(exe: str, lines: list[str], before=None) -> list[tuple[int, str]]:
     return out
 
 
+#: What the C++ front end calls each form of an earlier edition (`parser.EARLIER`): BCIR_AL_READ_*.
+_READS = {USER_DEFINED_BESIDE: 1}
+
+
 def _census_line(modules: list, order: list[str] | None, absent: bool = False) -> str:
+    """A census for the driver: `bcir_asn1_census`, or `bcir_asn1_census_read` where a module names a form of an
+    earlier edition, which then says of each module how it is read."""
     flags = 3 if absent else 1  # BCIR_AL_INVENTORY, and BCIR_AL_ABSENT
-    parts = ["census", str(flags), _hex("\n".join(order or [])), str(len(modules))]
+    earlier = any(m.earlier for m in modules)
+    mode = "census-read" if earlier else "census"
+    parts = [mode, str(flags), _hex("\n".join(order or [])), str(len(modules))]
     for m in modules:
         parts += [_hex(m.source), _hex(m.name), _hex(m.text)]
+        if earlier:
+            parts.append(str(sum(_READS[name] for name in m.earlier)))
     return " ".join(parts)
 
 
@@ -944,6 +956,44 @@ def test_the_cpp_census_is_the_oracles_over_if3s_set_elements():
         return
     seen = _parity(exe, cases)
     assert seen == {"compiled": 9, "refused": 7}, seen
+
+
+def test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does():
+    """Every row of `asn1_earlier_rows`, as X.680 (02/2021) has it and under the form's name: alone, with a
+    module that imports it, and beside a module that writes the same and is not named. The oracle's verdicts
+    are pinned on every tier; the twin's rows and inventories are the oracle's."""
+    user = "N DEFINITIONS ::= BEGIN IMPORTS T FROM M; U ::= T END\n"
+    named = (USER_DEFINED_BESIDE,)
+    cases, want = [], {"compiled": 0, "refused": 0}
+    for row in asn1_earlier_rows.ROWS:
+        other = row.text.replace("M DEFINITIONS", "P DEFINITIONS", 1)
+        assert other != row.text
+        for earlier in ((), named):
+            alone = asn1_corpus.Module("s", "M", row.text, earlier)
+            cases.append(([alone], None))
+            cases.append(([alone, asn1_corpus.Module("s", "N", user)], None))
+            read = bool(earlier) and row.read
+            want["compiled" if read else "refused"] += 3
+        for first, second in ((named, ()), ((), named)):
+            pair = [asn1_corpus.Module("s", "M", row.text, first)]
+            pair.append(asn1_corpus.Module("s", "P", other, second))
+            cases.append((pair, None))
+            want["compiled" if row.read else "refused"] += 1
+            want["refused"] += 1
+            verdicts = asn1_corpus.census(pair)
+            told = [verdicts[key]["status"] == "compiled" for key in ("s/M", "s/P")]
+            assert told == [bool(first) and row.read, bool(second) and row.read], (
+                row.what,
+                verdicts,
+            )
+    oracle = collections.Counter(
+        r["status"] for mods, order in cases for r in asn1_corpus.census(mods, order).values()
+    )
+    assert dict(oracle) == want and want["compiled"] >= 35, (oracle, want)
+    exe = _build()
+    if exe is None:
+        return
+    assert _parity(exe, cases) == want
 
 
 _NODE = "KLS ::= CLASS { &n INTEGER OPTIONAL, &o KLS OPTIONAL, &O KLS OPTIONAL, &T OPTIONAL }\n"

@@ -234,6 +234,23 @@
    "status": "compiled",
    "types": 6,
    "digest": "7c7259c9ca50417d745c4f2f193d46807d0abcf6afe21f08f75835698f329b2e"
+  },
+  "rfc9654/OCSP-2024-88": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports PKIX1Implicit88, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "rfc9654/OCSP-2024-08": {
+   "status": "compiled",
+   "types": 24,
+   "digest": "02ed2f214bd52b5ae0416bc05d03e2b3b52e639a4c8687b59444212b533120ee"
+  },
+  "rfc9810/PKIXCMP-2023": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports PKCS-9, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
   }
  },
  "all": {
@@ -468,6 +485,22 @@
    "types": 6,
    "digest": "7c7259c9ca50417d745c4f2f193d46807d0abcf6afe21f08f75835698f329b2e"
   },
+  "rfc9654/OCSP-2024-88": {
+   "status": "compiled",
+   "types": 24,
+   "digest": "801689d9aa8f5f625ebf50c1c799c31d421f19715df9a766d85163d49421bea8"
+  },
+  "rfc9654/OCSP-2024-08": {
+   "status": "compiled",
+   "types": 24,
+   "digest": "02ed2f214bd52b5ae0416bc05d03e2b3b52e639a4c8687b59444212b533120ee"
+  },
+  "rfc9810/PKIXCMP-2023": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports PKCS-9 (rfc2985/PKCS-9), which is refused",
+   "construct": "import: the imported module is refused"
+  },
   "rfc1155/RFC1155-SMI": {
    "status": "refused",
    "stage": "parse",
@@ -569,16 +602,14 @@
    "digest": "8cac4047bfaf528941960e43818d3d4e0a9086c4f076ec57a5661fc40b8a8dc6"
   },
   "ts24080/SS-Operations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts24080/SS-Errors": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 1,
+   "digest": "33125ae293fb6c46e8488cc91aab23419b64ebf439ebe86156ba9f0bf2a70230"
   },
   "ts24080/SS-DataTypes": {
    "status": "compiled",
@@ -586,10 +617,9 @@
    "digest": "95d18ae30e9859da0cca4966749e4284dfc2044878ea37515cbfe9863c652dce"
   },
   "ts24080/SS-Protocol": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts25413/RANAP-PDU-Descriptions": {
    "status": "compiled",
@@ -744,8 +774,8 @@
   "ts29002/MAP-Frame": {
    "status": "refused",
    "stage": "import",
-   "message": "imports TCAPMessages, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports MAP-DialogueInformation (ts29002/MAP-DialogueInformation), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29002/MAP-ApplicationContexts": {
    "status": "refused",
@@ -760,58 +790,49 @@
    "construct": "import: no corpus source carries the module"
   },
   "ts29002/MAP-Protocol": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-MobileServiceOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-OperationAndMaintenanceOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-CallHandlingOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-SupplementaryServiceOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-ShortMessageServiceOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-Errors": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-Group-Call-Operations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-LocationServiceOperations": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29002/MAP-MS-DataTypes": {
    "status": "compiled",
@@ -887,25 +908,23 @@
   "ts29078/CAP-errortypes": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-datatypes (ts29078/CAP-datatypes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29078/CAP-operationcodes": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29078/CAP-errorcodes": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "ts29078/CAP-classes": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "message": "imports CS2-datatypes, which no corpus source carries",
    "construct": "import: no corpus source carries the module"
   },
   "ts29078/CAP-object-identifiers": {
@@ -921,43 +940,43 @@
   "ts29078/CAP-gsmSSF-gsmSCF-ops-args": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "message": "imports CS1-DataTypes, which no corpus source carries",
    "construct": "import: no corpus source carries the module"
   },
   "ts29078/CAP-gsmSSF-gsmSCF-pkgs-contracts-acs": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-classes (ts29078/CAP-classes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29078/CAP-gsmSCF-gsmSRF-ops-args": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-datatypes (ts29078/CAP-datatypes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29078/CAP-gsmSCF-gsmSRF-pkgs-contracts-acs": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-classes (ts29078/CAP-classes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29078/CAP-SMS-ops-args": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "message": "imports CS1-DataTypes, which no corpus source carries",
    "construct": "import: no corpus source carries the module"
   },
   "ts29078/CAP-smsSSF-gsmSCF-pkgs-contracts-acs": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-classes (ts29078/CAP-classes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts29078/CAP-gprsSSF-gsmSCF-ops-args": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "message": "imports CS1-DataTypes, which no corpus source carries",
    "construct": "import: no corpus source carries the module"
   },
   "ts29078/CAP-GPRS-ReferenceNumber": {
@@ -969,26 +988,26 @@
   "ts29078/CAP-gprsSSF-gsmSCF-pkgs-contracts-acs": {
    "status": "refused",
    "stage": "import",
-   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports CAP-classes (ts29078/CAP-classes), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/CONF-HI3-IMS": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/CONFHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/CSvoice-HI3-IP": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/Eps-HI3-PS": {
    "status": "refused",
@@ -999,38 +1018,38 @@
   "ts33108/EpsHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/GCSE-HI3": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/GCSEHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/HI3CCLinkData": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/IWLANUmtsHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/MBMSUmtsHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/Mms-HI3-PS": {
    "status": "refused",
@@ -1041,20 +1060,20 @@
   "ts33108/MmsHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/ProSeHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/ThreeGPP-HI1NotificationOperations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/Umts-HI3-PS": {
    "status": "refused",
@@ -1065,26 +1084,26 @@
   "ts33108/UMTS-HI3CircuitLIOperations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/UmtsCS-HI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/UmtsHI2Operations": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33108/VoIP-HI3-IMS": {
    "status": "refused",
    "stage": "import",
-   "message": "imports HI2Operations, which no corpus source carries",
-   "construct": "import: no corpus source carries the module"
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
   },
   "ts33128/TS33128IdentityAssociation": {
    "status": "compiled",
@@ -1541,6 +1560,118 @@
    "status": "compiled",
    "types": 0,
    "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "x880/Remote-Operations-Information-Objects": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "775edc69180bba84ab801e5163f5d6bec08be8ddc33e18b59f941b98725c621a"
+  },
+  "x880/Remote-Operations-Generic-ROS-PDUs": {
+   "status": "compiled",
+   "types": 8,
+   "digest": "80a013a4517c9d95b0febbcba78a2115740358cfc021f5b72bbc00b53508d300"
+  },
+  "x880/Remote-Operations-Useful-Definitions": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "00a161961cd1f77132d690b1422f49e959794c7881d5c9bdfe0017573a3715d1"
+  },
+  "q773/TCAPMessages": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5bcd8b0a141cc759ba106cf513952e78aa39eac7c9e353d81821779bce1b4eed"
+  },
+  "q773/DialoguePDUs": {
+   "status": "compiled",
+   "types": 11,
+   "digest": "747bc082e09a3958d6ba58e65bdf6edc97d21cc74b2e4ccc0c5acdef9b72b89e"
+  },
+  "q773/UnidialoguePDUs": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "b6fdbe5fac84469984c1eafff5c42be5b10d088d4468977aac86ada3a5e918eb"
+  },
+  "q775/TC-Notation-Extensions": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "ae79ff38ab8bb12ab12fa71f634922fe49fe8e5445de0fde2007403bcf18ca89"
+  },
+  "q775/TCAP-Examples": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "accc0fa88da3cb250d6205eaf32ac97edc818272cf398ca902126781e0435de8"
+  },
+  "q775/TCAP-Tools": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "8617b24766221d2ea8f45955be2723bf6248ff6eec79a9792ffc69b6c7d4de09"
+  },
+  "etsi101671/HI1NotificationOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/HI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports TS101909201, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "etsi101671/HI3CircuitDataOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/HIManagementOperations": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "4e479d6669a6a9ebdde038bbc1ae33de7b5fb5c4d29641f2d015bdb54ce14d42"
+  },
+  "etsi101671/HI3CCLinkData": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/Gprs-HI3-PS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Umts-HI3-PS (ts33108/Umts-HI3-PS), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/TETRA-HI1NotificationOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations (etsi101671/HI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/TETRA-HI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports UmtsHI2Operations (ts33108/UmtsHI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "etsi101671/TETRA-HIManagementOperations": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "025efa050516e1bda16badb43930b51dfc08b453a3ecb883a9d0eed3447852ff"
+  },
+  "etsi-its/ETSI-ITS-CDD": {
+   "status": "compiled",
+   "types": 367,
+   "digest": "5738db088b03b79b4ce9a08384bc3280149f3721493f5d4fe513a40c17cba8a0"
+  },
+  "etsi-its/CAM-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 27,
+   "digest": "bae6c994c0cbbd633de75ba3353964910dc7242cb4fcba40149dba99ac33d476"
+  },
+  "etsi-its/DENM-PDU-Description": {
+   "status": "compiled",
+   "types": 13,
+   "digest": "c34c21ce6342341e51c737dacd95318247f3620ef4b6b8b00a53316060917266"
   }
  }
 }

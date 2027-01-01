@@ -889,15 +889,17 @@ jobs:
         run: git diff --exit-code && test -z "$(git status --porcelain)"
 
   asn1-corpus:
-    # IF-1: the grammar corpus with the sources that the tree may not hold -- the older RFCs, and 3GPP's
+    # IF-1: the grammar corpus with the sources that the tree may not hold -- the older RFCs, 3GPP's
     # specifications (RRC, the S1AP family, LPP, MAP, CAP, Lawful Interception), each an archive pinned
-    # by length and SHA-256 and fetched from 3GPP, never vendored (3GPP reserves reproduction). They are
+    # by length and SHA-256 and fetched from 3GPP, never vendored (3GPP reserves reproduction), and the
+    # files of modules that ITU-T and ETSI publish (X.880, Q.773 and Q.775; TS 101 671; the ITS modules
+    # on ETSI's forge), each file by a pin of its own. They are
     # read as data; nothing in them is run. The one job that fetches them, so the one place where the
     # census of every module is re-derived, where the C++ front end is held to it, module for
     # module, with its sources and its compiler required (L2), and where the C that cgen generates of
     # 3GPP's protocols is held to the oracle; test_asn1_3gpp holds this job to the pins, and
     # test_asn1_codecs to every protocol.
-    name: ASN.1 corpus (IF-1, the RFCs and 3GPP's specifications, both front ends, generated C)
+    name: ASN.1 corpus (IF-1, the RFCs, 3GPP's, ITU-T's and ETSI's modules, both front ends, generated C)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

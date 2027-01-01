@@ -819,15 +819,15 @@
    "label": "CS-65 an inner constraint that holds a general one beside others",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (read->t != T::CUnmod && holds_general(read)) fail_at(kAlone, first);\n",
-   "new": "    if (read->t == T::CContents && holds_general(read)) fail_at(kAlone, first);\n"
+   "old": "    if (read->t != T::CUnmod && holds_general(read) &&\n",
+   "new": "    if (read->t == T::CContents && holds_general(read) &&\n"
   },
   {
    "label": "CS-66 a general constraint of one component forgotten with the next",
    "expects": "test_the_cpp_front_end_reads_each_construct_as_the_oracle_does",
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
-   "old": "    if (holds_general(parse_inner_constraint())) general_ = true;\n",
-   "new": "    general_ = holds_general(parse_inner_constraint());\n"
+   "old": "    if (holds_general(inner)) general_ = true;\n",
+   "new": "    general_ = holds_general(inner);\n"
   },
   {
    "label": "CS-67 a union within a union printed as its parts",

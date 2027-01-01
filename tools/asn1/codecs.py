@@ -737,8 +737,7 @@ def lower(directory: str) -> None:
     modules = []
     for source in manifest["sources"]:
         if source["id"] in PROTOCOLS:
-            with open(os.path.join(directory, C.source_file(source)), "rb") as fh:
-                modules += C.extract_source(source, fh.read())
+            modules += C.extract_source(source, C.read_source(directory, source))
     order = [source["id"] for source in manifest["sources"]]
     _lower(modules, order, _LOWERED)
     _lower([_in_its_next(module) for module in modules], order, _NEXT)

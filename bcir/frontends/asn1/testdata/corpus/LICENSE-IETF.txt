@@ -22,6 +22,12 @@ with the RFC's own copyright year:
   forth in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF Documents
   (http://trustee.ietf.org/license-info).
 
+The RFCs published since 2021 call the same terms the Revised BSD License, as the Trust Legal
+Provisions have since then ("Code Components extracted from this document must include Revised BSD
+License text as described in Section 4.e of the Trust Legal Provisions"). A file vendored from one
+of them carries the text above with that name in place of the other; MANIFEST.json says for each
+source which name its RFC gives.
+
 The modules are provided without warranty, as described in the Simplified BSD License. Some of
 these RFCs also note that they may contain material first published before November 10, 2008,
 which may not be modified outside the IETF Standards Process; the files here are not modified.
@@ -36,6 +42,8 @@ Vendored sources:
   RFC  7292 (2014):  1 modules -- PKCS #12: Personal Information Exchange Syntax v1.1
   RFC  8017 (2016):  1 modules -- PKCS #1: RSA Cryptography Specifications Version 2.2
   RFC  8018 (2017):  1 modules -- PKCS #5: Password-Based Cryptography Specification Version 2.1
+  RFC  9654 (2024):  2 modules -- Online Certificate Status Protocol (OCSP) Nonce Extension
+  RFC  9810 (2025):  1 modules -- Internet X.509 Public Key Infrastructure -- Certificate Management Protocol (CMP)
 
 The older sources in MANIFEST.json (SNMP, LDAP, Kerberos, RFC 5280's 1988 PKIX modules, attribute
 certificates, CMS algorithms, CRMF, CMP, PKCS #9 and #10, TSP) predate those provisions. Their extracted modules' redistribution terms are unclear,

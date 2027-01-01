@@ -33,13 +33,21 @@ sys.path.insert(
 )
 
 
-def _types(paths: list[str]) -> dict:
-    from bcir.frontends.asn1 import compile_module
+#: What `--earlier` says: a form that an earlier edition of X.680 allowed (`parser.EARLIER`).
+_EARLIER = (
+    'a form of an earlier edition of X.680 to read, by the clause that refuses it ("X.680 51.8.3")'
+)
 
+
+def _types(paths: list[str], earlier: list[str]) -> dict:
+    from bcir.frontends.asn1 import compile_module
+    from bcir.frontends.asn1.parser import earlier_readings
+
+    read = earlier_readings(earlier)
     types: dict = {}
     for path in paths:
         with open(path, encoding="utf-8-sig") as f:  # a byte order mark is no part of the text
-            lowered = compile_module(f.read(), path)
+            lowered = compile_module(f.read(), path, None, read)
         types.update(lowered.module.types)
         for said in lowered.index.node.passed_over():
             print(f"asn1: {path}:{said}", file=sys.stderr)
@@ -72,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("-m", "--module", action="append", required=True, help="an ASN.1 module")
         p.add_argument("-t", "--type", required=True, help="the type the value is of")
         p.add_argument("--hex", action="store_true", help="hex text in and out, not octets")
+        p.add_argument("--earlier", action="append", default=[], metavar="FORM", help=_EARLIER)
         if name == "transcode":
             p.add_argument("--from", dest="source", required=True, choices=tool.RULE_NAMES)
             p.add_argument("--to", dest="target", required=True, choices=tool.RULE_NAMES)
@@ -85,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-t", "--type", required=True, help="the type whose encodings have fixed places")
     p.add_argument("--rule", choices=("uper", "coer"), help="an array's rule; a record's is coer")
     p.add_argument("--prefix", default="v_", help="what the header's names begin with")
+    p.add_argument("--earlier", action="append", default=[], metavar="FORM", help=_EARLIER)
     sub.add_parser("rules")
     try:
         args = parser.parse_args(argv)
@@ -94,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\n".join(tool.RULE_NAMES))
         return 0
     try:
-        types = _types(args.module)
+        types = _types(args.module, args.earlier)
     except (OSError, Asn1Error, Exception) as exc:  # noqa: BLE001 - a module that does not compile
         print(f"asn1: {exc}", file=sys.stderr)
         return 2

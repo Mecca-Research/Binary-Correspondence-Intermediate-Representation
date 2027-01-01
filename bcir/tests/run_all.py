@@ -439,6 +439,7 @@ _MODULES = [
     "bcir.tests.test_asn1_frontend",
     "bcir.tests.test_asn1_corpus",
     "bcir.tests.test_asn1_3gpp",
+    "bcir.tests.test_asn1_bodies",
     "bcir.tests.test_asn1_codecs",
     "bcir.tests.test_asn1_x680",
     "bcir.tests.test_asn1_x680_values",

@@ -12,6 +12,10 @@ Every module either compiles to a stable type-inventory digest or is refused nam
   (`tools/asn1/corpus.py --fetch`), never vendored. So is a 3GPP specification: 3GPP reserves its
   reproduction, and its modules are read out of the archive that 3GPP publishes (`spec`), as its entry says
   that they are marked; what the archive holds and the corpus does not read, the entry names with the reason.
+  ITU-T's and ETSI's modules are fetched so too, never vendored: a source of theirs is its `parts`, the
+  files of modules that the body publishes one by one, or an archive of files without a document, in the
+  encoding that the entry names. A module that writes a form of an earlier edition of X.680 says which
+  (`earlier`), and is read with that form and no other.
   Where the RFC Editor has verified an erratum
   that makes a module the ASN.1 it was meant to be, the module's entry quotes it, and the module is
   read as corrected; its pin stays that of the text as printed.
@@ -60,7 +64,9 @@ __all__ = [
     "load_vendored",
     "read_vendored",
     "require_digest",
+    "read_source",
     "source_file",
+    "source_license",
     "source_modules",
     "strip_rfc_pages",
     "type_inventory",
@@ -83,6 +89,8 @@ class Module:
     source: str  # the manifest's source id, e.g. "rfc5912"
     name: str  # the module reference, e.g. "PKIX-CommonTypes-2009"
     text: str
+    #: The forms of an earlier edition that its manifest entry says it has (`parser.EARLIER`).
+    earlier: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -112,11 +120,29 @@ def corrected(text: str, entry: dict, what: str) -> str:
     return text
 
 
+#: What an RFC calls the license of its Code Components (the Trust Legal Provisions, section 4.c): the
+#: Simplified BSD License, and in the RFCs since 2021 the Revised BSD License, which are the same
+#: terms. A vendored source's entry names the one its RFC names, and its files carry that name.
+LICENSES = ("Simplified BSD License", "Revised BSD License")
+
+
+def source_license(source: dict) -> str:
+    """The name in `LICENSES` that a vendored source's entry gives its license: exactly one."""
+    named = [name for name in LICENSES if name in str(source.get("license", ""))]
+    if len(named) != 1:
+        raise CorpusError(
+            f"{source['id']}: its license names {len(named)} of {' and '.join(LICENSES)}, not one"
+        )
+    return named[0]
+
+
 def vendored_header(source: dict) -> str:
     """The notice every vendored module file starts with: where the module was extracted from,
     and the license text the IETF Trust Legal Provisions (section 4.e) require a Code Component to
-    carry, with the RFC's own copyright year. Each line is an ASN.1 comment that holds no doubled
-    hyphen after its opening one, so the module text after it parses exactly as extracted."""
+    carry, with the RFC's own copyright year and its own name for the license. Each line is an
+    ASN.1 comment that holds no doubled hyphen after its opening one, so the module text after it
+    parses exactly as extracted."""
+    license_name = source_license(source)
     return (
         f"-- A Code Component extracted from RFC {source['id'][3:]} ({source['url']}).\n"
         "-- Only the RFC's form feeds, page footers and page headers are removed\n"
@@ -126,7 +152,7 @@ def vendored_header(source: dict) -> str:
         "-- All rights reserved.\n"
         "--\n"
         "-- Redistribution and use in source and binary forms, with or without modification, is permitted\n"
-        "-- pursuant to, and subject to the license terms contained in, the Simplified BSD License set forth\n"
+        f"-- pursuant to, and subject to the license terms contained in, the {license_name} set forth\n"
         "-- in Section 4.c of the IETF Trust's Legal Provisions Relating to IETF Documents\n"
         "-- (http://trustee.ietf.org/license-info).\n"
         "\n"
@@ -459,33 +485,84 @@ def load_census(root: str = CORPUS_DIR) -> dict:
     return doc
 
 
-def source_file(source: dict) -> str:
-    """The name that a fetched source has in a directory of sources: a specification's archive is
-    `<id>.zip`, an RFC's text `<id>.txt`."""
+def source_parts(source: dict) -> list[dict]:
+    """What a source is fetched as, each with its `url`, `bytes` and `sha256`: the source itself, one text
+    or one archive, or its `parts`, the files of modules that a body publishes one by one (ITU-T's, and
+    those on ETSI's forge)."""
+    return list(source["parts"]) if "parts" in source else [source]
+
+
+def part_file(source: dict, k: int) -> str:
+    """The name that part `k` of a fetched source has in a directory of sources: a specification's archive
+    is `<id>.zip`, an RFC's text `<id>.txt`, and the files of a source in parts are `<id>.<n>.asn`, from 1."""
+    if "parts" in source:
+        return f"{source['id']}.{k + 1}.asn"
     return source["id"] + (".zip" if source["url"].endswith(".zip") else ".txt")
 
 
-def source_modules(source: dict, data: bytes) -> list[tuple[str, str]]:
-    """The modules that a source's octets hold, as (name, text): those of an RFC's text, or of a 3GPP
+def source_file(source: dict) -> str:
+    """The name of a source that is fetched as one file (`part_file`)."""
+    if "parts" in source:
+        raise CorpusError(f"{source['id']}: a source in parts is more than one file")
+    return part_file(source, 0)
+
+
+def read_source(directory: str, source: dict):
+    """What `directory` holds of a source, for `extract_source`: its octets, or those of each of its
+    parts in order. Of a file no more is read than its pinned length and one octet, which is what
+    refusing a longer one takes. A file that is not there is named."""
+    held = []
+    for k, part in enumerate(source_parts(source)):
+        name = part_file(source, k)
+        path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            raise CorpusError(f"{source['id']}: no {name} in {directory}")
+        with open(path, "rb") as fh:
+            held.append(fh.read(int(part["bytes"]) + 1))
+    return held if "parts" in source else held[0]
+
+
+def source_modules(source: dict, data) -> list[tuple[str, str]]:
+    """The modules that a source's octets hold, as (name, text): those of an RFC's text, or of a
     specification's archive, where the source's entry says how the specification marks them (`marks`) or
-    which `files` beside its document they are, and names what is `left_out`, each with its reason."""
-    if not source_file(source).endswith(".zip"):
-        return extract_rfc_modules(data.decode("utf-8"))
-    left_out = [entry.get("file", entry.get("name")) for entry in source.get("left_out", ())]
+    which `files` they are, beside its document or in an archive that has none (`document` false), and
+    names what is `left_out`, each with its reason. Of a source in `parts`, `data` is each part's octets in
+    order, and each is a file of modules and nothing else. The files of a source are UTF-8, or what it
+    says they are (`encoding`)."""
+    encoding = source.get("encoding", "utf-8")
     try:
-        return spec.modules(data, source.get("marks"), source.get("files", ()), left_out)
+        if "parts" in source:
+            found: list[tuple[str, str]] = []
+            for k, octets in enumerate(data):
+                found += spec.file_modules(part_file(source, k), octets, encoding)
+            names = [name for name, _text in found]
+            if twice := sorted({name for name in names if names.count(name) > 1}):
+                raise spec.SpecError(f"two modules of one name: {', '.join(twice)}")
+            return found
+        if not source_file(source).endswith(".zip"):
+            return extract_rfc_modules(data.decode("utf-8"))
+        left_out = [entry.get("file", entry.get("name")) for entry in source.get("left_out", ())]
+        files, document = source.get("files", ()), source.get("document", True)
+        return spec.modules(data, source.get("marks"), files, left_out, document, encoding)
     except spec.SpecError as exc:
         raise CorpusError(f"{source['id']}: {exc}") from exc
 
 
-def extract_source(source: dict, data: bytes) -> list[Module]:
+def extract_source(source: dict, data) -> list[Module]:
     """A source's modules out of its fetched octets, every step held to the manifest: the octets'
     length and SHA-256, the set of module names the extraction finds, and each module's own digest
-    (for a vendored source, of the file it is vendored as: `vendored_header` plus the module)."""
+    (for a vendored source, of the file it is vendored as: `vendored_header` plus the module). Of a
+    source in `parts`, `data` is each part's octets in order, and each part is held to its own pins."""
     what = source["id"]
-    if len(data) != source["bytes"]:
-        raise CorpusError(f"{what}: {len(data)} octets, not the pinned {source['bytes']}")
-    require_digest(data, source["sha256"], what)
+    parts = source_parts(source)
+    fetched = list(data) if "parts" in source else [data]
+    if len(fetched) != len(parts):
+        raise CorpusError(f"{what}: {len(fetched)} files, not the pinned {len(parts)}")
+    for k, (part, octets) in enumerate(zip(parts, fetched)):
+        file = what if "parts" not in source else f"{what}: {part_file(source, k)}"
+        if len(octets) != part["bytes"]:
+            raise CorpusError(f"{file}: {len(octets)} octets, not the pinned {part['bytes']}")
+        require_digest(octets, part["sha256"], file)
     found = dict(source_modules(source, data))
     pinned = {m["name"]: m for m in source["modules"]}
     if set(found) != set(pinned):
@@ -497,7 +574,8 @@ def extract_source(source: dict, data: bytes) -> list[Module]:
     for entry in source["modules"]:
         text, key = header + found[entry["name"]], f"{what}/{entry['name']}"
         require_digest(text.encode("utf-8"), entry["sha256"], key)
-        out.append(Module(what, entry["name"], corrected(text, entry, key)))
+        earlier = tuple(entry.get("earlier", ()))
+        out.append(Module(what, entry["name"], corrected(text, entry, key), earlier))
     return out
 
 
@@ -511,7 +589,8 @@ def read_vendored(source: dict, entry: dict, root: str = CORPUS_DIR) -> Module:
     with open(path, "rb") as fh:
         data = fh.read()
     require_digest(data, entry["sha256"], key)
-    return Module(source["id"], entry["name"], corrected(data.decode("utf-8"), entry, key))
+    earlier = tuple(entry.get("earlier", ()))
+    return Module(source["id"], entry["name"], corrected(data.decode("utf-8"), entry, key), earlier)
 
 
 def load_vendored(root: str = CORPUS_DIR) -> list[Module]:
@@ -589,7 +668,7 @@ def census(
 
     for m in modules:
         try:
-            nodes[m.key] = parse_module(m.text, m.key)
+            nodes[m.key] = parse_module(m.text, m.key, frozenset(m.earlier))
         except (Asn1SyntaxError, Asn1SemanticError) as exc:
             rows[m.key] = {"status": "refused", "stage": "parse", "message": str(exc)}
         except Exception as exc:  # noqa: BLE001 -- a crash is a finding of its own, never a lost row (L1)

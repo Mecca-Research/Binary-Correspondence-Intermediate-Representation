@@ -1,0 +1,362 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_bodies:test_a_source_is_described_as_its_body_publishes_it",
+  "bcir.tests.test_asn1_bodies:test_the_census_has_what_the_bodies_publish",
+  "bcir.tests.test_asn1_bodies:test_a_source_in_parts_is_held_to_each_pin",
+  "bcir.tests.test_asn1_bodies:test_an_archive_of_files_alone_is_read_as_its_entry_says",
+  "bcir.tests.test_asn1_bodies:test_a_file_is_read_in_the_encoding_that_its_source_names",
+  "bcir.tests.test_asn1_bodies:test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+  "bcir.tests.test_asn1_bodies:test_an_earlier_form_is_refused_unless_it_is_named",
+  "bcir.tests.test_asn1_bodies:test_the_form_is_named_by_the_caller_and_by_nothing_else",
+  "bcir.tests.test_asn1_bodies:test_the_census_reads_a_module_as_its_entry_says",
+  "bcir.tests.test_asn1_bodies:test_the_command_lines_take_the_forms_name",
+  "bcir.tests.test_asn1_bodies:test_a_vendored_file_names_the_license_as_its_rfc_does"
+ ],
+ "faults": [
+  {
+   "label": "BD-1 the earlier form read of a module that does not name it",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        earlier = USER_DEFINED_BESIDE in self.earlier\n",
+   "new": "        earlier = True\n"
+  },
+  {
+   "label": "BD-2 a contents constraint beside another element read under the name",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "(earlier and not _holds_read(read) and not _leaves_out_general(read))",
+   "new": "(earlier and not _leaves_out_general(read))"
+  },
+  {
+   "label": "BD-3 what an EXCEPT leaves out read under the name",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "(earlier and not _holds_read(read) and not _leaves_out_general(read))",
+   "new": "(earlier and not _holds_read(read))"
+  },
+  {
+   "label": "BD-4 a kept constraint does not say that it holds one that a model reads",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        return constraints.Unmodelled(text, general=general, read=held)\n",
+   "new": "        return constraints.Unmodelled(text, general=general, read=False)\n"
+  },
+  {
+   "label": "BD-5 what a kept constraint says of itself is not asked",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "    return isinstance(constraint, read) or getattr(constraint, \"read\", False)\n",
+   "new": "    return isinstance(constraint, read)\n"
+  },
+  {
+   "label": "BD-6 an inner constraint's contents constraint is not marked",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "        self._read = _holds_read(inner) or self._read\n",
+   "new": "        self._read = self._read\n"
+  },
+  {
+   "label": "BD-7 a constraint that is read again forgets the form",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "Parser(raw, f\"{label}<actual>\", earlier=self.node.earlier), []",
+   "new": "Parser(raw, f\"{label}<actual>\"), []"
+  },
+  {
+   "label": "BD-8 a module does not keep the forms that it was read with",
+   "expects": "test_the_form_is_named_by_the_caller_and_by_nothing_else",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "    module.earlier = parser.earlier\n",
+   "new": "    module.earlier = frozenset()\n"
+  },
+  {
+   "label": "BD-9 a name that is no form is taken",
+   "expects": "test_the_form_is_named_by_the_caller_and_by_nothing_else",
+   "path": "bcir/frontends/asn1/parser.py",
+   "old": "    if unknown := sorted(asked - EARLIER):\n",
+   "new": "    if unknown := sorted(asked - asked):\n"
+  },
+  {
+   "label": "BD-10 compile_module reads without the forms that it is given",
+   "expects": "test_an_earlier_form_is_refused_unless_it_is_named",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "    return lower(parse_module(text, source, earlier), imports)\n",
+   "new": "    return lower(parse_module(text, source), imports)\n"
+  },
+  {
+   "label": "BD-11 the census reads every module as X.680 has it now",
+   "expects": "test_the_census_reads_a_module_as_its_entry_says",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            nodes[m.key] = parse_module(m.text, m.key, frozenset(m.earlier))\n",
+   "new": "            nodes[m.key] = parse_module(m.text, m.key)\n"
+  },
+  {
+   "label": "BD-12 the census reads every module with every earlier form",
+   "expects": "test_the_census_reads_a_module_as_its_entry_says",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            nodes[m.key] = parse_module(m.text, m.key, frozenset(m.earlier))\n",
+   "new": "            nodes[m.key] = parse_module(m.text, m.key, frozenset({\"X.680 51.8.3\"}))\n"
+  },
+  {
+   "label": "BD-13 a fetched module loses what its entry says of how it is read",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        earlier = tuple(entry.get(\"earlier\", ()))\n        out.append(",
+   "new": "        earlier = ()\n        out.append("
+  },
+  {
+   "label": "BD-14 fewer files than pins are taken",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if len(fetched) != len(parts):\n",
+   "new": "    if len(fetched) > len(parts):\n"
+  },
+  {
+   "label": "BD-15 a part of another length is taken",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        if len(octets) != part[\"bytes\"]:\n",
+   "new": "        if len(octets) < part[\"bytes\"]:\n"
+  },
+  {
+   "label": "BD-16 a part is not held to its digest",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        require_digest(octets, part[\"sha256\"], file)\n",
+   "new": "        require_digest(octets, part[\"sha256\"], file) if \"parts\" not in source else None\n"
+  },
+  {
+   "label": "BD-17 a part's refusal names no file",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        file = what if \"parts\" not in source else f\"{what}: {part_file(source, k)}\"\n",
+   "new": "        file = what\n"
+  },
+  {
+   "label": "BD-18 two modules of one name among the parts",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "            if twice := sorted({name for name in names if names.count(name) > 1}):\n",
+   "new": "            if twice := sorted({name for name in names if names.count(name) > 2}):\n"
+  },
+  {
+   "label": "BD-19 the parts are numbered from nought",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return f\"{source['id']}.{k + 1}.asn\"\n",
+   "new": "        return f\"{source['id']}.{k}.asn\"\n"
+  },
+  {
+   "label": "BD-20 a source in parts is called one file",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if \"parts\" in source:\n        raise CorpusError(f\"{source['id']}: a source in parts is more than one file\")\n    return part_file(source, 0)\n",
+   "new": "    return part_file(source, 0)\n"
+  },
+  {
+   "label": "BD-21 a file that holds no module is taken for one of the parts",
+   "expects": "test_a_source_in_parts_is_held_to_each_pin",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if not found:\n        raise SpecError(f\"{name} holds no module\")\n    return found\n",
+   "new": "    return found\n"
+  },
+  {
+   "label": "BD-22 an archive without a document is opened as one with one",
+   "expects": "test_an_archive_of_files_alone_is_read_as_its_entry_says",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        files, document = source.get(\"files\", ()), source.get(\"document\", True)\n",
+   "new": "        files, document = source.get(\"files\", ()), True\n"
+  },
+  {
+   "label": "BD-23 an archive of files alone may have what is marked",
+   "expects": "test_an_archive_of_files_alone_is_read_as_its_entry_says",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if not document and marks is not None:\n",
+   "new": "    if not document and marks is None:\n"
+  },
+  {
+   "label": "BD-24 a Word document in an archive of files alone is passed over",
+   "expects": "test_an_archive_of_files_alone_is_read_as_its_entry_says",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "if docs := sorted(i.filename for i in listed if i.filename.lower().endswith(\".docx\")):",
+   "new": "if docs := sorted(i.filename for i in listed if i.filename.lower().endswith(\".docx.\")):"
+  },
+  {
+   "label": "BD-25 what is not an archive is said to lack a document",
+   "expects": "test_an_archive_of_files_alone_is_read_as_its_entry_says",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    outer, listed = _opened(archive, \"not an archive of files\")\n",
+   "new": "    outer, listed = _opened(archive, \"the archive holds no Word document\")\n"
+  },
+  {
+   "label": "BD-26 a source's encoding is not passed to its archive's files",
+   "expects": "test_a_file_is_read_in_the_encoding_that_its_source_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        return spec.modules(data, source.get(\"marks\"), files, left_out, document, encoding)\n",
+   "new": "        return spec.modules(data, source.get(\"marks\"), files, left_out, document)\n"
+  },
+  {
+   "label": "BD-27 a source's encoding is not passed to its parts",
+   "expects": "test_a_file_is_read_in_the_encoding_that_its_source_names",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                found += spec.file_modules(part_file(source, k), octets, encoding)\n",
+   "new": "                found += spec.file_modules(part_file(source, k), octets)\n"
+  },
+  {
+   "label": "BD-28 any encoding that Python knows is taken",
+   "expects": "test_a_file_is_read_in_the_encoding_that_its_source_names",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if encoding not in ENCODINGS:\n",
+   "new": "    if not encoding:\n"
+  },
+  {
+   "label": "BD-29 an octet that the encoding lacks is read as something",
+   "expects": "test_a_file_is_read_in_the_encoding_that_its_source_names",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        return data.decode(encoding).replace(\"\\r\\n\", \"\\n\")\n",
+   "new": "        return data.decode(encoding, \"replace\").replace(\"\\r\\n\", \"\\n\")\n"
+  },
+  {
+   "label": "BD-30 a file that is no UTF-8 is read as Windows-1252 by a guess",
+   "expects": "test_a_file_is_read_in_the_encoding_that_its_source_names",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    except UnicodeDecodeError as exc:\n        raise SpecError(f\"{name} is no {ENCODINGS[encoding]}: {exc}\") from exc\n",
+   "new": "    except UnicodeDecodeError:\n        return data.decode(\"cp1252\", \"replace\").replace(\"\\r\\n\", \"\\n\")\n"
+  },
+  {
+   "label": "BD-31 only a source's first part is fetched",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "        for k, part in enumerate(C.source_parts(source)):\n            name = C.part_file(source, k)\n            target",
+   "new": "        for k, part in enumerate(C.source_parts(source)[:1]):\n            name = C.part_file(source, k)\n            target"
+  },
+  {
+   "label": "BD-32 a part is asked for at the source's first address",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "data = _get(source[\"id\"] if \"parts\" not in source else f\"{source['id']}: {name}\", part)",
+   "new": "data = _get(source[\"id\"] if \"parts\" not in source else f\"{source['id']}: {name}\", C.source_parts(source)[0])"
+  },
+  {
+   "label": "BD-33 a part's refusal does not name its file",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "data = _get(source[\"id\"] if \"parts\" not in source else f\"{source['id']}: {name}\", part)",
+   "new": "data = _get(source[\"id\"], part)"
+  },
+  {
+   "label": "BD-34 a file that is not there is not named with how to have it",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "        raise C.CorpusError(f\"{exc} (try --fetch)\") from None\n",
+   "new": "        raise C.CorpusError(\"a file is not there\") from None\n"
+  },
+  {
+   "label": "BD-35 pinning drops what an entry says of how a module is read",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "                entry[\"earlier\"] = earlier[name]\n",
+   "new": "                entry[\"earlier\"] = []\n"
+  },
+  {
+   "label": "BD-36 a source in parts may be vendored",
+   "expects": "test_the_tool_fetches_each_part_by_its_pin_and_pins_each",
+   "path": "tools/asn1/corpus.py",
+   "old": "        if source.get(\"vendored\") and \"parts\" in source:\n",
+   "new": "        if source.get(\"vendored\") and \"parts\" not in source and \"url\" not in source:\n"
+  },
+  {
+   "label": "BD-37 a license that names both, or neither, is taken",
+   "expects": "test_a_vendored_file_names_the_license_as_its_rfc_does",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    if len(named) != 1:\n",
+   "new": "    if len(named) > 2:\n"
+  },
+  {
+   "label": "BD-38 every vendored file names the Simplified BSD License",
+   "expects": "test_a_vendored_file_names_the_license_as_its_rfc_does",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    license_name = source_license(source)\n",
+   "new": "    license_name = LICENSES[0]\n"
+  },
+  {
+   "label": "BD-39 the later name of the license is not known to the tool",
+   "expects": "test_a_vendored_file_names_the_license_as_its_rfc_does",
+   "path": "tools/asn1/corpus.py",
+   "old": "r\"((?:Simplified|Revised) BSD License) text",
+   "new": "r\"((?:Simplified) BSD License) text"
+  },
+  {
+   "label": "BD-40 an RFC that names the other license is vendored under the entry's",
+   "expects": "test_a_vendored_file_names_the_license_as_its_rfc_does",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if stated.group(1) != C.source_license(source):\n",
+   "new": "            if stated.group(1) != stated.group(1):\n"
+  },
+  {
+   "label": "BD-41 a text without the statement is vendored",
+   "expects": "test_a_vendored_file_names_the_license_as_its_rfc_does",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if not stated:\n",
+   "new": "            if stated is False:\n"
+  },
+  {
+   "label": "BD-42 the driver prints without the form that it is given",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "                node = parse_module(text, path, earlier)\n                _tell_passed_over(node, path)\n",
+   "new": "                node = parse_module(text, path)\n                _tell_passed_over(node, path)\n"
+  },
+  {
+   "label": "BD-43 the driver compiles without the form that it is given",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "            lowered = compile_module(text, path, None, earlier)\n",
+   "new": "            lowered = compile_module(text, path)\n"
+  },
+  {
+   "label": "BD-44 the driver's check reads what it printed without the form",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "if parse_module(print_module(node), f\"{path}<printed>\", earlier) != node:",
+   "new": "if parse_module(print_module(node), f\"{path}<printed>\") != node:"
+  },
+  {
+   "label": "BD-45 the driver takes --earlier without a name",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "                sys.stderr.write(f\"bcir-asn1c: {arg} needs the name of a form\\n\")\n                return 1\n",
+   "new": "                sys.stderr.write(f\"bcir-asn1c: {arg} needs the name of a form\\n\")\n                break\n"
+  },
+  {
+   "label": "BD-46 the driver says nothing of a name that is no form",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "bcir/frontends/asn1/__main__.py",
+   "old": "        sys.stderr.write(f\"bcir-asn1c: {exc}\\n\")\n        return 1\n\n    status = 0\n",
+   "new": "        sys.stderr.write(f\"bcir-asn1c: {exc}\\n\")\n        earlier = frozenset()\n\n    status = 0\n"
+  },
+  {
+   "label": "BD-47 the tool's command line compiles without the form",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "tools/asn1/cli.py",
+   "old": "            lowered = compile_module(f.read(), path, None, read)\n",
+   "new": "            lowered = compile_module(f.read(), path)\n"
+  },
+  {
+   "label": "BD-48 the tool's command line reads every form unasked",
+   "expects": "test_the_command_lines_take_the_forms_name",
+   "path": "tools/asn1/cli.py",
+   "old": "    read = earlier_readings(earlier)\n",
+   "new": "    read = earlier_readings(earlier) | {\"X.680 51.8.3\"}\n"
+  },
+  {
+   "label": "BD-49 an archive of files alone of any length opened",
+   "expects": "test_an_archive_of_files_alone_is_read_as_its_entry_says",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    _within(archive)\n    outer, listed = _opened(archive, \"not an archive of files\")\n",
+   "new": "    outer, listed = _opened(archive, \"not an archive of files\")\n"
+  }
+ ]
+}

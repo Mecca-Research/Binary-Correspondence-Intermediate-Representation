@@ -4111,7 +4111,7 @@ class Lowerer:
         syntax of `cls`, or what a constraint writes in place and only its type can read: another
         type, a value or a range, a pattern, or an inner type constraint. `scope` is what the dummies in
         it stand for."""
-        parser, unsure = Parser(raw, f"{label}<actual>"), []
+        parser, unsure = Parser(raw, f"{label}<actual>", earlier=self.node.earlier), []
         try:
             if production == "object-set":
                 out = parser._object_set()
@@ -7558,12 +7558,16 @@ def _named_in(text: str, bindings: dict) -> dict | None:
 
 
 def compile_module(
-    text: str, source: str = "<asn1>", imports: dict[str, Module] | None = None
+    text: str,
+    source: str = "<asn1>",
+    imports: dict[str, Module] | None = None,
+    earlier=frozenset(),
 ) -> LoweredModule:
-    """Parse and lower one ASN.1 module in a single call."""
+    """Parse and lower one ASN.1 module in a single call. `earlier` names the forms of an earlier
+    edition that it may have (`parser.EARLIER`): none, unless the caller says so."""
     from .parser import parse_module
 
-    return lower(parse_module(text, source), imports)
+    return lower(parse_module(text, source, earlier), imports)
 
 
 __all__ = [

@@ -7486,7 +7486,9 @@ class Lowerer : public Obj {
     V<char32_t> cps(m_);
     decode_utf8(reinterpret_cast<const unsigned char *>(text.data()), text.size(), cps);
     Lexer lex(cps, called, m_);
-    return run_.pool.make<Held>(lex.tokens(), called, m_)->p;
+    Parser &made = run_.pool.make<Held>(lex.tokens(), called, m_)->p;
+    made.user_defined_beside = node != nullptr && node->f2;  // a piece of a module is read as the module was
+    return made;
   }
   // `_reparse`: a braced actual read in the production its dummy names (X.683 9.6), an object in braces in the syntax of
   // its class, or what a constraint writes in place and only its type can read: another type, or a REAL's value, range or
@@ -9036,6 +9038,7 @@ void type_inventory(const Lowered *lm, V<S> &lines, Mem *m) {
 struct Mod {
   explicit Mod(Mem *m) : source(m), name(m), key(m), text(m) {}
   S source, name, key, text;
+  bool user_defined_beside = false;  // BCIR_AL_READ_USER_DEFINED_BESIDE
 };
 
 struct RowOut {
@@ -9108,6 +9111,7 @@ class Census {
           Module mod;
         };
         Holder *h = run_.pool.make<Holder>(lex.tokens(), mod->key, m);
+        h->parser.user_defined_beside = mod->user_defined_beside;
         h->mod = h->parser.parse_module();
         if (h->parser.cur().kind != K::End) {
           S msg("unexpected ", m);
@@ -10342,10 +10346,19 @@ bcir_af_status emit(const S &result, bcir_af_status status, char *out, std::size
 extern "C" bcir_af_status bcir_asn1_census(const bcir_asn1_module *modules, size_t count, const char *order,
                                            size_t order_len, unsigned flags, const bcir_host_allocator *allocator,
                                            char *out, size_t cap, size_t *out_len) {
+  return bcir_asn1_census_read(modules, nullptr, count, order, order_len, flags, allocator, out, cap, out_len);
+}
+
+extern "C" bcir_af_status bcir_asn1_census_read(const bcir_asn1_module *modules, const unsigned *reads, size_t count,
+                                                const char *order, size_t order_len, unsigned flags,
+                                                const bcir_host_allocator *allocator, char *out, size_t cap,
+                                                size_t *out_len) {
   if ((!modules && count) || (!order && order_len) || !out_len || (!out && cap)) return BCIR_AF_ERR_ARG;
   if (allocator && !bcir_host_allocator_valid(allocator)) return BCIR_AF_ERR_ARG;
   if (flags & ~(BCIR_AL_INVENTORY | BCIR_AL_ABSENT)) return BCIR_AF_ERR_ARG;
   if (count > BCIR_AL_MAX_MODULES) return BCIR_AF_ERR_SIZE;
+  for (size_t k = 0; reads && k < count; ++k)
+    if (reads[k] & ~BCIR_AL_READ_USER_DEFINED_BESIDE) return BCIR_AF_ERR_ARG;
   for (size_t k = 0; k < count; ++k) {
     const bcir_asn1_module &mod = modules[k];
     if ((!mod.source && mod.source_len) || (!mod.name && mod.name_len) || (!mod.text && mod.text_len))
@@ -10370,6 +10383,7 @@ extern "C" bcir_af_status bcir_asn1_census(const bcir_asn1_module *modules, size
         x->source.assign(mod.source ? mod.source : "", mod.source_len);
         x->name.assign(mod.name ? mod.name : "", mod.name_len);
         x->text.assign(mod.text ? mod.text : "", mod.text_len);
+        x->user_defined_beside = reads != nullptr && (reads[k] & BCIR_AL_READ_USER_DEFINED_BESIDE) != 0;
         x->key = x->source;
         x->key += '/';
         x->key += x->name;

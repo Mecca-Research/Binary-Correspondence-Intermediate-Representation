@@ -28,7 +28,8 @@
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_calls_a_type_what_the_oracle_does",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back",
   "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_encoding_instructions",
-  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_identifies_a_module_as_the_oracle_does"
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_identifies_a_module_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does"
  ],
  "faults": [
   {
@@ -2767,6 +2768,76 @@
    "path": "runtime/cpp/bcir_asn1_parse.hpp",
    "old": "    if (type_seen(name) || name == \"ANY\") return false;",
    "new": "    if (type_seen(name)) return false;"
+  },
+  {
+   "label": "AL234 the earlier form read of a module that is not read so",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "!(user_defined_beside && !holds_read(read) && !leaves_out_general(read)))",
+   "new": "!(!holds_read(read) && !leaves_out_general(read)))"
+  },
+  {
+   "label": "AL235 a contents constraint beside another element read under the name",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "!(user_defined_beside && !holds_read(read) && !leaves_out_general(read)))",
+   "new": "!(user_defined_beside && !leaves_out_general(read)))"
+  },
+  {
+   "label": "AL236 what an EXCEPT leaves out read under the name",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "!(user_defined_beside && !holds_read(read) && !leaves_out_general(read)))",
+   "new": "!(user_defined_beside && !holds_read(read)))"
+  },
+  {
+   "label": "AL237 a kept constraint does not say that it holds one that a model reads",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    n->g = held;\n",
+   "new": "    n->g = false;\n"
+  },
+  {
+   "label": "AL238 an inner constraint's contents constraint is not marked",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (holds_read(inner)) read_ = true;\n",
+   "new": "    if (holds_read(inner)) read_ = false;\n"
+  },
+  {
+   "label": "AL239 a constraint that is read again forgets the form",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    made.user_defined_beside = node != nullptr && node->f2;",
+   "new": "    made.user_defined_beside = false;"
+  },
+  {
+   "label": "AL240 a module's node does not keep how it was read",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  n->f2 = mod.user_defined_beside;",
+   "new": "  n->f2 = false;"
+  },
+  {
+   "label": "AL241 every module of a census is read as its first is",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "(reads[k] & BCIR_AL_READ_USER_DEFINED_BESIDE) != 0;",
+   "new": "(reads[0] & BCIR_AL_READ_USER_DEFINED_BESIDE) != 0;"
+  },
+  {
+   "label": "AL242 a read that is none of them is taken",
+   "expects": "test_the_cpp_contracts_hold",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (reads[k] & ~BCIR_AL_READ_USER_DEFINED_BESIDE) return BCIR_AF_ERR_ARG;",
+   "new": "    if (reads[k] & ~3u) return BCIR_AF_ERR_ARG;"
+  },
+  {
+   "label": "AL243 the census's parser is not told how its module is read",
+   "expects": "test_the_cpp_census_reads_an_earlier_form_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        h->parser.user_defined_beside = mod->user_defined_beside;",
+   "new": "        h->parser.user_defined_beside = false;"
   }
  ]
 }

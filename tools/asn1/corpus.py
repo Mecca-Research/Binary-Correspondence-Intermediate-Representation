@@ -8,14 +8,15 @@
     python3 tools/asn1/corpus.py --report                         # modules per refused construct
     python3 tools/asn1/corpus.py --exam DIR                       # asn1c's own compiler tests (EXAM.json)
 
-`DIR` holds each source as it was fetched, an RFC's text as `<id>.txt` and a 3GPP specification's
-archive as `<id>.zip`. `--fetch` downloads the ones missing, bounded by the pinned length and refused
+`DIR` holds each source as it was fetched, an RFC's text as `<id>.txt`, a specification's archive as
+`<id>.zip`, and the files of a source in parts (ITU-T's, those on ETSI's forge) as `<id>.<n>.asn`, each
+held to its own pin. `--fetch` downloads the ones missing, bounded by the pinned length and refused
 unless the octets are the pinned ones; a connection that fails is tried again, a few times. Nothing
 fetched is executed, and the tool reads it only as text. `--check` re-checks the vendored census every run
 (offline, as the test does) and, given `--sources`, the census of every module together. `--pin`
 is the one step that trusts its input: it records what DIR holds as the new pins, vendors the
-modules of every source whose text carries the IETF Trust's Code Component license (TLP 4.e),
-and leaves the review of that diff to the change that lands it.
+modules of every source whose text carries the IETF Trust's Code Component license (TLP 4.e) under
+the name that its manifest entry gives it, and leaves the review of that diff to the change that lands it.
 
 `--exam` is another question, asked alone: what the front end says of each module set in asn1c's
 `tests/tests-asn1c-compiler`, `DIR`, is what `EXAM.json` has, with the clause for each verdict that is not
@@ -49,25 +50,24 @@ from bcir.frontends.asn1 import exam  # noqa: E402
 #: failure, in seconds: the n-th failure waits n times as long.
 _TIMEOUT, _ATTEMPTS, _PAUSE = 60, 4, 5
 _TLP = re.compile(
-    r"Simplified BSD License\s+text\s+as\s+described\s+in\s+Section\s+4\.e\s+of\s+the\s+Trust\s+Legal\s+Provisions"
+    r"((?:Simplified|Revised) BSD License) text as described in Section 4\.e of the Trust Legal Provisions"
 )
 _YEAR = re.compile(r"Copyright \(c\) (\d{4}) IETF Trust")
 
 
-def _source_octets(directory: str, source: dict) -> bytes:
-    path = os.path.join(directory, C.source_file(source))
-    if not os.path.isfile(path):
-        raise C.CorpusError(
-            f"{source['id']}: no {C.source_file(source)} in {directory} (try --fetch)"
-        )
-    with open(path, "rb") as fh:
-        return fh.read(int(source["bytes"]) + 1)
+def _source_octets(directory: str, source: dict):
+    """`C.read_source`, which says of a file that is not there how to have it."""
+    try:
+        return C.read_source(directory, source)
+    except C.CorpusError as exc:
+        raise C.CorpusError(f"{exc} (try --fetch)") from None
 
 
-def _get(source: dict) -> bytes:
-    """A source's octets, read up to its pinned length plus one, never more. A connection that fails, a
-    server's own error or an answer that is cut short is tried again, `_ATTEMPTS` times in all; what the
-    server says otherwise, and octets that are not the pinned ones, are not."""
+def _get(what: str, source: dict) -> bytes:
+    """The octets of a source or of one of its parts, which `what` names: read up to the pinned length plus
+    one, never more. A connection that fails, a server's own error or an answer that is cut short is tried
+    again, `_ATTEMPTS` times in all; what the server says otherwise, and octets that are not the pinned
+    ones, are not."""
     limit = int(source["bytes"])
     request = urllib.request.Request(source["url"], headers={"User-Agent": "corpus-fetch/1"})
     for attempt in range(1, _ATTEMPTS + 1):
@@ -79,16 +79,16 @@ def _get(source: dict) -> bytes:
             failure = f"fetched {len(data)} octets, not the pinned {limit}"
         except urllib.error.HTTPError as exc:
             if exc.code < 500 and exc.code != 429:
-                raise C.CorpusError(f"{source['id']}: {source['url']}: {exc}") from exc
+                raise C.CorpusError(f"{what}: {source['url']}: {exc}") from exc
             failure = str(exc)
         except (OSError, http.client.HTTPException) as exc:
             failure = f"{type(exc).__name__}: {exc}"
         if attempt == _ATTEMPTS:
-            raise C.CorpusError(f"{source['id']}: {failure}, {_ATTEMPTS} times asked")
+            raise C.CorpusError(f"{what}: {failure}, {_ATTEMPTS} times asked")
         time.sleep(_PAUSE * attempt)
     if len(data) != limit:
-        raise C.CorpusError(f"{source['id']}: fetched over the pinned {limit} octets")
-    C.require_digest(data, source["sha256"], source["id"])
+        raise C.CorpusError(f"{what}: fetched over the pinned {limit} octets")
+    C.require_digest(data, source["sha256"], what)
     return data
 
 
@@ -98,15 +98,18 @@ def fetch(directory: str, manifest: dict) -> list[str]:
     os.makedirs(directory, exist_ok=True)
     fetched = []
     for source in manifest["sources"]:
-        target = os.path.join(directory, C.source_file(source))
-        if os.path.isfile(target):
-            continue
-        data = _get(source)
-        fd, part = tempfile.mkstemp(prefix=f".{source['id']}.", suffix=".part", dir=directory)
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-        os.replace(part, target)
-        fetched.append(source["id"])
+        for k, part in enumerate(C.source_parts(source)):
+            name = C.part_file(source, k)
+            target = os.path.join(directory, name)
+            if os.path.isfile(target):
+                continue
+            data = _get(source["id"] if "parts" not in source else f"{source['id']}: {name}", part)
+            fd, partial = tempfile.mkstemp(prefix=f".{name}.", suffix=".part", dir=directory)
+            with os.fdopen(fd, "wb") as out:
+                out.write(data)
+            os.replace(partial, target)
+            if source["id"] not in fetched:
+                fetched.append(source["id"])
     return fetched
 
 
@@ -125,20 +128,32 @@ def pin(directory: str, root: str) -> dict:
     is vendored only when its text carries the TLP 4.e Code Component license statement."""
     manifest = C.load_manifest(root)
     for source in manifest["sources"]:
-        with open(os.path.join(directory, C.source_file(source)), "rb") as fh:
-            data = fh.read()
-        source["bytes"] = len(data)
-        source["sha256"] = hashlib.sha256(data).hexdigest()
+        held = []
+        for k, part in enumerate(C.source_parts(source)):
+            with open(os.path.join(directory, C.part_file(source, k)), "rb") as fh:
+                held.append(fh.read())
+            part["bytes"] = len(held[-1])
+            part["sha256"] = hashlib.sha256(held[-1]).hexdigest()
+        data = held if "parts" in source else held[0]
+        if source.get("vendored") and "parts" in source:
+            raise C.CorpusError(f"{source['id']}: a source in parts is fetched, and never vendored")
         if source.get("vendored"):
             text = data.decode("utf-8")
-            if not _TLP.search(" ".join(text.split())):
+            stated = _TLP.search(" ".join(text.split()))
+            if not stated:
                 raise C.CorpusError(
                     f"{source['id']}: no TLP 4.e Code Component license statement; not vendorable"
+                )
+            if stated.group(1) != C.source_license(source):
+                raise C.CorpusError(
+                    f"{source['id']}: its text names the {stated.group(1)}, and its entry the "
+                    f"{C.source_license(source)}"
                 )
             source["year"] = int(_YEAR.search(text).group(1))
         header = C.vendored_header(source) if source.get("vendored") else ""
         bodies = {name: header + body for name, body in C.source_modules(source, data)}
         errata = {m["name"]: m["errata"] for m in source.get("modules", ()) if "errata" in m}
+        earlier = {m["name"]: m["earlier"] for m in source.get("modules", ()) if "earlier" in m}
         modules = []
         for name, body in bodies.items():
             entry = {"name": name, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest()}
@@ -146,6 +161,8 @@ def pin(directory: str, root: str) -> dict:
                 entry["file"] = f"{name}.asn1"
             if name in errata:
                 entry["errata"] = errata[name]
+            if name in earlier:
+                entry["earlier"] = earlier[name]
             C.corrected(body, entry, f"{source['id']}/{name}")  # each still finds what it corrects
             modules.append(entry)
         source["modules"] = modules

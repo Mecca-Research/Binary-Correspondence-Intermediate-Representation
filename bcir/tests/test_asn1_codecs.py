@@ -467,7 +467,11 @@ def test_every_protocol_whose_modules_compile_is_held():
     if tool is None:
         return
     sources = C.load_manifest()["sources"]
-    ours = {s["id"] for s in sources if s["url"].startswith("https://www.3gpp.org/")}
+    ours = {
+        s["id"]
+        for s in sources
+        if all(part["url"].startswith("https://www.3gpp.org/") for part in C.source_parts(s))
+    }
     rows = C.load_census()["all"]
     compiled = {key.split("/")[0] for key, row in rows.items() if row["status"] == "compiled"}
     assert set(tool.PROTOCOLS) == ours & compiled

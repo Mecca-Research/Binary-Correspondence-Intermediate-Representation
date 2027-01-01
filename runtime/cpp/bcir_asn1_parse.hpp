@@ -652,6 +652,7 @@ enum class T : std::uint8_t {
   // values: what `parse_value` reads (ast.VALUES), then an item of a braced one
   VInt, VReal, VSpecial, VStr, VBool, VNull, VBits, VOid, VBraced, VRef, VChoice, VOpen, VContaining, VField, VNamed,
   // constraints (X.680 49-51, X.682 9 and 11); a CUnmod is its text `a`, with `f` where it is an inner type constraint
+  // that holds a general constraint and `g` where one of those is a contents or a table constraint;
   // that holds a general constraint (51.8.3)
   CSingle, CRange, CSize, CFrom, CUnion, CInter, CExt, CExcept, CUnmod, CTypeRef, CContents, CUser,
   // an inner type constraint read: the components `xs` it names (`f`: it begins with `...`), and one of them, its name
@@ -1031,6 +1032,7 @@ struct Module {
   V<Node *> imports;
   V<Node *> assignments;
   V<Node *> instructions;  // the items of its JER encoding control section (X.680 54, X.697 11)
+  bool user_defined_beside = false;  // how it was read (`Parser::user_defined_beside`), and no part of what it says
 };
 
 class Parser {
@@ -1063,8 +1065,16 @@ class Parser {
     return expect(K::TypeRef);
   }
 
+  // `USER_DEFINED_BESIDE`: a form that a module of an earlier edition writes and X.680 (02/2021) refuses, an inner type
+  // constraint with a user-defined constraint in it beside other elements (51.8.3). The caller's to set before it reads,
+  // and nobody sets it by default: X.880's module of 1994 is written so. A contents or a table constraint beside other
+  // elements stays refused, since it would be read of values that it does not constrain, and so does any of the three
+  // in what an EXCEPT leaves out: a constraint that no model reads leaves nothing out.
+  bool user_defined_beside = false;
+
   Module parse_module() {
     Module mod(m_);
+    mod.user_defined_beside = user_defined_beside;
     mod.name = module_reference().text;
     definitive_identification(mod);
     expect_word("DEFINITIONS");
@@ -3043,8 +3053,36 @@ class Parser {
   }
   S inner_text() {  // `_inner_text`
     const std::size_t start = i_;
-    if (holds_general(parse_inner_constraint())) general_ = true;
+    const Node *inner = parse_inner_constraint();
+    if (holds_general(inner)) general_ = true;
+    if (holds_read(inner)) read_ = true;
     return raw_span(start, i_);
+  }
+  // `_holds_read`: whether a contents or a table constraint is `c`, or is in an inner type constraint in it: the general
+  // constraints that a model reads (`holds_general` has the user-defined ones too).
+  static bool holds_read(const Node *c) {
+    if (!c) return false;
+    switch (c->t) {
+      case T::CUnion:
+      case T::CInter: return std::any_of(c->xs.begin(), c->xs.end(), holds_read);
+      case T::CExt:
+      case T::CExcept: return holds_read(c->p) || holds_read(c->q);
+      case T::CContents:
+      case T::Table: return true;
+      case T::CUnmod: return c->g;
+      default: return false;
+    }
+  }
+  // `_leaves_out_general`: whether what an EXCEPT in `c` leaves out holds a general constraint (`holds_general`).
+  static bool leaves_out_general(const Node *c) {
+    if (!c) return false;
+    switch (c->t) {
+      case T::CUnion:
+      case T::CInter: return std::any_of(c->xs.begin(), c->xs.end(), leaves_out_general);
+      case T::CExt: return leaves_out_general(c->p) || leaves_out_general(c->q);
+      case T::CExcept: return holds_general(c->q) || leaves_out_general(c->p);
+      default: return false;
+    }
   }
   // `_holds_general`: whether a general constraint is `c`, or is in an inner type constraint in it (X.680 51.8.3).
   static bool holds_general(const Node *c) {
@@ -3112,7 +3150,9 @@ class Parser {
       if (accept_punct(",")) e->q = element_set_spec();
       read = e;
     }
-    if (read->t != T::CUnmod && holds_general(read)) fail_at(kAlone, first);
+    if (read->t != T::CUnmod && holds_general(read) &&
+        !(user_defined_beside && !holds_read(read) && !leaves_out_general(read)))
+      fail_at(kAlone, first);
     return read;
   }
   // `_element_set_spec`: X.680 50.1 `ElementSetSpec ::= Unions | ALL Exclusions`: ALL EXCEPT is a whole set, or one in
@@ -3240,13 +3280,14 @@ class Parser {
   Node *kept(std::size_t start, Read read) {
     i_ = start;
     const Tok &tok = cur();
-    bool general = false;
+    bool general = false, held = false;
     {
       struct Restore {
         ~Restore() { slot = outer; }
         bool &slot, outer;
-      } restore{general_, general_};
+      } restore{general_, general_}, restore_read{read_, read_};
       general_ = false;
+      read_ = false;
       try {
         read();
       } catch (const Syntax &) {
@@ -3256,11 +3297,13 @@ class Parser {
         fail_at(msg, tok);
       }
       general = general_;
+      held = read_;
     }
     hold_kept(start, "a constraint");
     Node *n = node(T::CUnmod);
     n->a = raw_span(start, i_);
     n->f = general;
+    n->g = held;
     return n;
   }
   // `_worded_element`: an element that a word begins (X.680 51.1): a pattern, the property settings of a TIME (51.10), or
@@ -3357,6 +3400,7 @@ class Parser {
   std::size_t beyond_ = 0;  // how many of those are around notation the lowering reads apart from them (`Apart`)
   std::string_view apart_;  // and what that is
   bool general_ = false;    // whether the inner type constraint being read holds a general constraint (`holds_general`)
+  bool read_ = false;       // and whether one that a model reads (`holds_read`)
   bool bootstrap_;
   IsTemplate is_template_ = nullptr;
   void *templates_of_ = nullptr;

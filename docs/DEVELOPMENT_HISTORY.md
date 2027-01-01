@@ -289,6 +289,41 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-1S: ITU-T's and ETSI's modules in the corpus, and one form of an earlier edition read where it is named**
+  (`bcir/frontends/asn1/parser.py`, `lower.py`, `corpus.py`, `spec.py`, `bcir/frontends/threegpp.py`,
+  `tools/asn1/corpus.py`, `tools/asn1/cli.py`, `runtime/cpp/bcir_asn1_parse.hpp`, `bcir_asn1_lower.cpp`;
+  `test_asn1_bodies.py`, `asn1_earlier_rows.py`; `asn1-bodies.json`).
+  - **What it is.** The owner allowed ITU-T's and ETSI's hosts, so the corpus takes what the two bodies publish as
+    files: X.880, Q.773 and Q.775 from ITU-T's file area, TS 101 671 from ETSI's deliveries, and the ITS modules
+    (the Common Data Dictionary, CAM and DENM) from ETSI's forge at pinned commits. The RFCs in force for OCSP's
+    nonce and for CMP came with them at the owner's word (RFC 9654 and RFC 9810; RFC 9811 has no module). A source
+    may be its `parts`, files with a pin each. An archive may hold files and no document. A source says what its
+    files are encoded in where that is not UTF-8, and no file is read by a guess. Nothing of either body is vendored.
+  - **What was in the way.** X.880's module of 1994 writes a user-defined constraint in one side of a union of inner
+    type constraints. X.680 (02/2021) 51.8.3 refuses that, and the front end was right to. MAP's operations, CAP's
+    and the supplementary services' all import that module, so none of them could compile. The owner chose a named
+    reading over a change of the rule: the form is read where the caller names it, by the clause that refuses it,
+    and nowhere else. Under the name a contents or a table constraint beside other elements stays refused, since a
+    model would read it of values that it does not constrain, and so does any of the three in what an EXCEPT leaves
+    out. Both front ends have it, both command lines take the name, and the corpus names it for that one module.
+  - **What it moved.** The census had 247 rows, 185 of them compiled. It has 271, and 215 compiled. Fourteen rows
+    that were refused compile: nine of MAP's, the three of the supplementary services, two of CAP's. Of the 24 new
+    rows 16 compile: the nine of X.880, Q.773 and Q.775, two of TS 101 671, the three ITS modules and the two of
+    RFC 9654.
+  - **What it did not close, and why.** The PKCS rows wait for the X.500 family of 1997, and through PKCS #9 the CMP
+    of RFC 9810 does. That family's closure was fetched from ITU-T and measured, 59 modules with X.411, X.413, X.419,
+    X.420, X.402, X.227, X.228, X.881 and X.882: X.520's `SelectedAttributeTypes` imports X.411's
+    `MTSAbstractService`, and what follows from it ends at `ISO8571-FTAM` of ISO/IEC 8571-4, which ISO sells. None
+    of it is pinned. Lawful Interception waits for `TS101909201`, and CAP for its CS1 and CS2 data types: ETSI
+    prints them in PDFs alone, and the corpus takes no module from the layout of a page.
+  - **A license's later name.** The RFCs since 2021 call a Code Component's terms the Revised BSD License, as the
+    Trust Legal Provisions do. A vendored source's entry names the one that its RFC names, its files carry that
+    name, and pinning refuses an RFC whose own statement names the other.
+  - **Witnesses.** `asn1-bodies.json` has 49 defects and the C++ front end's table ten more (AL234 to AL243), each
+    caught by the test that it names. Eleven rows of five older tables anchored in lines that this slice moved;
+    they are re-anchored and were seen caught again. Both front ends say the same of every row of
+    `asn1_earlier_rows`, as X.680 has it now and under the form's name. The new sources were fetched from their
+    publishers by their pins, and the census of all 271 modules held.
 - **2027-01-01 — Where each ASN.1 encoding rule fits, and fields read where they lie**
   (`bcir/asn1/placement.py`, `bcir/asn1/views.py`, `bcir/asn1/layout.py`, `tools/asn1/placement.py`,
   `tools/asn1/cli.py`; `test_asn1_placement.py`, `test_asn1_placement_record.py`, `test_asn1_views.py`; the record

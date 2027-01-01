@@ -1,6 +1,6 @@
 {
  "schema": "bcir.asn1.corpus.manifest/1",
- "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). The RFCs in chronological order, then 3GPP's specifications by number, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. A module that is no ASN.1 as it is printed, and that the RFC's verified errata correct, quotes them and is read as corrected; an erratum that changes what a module means is not applied. A specification's archive names how its document marks the modules (`marks`) or which files beside it they are (`files`), and what holds a module header and is `left_out`, with the reason; what it misprints is not corrected, and its census row says what stands there. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
+ "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). The RFCs in chronological order, then 3GPP's specifications by number, then what ITU-T and ETSI publish, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. A module that is no ASN.1 as it is printed, and that the RFC's verified errata correct, quotes them and is read as corrected; an erratum that changes what a module means is not applied. A specification's archive names how its document marks the modules (`marks`) or which files beside it they are (`files`), and what holds a module header and is `left_out`, with the reason; what it misprints is not corrected, and its census row says what stands there. ITU-T publishes a Recommendation's modules as files, and ETSI's forge does: such a source is its `parts`, each with a URL and pins of its own. An archive of ETSI's has the files and no document (`document` false). A source whose files are not UTF-8 says what they are (`encoding`). A module that writes a form of an earlier edition of X.680 says which (`earlier`, by the clause of the edition in force that refuses it), and is read with that form and no other; nothing else is read so. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
  "sources": [
   {
    "id": "rfc1155",
@@ -602,6 +602,45 @@
     }
    ],
    "year": 2017
+  },
+  {
+   "id": "rfc9654",
+   "title": "Online Certificate Status Protocol (OCSP) Nonce Extension",
+   "url": "https://www.rfc-editor.org/rfc/rfc9654.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Revised BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 26988,
+   "sha256": "7748863d861043606af3118b7970f1a3d80b2ba8720cf35463ca32d6ffaad792",
+   "modules": [
+    {
+     "name": "OCSP-2024-88",
+     "sha256": "f23ff8cde073c4f67a8be957c5c9fd3348b8630d2347aa2baf0cbcbc26121309",
+     "file": "OCSP-2024-88.asn1"
+    },
+    {
+     "name": "OCSP-2024-08",
+     "sha256": "2365a82f9a8f50d4a9301d079c3874815eeb42d14098c383266b3dafff219087",
+     "file": "OCSP-2024-08.asn1"
+    }
+   ],
+   "year": 2024
+  },
+  {
+   "id": "rfc9810",
+   "title": "Internet X.509 Public Key Infrastructure -- Certificate Management Protocol (CMP)",
+   "url": "https://www.rfc-editor.org/rfc/rfc9810.txt",
+   "license": "IETF Trust Legal Provisions section 4.e: Code Components under the Revised BSD License (LICENSE-IETF.txt); vendored",
+   "vendored": true,
+   "bytes": 281395,
+   "sha256": "d868aef93912b9226cfa6896b31de5f4ee2947494b8d5dfc2afe5e3211b9f1db",
+   "modules": [
+    {
+     "name": "PKIXCMP-2023",
+     "sha256": "8670ef59662d398cd36a6397a87a936e2a81cd97cbb25faed99d6be54b4eba16",
+     "file": "PKIXCMP-2023.asn1"
+    }
+   ],
+   "year": 2025
   },
   {
    "id": "ts24080",
@@ -1691,33 +1730,235 @@
      "sha256": "1331e804b85ff0dbdaa02816cb7be2c695e2ee6ab41a3ca19bd68ac2f3daf565"
     }
    ]
+  },
+  {
+   "id": "x880",
+   "title": "ITU-T X.880 (07/1994) with Technical Corrigendum 1 and Amendment 1: Remote Operations: Concepts, model and notation",
+   "license": "ITU-T Recommendation: published by ITU, which holds its copyright; fetched by its pinned URLs and SHA-256 and never vendored",
+   "vendored": false,
+   "parts": [
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/x/x880/1994-TC1-Amd1/Remote-Operations-Information-Objects.asn",
+     "bytes": 3517,
+     "sha256": "ec126fbbffb6ed7a2a6855f544a90e4b3d88aed9c0a0903cd10fe674be162862"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/x/x880/1994-TC1-Amd1/Remote-Operations-Generic-ROS-PDUs.asn",
+     "bytes": 6030,
+     "sha256": "f4ec143b19bda451d44d92dd6211f8072e992f6d8e419753b63efda06634ceb7"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/x/x880/1994-TC1-Amd1/Remote-Operations-Useful-Definitions.asn",
+     "bytes": 4173,
+     "sha256": "be56459847e4db05b73823779fe68f336d177964b5f3809cac135f333fc486e3"
+    }
+   ],
+   "modules": [
+    {
+     "name": "Remote-Operations-Information-Objects",
+     "sha256": "47dde7bdd84fb46e99944414b5c4297fec0be723153c01278984fc4a55e26712"
+    },
+    {
+     "name": "Remote-Operations-Generic-ROS-PDUs",
+     "sha256": "7ca7f2989bd5120e6e17e05acfa18f2916309030505516ba5f4f9e79530a3cab",
+     "earlier": [
+      "X.680 51.8.3"
+     ]
+    },
+    {
+     "name": "Remote-Operations-Useful-Definitions",
+     "sha256": "0894dec975fe3b1a5350a21705a049bb9ce51ffcc4b30984ac35c79eaf58581d"
+    }
+   ]
+  },
+  {
+   "id": "q773",
+   "title": "ITU-T Q.773 (06/1997): Transaction capabilities formats and encoding",
+   "license": "ITU-T Recommendation: published by ITU, which holds its copyright; fetched by its pinned URLs and SHA-256 and never vendored",
+   "vendored": false,
+   "parts": [
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q773/1997/TCAPMessages.asn",
+     "bytes": 4030,
+     "sha256": "bcaa364fce17792d089a12b7309a9a7f5f007ffa5420ec5336eb6f31539f4478"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q773/1997/DialoguePDUs.asn",
+     "bytes": 2640,
+     "sha256": "7ac5c62a72237a049bf8b46235ab1bad539760139639642a3e448b6668a8f804"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q773/1997/UnidialoguePDUs.asn",
+     "bytes": 770,
+     "sha256": "76eacf06bb4671d14457a4e82d72a0f07e06fa8682b4d4751ed66159bb7bc2c1"
+    }
+   ],
+   "modules": [
+    {
+     "name": "TCAPMessages",
+     "sha256": "4b0d0d162970a990fd415d930df2d1f73a4c7c0245c18b491f2b7ac32dad000e"
+    },
+    {
+     "name": "DialoguePDUs",
+     "sha256": "f66533b72bcd8e4b2d2f383a3c8c4cbe6cf2e9c5babe37f46b2cbdc15d42fb5f"
+    },
+    {
+     "name": "UnidialoguePDUs",
+     "sha256": "5904c150e2f36e510233b35b3345dbda70bd57a1ceb16009c52ec932f2c4551e"
+    }
+   ]
+  },
+  {
+   "id": "q775",
+   "title": "ITU-T Q.775 (06/1997): Guidelines for using transaction capabilities",
+   "license": "ITU-T Recommendation: published by ITU, which holds its copyright; fetched by its pinned URLs and SHA-256 and never vendored",
+   "vendored": false,
+   "parts": [
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q775/1997/TC-Notation-Extensions.asn",
+     "bytes": 3226,
+     "sha256": "605b532e2b1e04897a6e1f80c3f835bc775c603750449a74ae7e383bdc21d5cd"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q775/1997/TCAP-Examples.asn",
+     "bytes": 1707,
+     "sha256": "ff95b65dce05f3a1574221f95a0acdc3080095cdbf89228a47a6c85babdacc90"
+    },
+    {
+     "url": "https://www.itu.int/wftp3/Public/t/fl/itu-t/q/q775/1997/TCAP-Tools.asn",
+     "bytes": 1133,
+     "sha256": "d160a46b65e5ed33ee2380e8b6d497c384361a58f0bbf3ff153adc33376b568c"
+    }
+   ],
+   "modules": [
+    {
+     "name": "TC-Notation-Extensions",
+     "sha256": "247392c9ecdea0d4c4d8efba4e2a5d2384131e4f55add28ca4373212334feba6"
+    },
+    {
+     "name": "TCAP-Examples",
+     "sha256": "580edc95d6137d9d6179dbc5c4a44bec983b5c16015da72d57a487dc611fbc2a"
+    },
+    {
+     "name": "TCAP-Tools",
+     "sha256": "6d8f8374839947d363c8e848e8a58344690b04463325888e308ead0be6718be3"
+    }
+   ]
+  },
+  {
+   "id": "etsi101671",
+   "title": "ETSI TS 101 671 V3.15.1 (2018-06): Lawful Interception (LI); Handover interface for the lawful interception of telecommunications traffic",
+   "url": "https://www.etsi.org/deliver/etsi_ts/101600_101699/101671/03.15.01_60/ts_101671v031501p0.zip",
+   "license": "ETSI deliverable: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "document": false,
+   "files": [
+    "HI1NotificationOperations,ver7.txt",
+    "HI2Operations,ver18.txt",
+    "HI3CircuitDataOperations,ver4.txt",
+    "HIManagementOperations,ver3.txt",
+    "HI3CCLinkData,ver4.txt",
+    "Gprs-HI3-PS,ver3.txt",
+    "TETRA-HI1NotificationOperations,ver0.txt",
+    "TETRA-HI2Operations,ver3.txt",
+    "TETRA-HIManagementOperations,ver0.txt"
+   ],
+   "bytes": 28732,
+   "sha256": "e4ec653a390fea090c3801c2533c62f38c98bb8214ccd314f111e689e70fc1e8",
+   "modules": [
+    {
+     "name": "HI1NotificationOperations",
+     "sha256": "8e7acaa831a900c31189874bb16fc3b5ab861e9f626dbf830e21f0855ebd9195"
+    },
+    {
+     "name": "HI2Operations",
+     "sha256": "21489af76ab16dd79d4ec86f3b50ca1a68f2a482937e0b8bbb41da13f37968ed"
+    },
+    {
+     "name": "HI3CircuitDataOperations",
+     "sha256": "2d2fbdca375860533e005959977ebd75a560aee3eb599bc6892b9229b9614dd7"
+    },
+    {
+     "name": "HIManagementOperations",
+     "sha256": "bac3a60481be79db04dc85a898297d6aac16f0cd268d8a104c6e16c47fdbd243"
+    },
+    {
+     "name": "HI3CCLinkData",
+     "sha256": "abdcd6bfd67bae1f006126ffd6b4c9a39d8f28c366ed4fac99a56ef8fa3afe19"
+    },
+    {
+     "name": "Gprs-HI3-PS",
+     "sha256": "adb2a808db77d3f224982908d658e38c8d8ffb5f6dddbf9c0582c5b72a20f879"
+    },
+    {
+     "name": "TETRA-HI1NotificationOperations",
+     "sha256": "47f84a96ae4cb46355aa9bfaee97d8a7631ef2bab7b83011fd40a845856abb7b"
+    },
+    {
+     "name": "TETRA-HI2Operations",
+     "sha256": "37b0f52004edbddcb1c56eebb07181ae254030645ddc2869261c41adba6e90b7"
+    },
+    {
+     "name": "TETRA-HIManagementOperations",
+     "sha256": "ece8a6108669858cff21c2d78ce1ddd66cbf8eac5e8ff291a412cd92f9fee840"
+    }
+   ],
+   "encoding": "cp1252"
+  },
+  {
+   "id": "etsi-its",
+   "title": "ETSI ITS Release 2: the Common Data Dictionary (TS 102 894-2), CAM (TS 103 900) and DENM (TS 103 831), as ETSI's forge has them",
+   "license": "BSD 3-Clause, Copyright 2019 ETSI (each project's LICENSE); fetched by its pinned commits and SHA-256 and never vendored",
+   "vendored": false,
+   "parts": [
+    {
+     "url": "https://forge.etsi.org/rep/ITS/asn1/cdd_ts102894_2/-/raw/4d5533d3510acd6da47ce95573a856e96cf94c9f/ETSI-ITS-CDD.asn",
+     "bytes": 369531,
+     "sha256": "a15d9e7d1f498e0a382d81b03051c666b20eea31f52ae55c0abd3e49f905a70a"
+    },
+    {
+     "url": "https://forge.etsi.org/rep/ITS/asn1/cam_ts103900/-/raw/649ada78da4572a62db84fb1ef215f7dc1e0cc7c/CAM-PDU-Descriptions.asn",
+     "bytes": 22643,
+     "sha256": "4abce4126042b6f702c1f80ff1dfe9f9cc1248950c9f505d68f8b79dac418800"
+    },
+    {
+     "url": "https://forge.etsi.org/rep/ITS/asn1/denm_ts103831/-/raw/9625be315c8f40ea1ee2c3d9778653ec0cbe202a/DENM-PDU-Descriptions.asn",
+     "bytes": 19606,
+     "sha256": "c0fa1aef4cf89606582e6322064cebc9fcae4a8a702aa6d7ff6c7098b1af716f"
+    }
+   ],
+   "modules": [
+    {
+     "name": "ETSI-ITS-CDD",
+     "sha256": "95b375d0ef36aaeb0c2459a4b47a292424e493d9831ea73638537bc409dc6338"
+    },
+    {
+     "name": "CAM-PDU-Descriptions",
+     "sha256": "a00a9b3ec316976bb375e905954f9a0de2aa87959dc3214040ddd31f9446f85d"
+    },
+    {
+     "name": "DENM-PDU-Description",
+     "sha256": "f00676f85a19bc79012966d9140d39c547b80ce25b9b3b27581e505b65d07631"
+    }
+   ],
+   "encoding": "cp1252"
   }
  ],
  "pending": [
   {
    "id": "itu-x500",
-   "what": "ITU-T's X.500-series modules (X.501 UsefulDefinitions and InformationFramework, X.509 AuthenticationFramework, X.520 SelectedAttributeTypes and UpperBounds), which PKCS #9, #10 and #12 import",
-   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S)"
-  },
-  {
-   "id": "itu-rose-tc",
-   "what": "ITU-T's X.880 (Remote-Operations-Information-Objects), Q.773 (TCAPMessages, DialoguePDUs) and Q.775 (TC-Notation-Extensions), which the operations of MAP (TS 29.002), CAP (TS 29.078) and the supplementary services (TS 24.080) import",
-   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S). With X.880's module at hand every module of TS 29.002 and TS 24.080 compiles where the others that are not are passed over"
+   "what": "ITU-T's X.500-series modules of 1997 (X.501, X.509, X.511, X.518 to X.521, X.525 and X.530), which PKCS #9, #10 and #12 import, and through them the CMP of RFC 4210 and of RFC 9810; RFC 2025's SPKM and RFC 3727's component matching import them too",
+   "why": "ITU-T publishes them as files, under its copyright: by pin, never vendored. They are not pinned, because they do not compile out of what is published. X.520's SelectedAttributeTypes imports X.411's MTSAbstractService, and what that needs in turn runs through X.413, X.419, X.420 and T.415 to ISO8571-FTAM of ISO/IEC 8571-4, which ISO sells and ITU-T's file area does not carry; X.420's PKCS7 besides names a component in a way that the front end refuses by name (X.682 10.10). PKCS #9 also imports PKCS-15, and PKCS #12 PKCS-7, which RSA Laboratories published and no RFC prints as a module"
   },
   {
    "id": "etsi-in-li",
-   "what": "ETSI's CS1-DataTypes (ETS 300 374-1) and CS2-datatypes (EN 301 140-1), which CAP imports; HI2Operations (TS 101 671) and IPAccessPDU (TS 102 232-3), which 3GPP's Lawful Interception modules (TS 33.108, TS 33.128) import; and MobileDomainDefinitions, which TS 29.002 imports and does not print",
-   "why": "ETSI's delivery site has most of them as files beside the documents, whose reproduction ETSI reserves: by pin, never vendored. TS 33.108 needs two more that only a PDF prints (TS101909201 and TS101909202, TS 101 909-20-1 and -20-2), the second with a reference misprinted, LIIdType for LIIDType; with those taken out by hand it compiles whole. CAP's own CAP-datatypes lacks commas, and its templates have dummies that they do not use (X.683 8.6)"
+   "what": "ETSI's CS1-DataTypes (ETS 300 374-1) and CS2-datatypes (EN 301 140-1), which CAP imports; TS101909201 (TS 101 909-20-1), which HI2Operations of TS 101 671 imports, and with it 3GPP's Lawful Interception modules (TS 33.108); IPAccessPDU (TS 102 232-3), which TS 33.128 imports; and MobileDomainDefinitions, which TS 29.002 imports and does not print",
+   "why": "ETSI prints CS1-DataTypes, CS2-datatypes and TS101909201 in PDFs alone, and the corpus takes a module from a file of modules or from a document whose marks are known, never from the layout of a page. IPAccessPDU is a file, in ETSI's archive of TS 102 232-3 and on its forge; it is left out because it imports LI-PS-PDU of TS 102 232-1, which imports TS101909201 and TS 33.108's modules, so that it would stay refused. CAP's own CAP-datatypes prints a hyphen as a dash, and its templates have dummies that they do not use (X.683 8.6)"
   },
   {
    "id": "3gpp-doc",
    "what": "3GPP's RRC of UMTS (TS 25.331)",
    "why": "its archive holds a document in the older binary format (.doc) alone, which the reader of 3GPP's archives refuses"
-  },
-  {
-   "id": "etsi-its",
-   "what": "ETSI ITS messages: ITS-Container (TS 102 894-2), CAM (EN 302 637-2), DENM (EN 302 637-3)",
-   "why": "ETSI's delivery site has them in PDFs alone. As files they are on its forge, which is not reachable from the environment the corpus was built in; license to be reviewed when it is"
   },
   {
    "id": "asn1scc",
