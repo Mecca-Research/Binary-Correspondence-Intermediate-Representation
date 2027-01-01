@@ -368,8 +368,9 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
       `tls-traced.json` has each of those checks as a fault that its test catches.
     - The packet says what is asked of a reviewer, how to run every gate, what the engine has been held to, what
       has not been done, where each requirement is held and tested, and which choices need a reviewer's judgment.
-  - **Known and not fixed.** One check has no test: a second ClientHello that carries `early_data` gets none; the
-    client never writes such a hello. The bound on dummy change_cipher_spec records is against the letter of §5
+  - **Known and not fixed.** One condition that no test missed was no gap: a second ClientHello that carries
+    `early_data` is refused before the line that left it out of early data (TL-60 has the test), and that line's
+    condition is removed since. The bound on dummy change_cipher_spec records is against the letter of §5
     and is declared. No side channel was analysed, no second implementation's test suite was run, and OpenSSL is
     the one live peer: the packet's section 5 has the list.
 

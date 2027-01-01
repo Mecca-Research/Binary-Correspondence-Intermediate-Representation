@@ -2,8 +2,8 @@
 
 Written 2027-01-01 against commit `8f891ed2`. Every line number below is a line of that commit.
 
-What section 7 found was repaired on the same day, and every check but one that section 6 had as HELD BUT UNTESTED
-has a test since then (section 7.4). Sections 6 and 7 say so where it applies: a status that changed names the
+What section 7 found was repaired on the same day, and every check that section 6 had as HELD BUT UNTESTED has a
+test since then; one condition that no test missed decided nothing and is removed (section 7.4). Sections 6 and 7 say so where it applies: a status that changed names the
 state at `8f891ed2` beside the present one. The repairs moved lines of `engine.py`; the numbers stay those of
 `8f891ed2`.
 
@@ -606,9 +606,11 @@ octet behind the structure of an extension, at each place where one is read; the
 what is not known being passed over; the name of a resumption; a record that does not open among
 accepted early data; the server's own random; and the exporter before the handshake is complete.
 
-One check has no test: a second ClientHello that carries `early_data` is not given early data
-(§4.3.10; `E:1802` at `8f891ed2`). The engine's client never writes such a hello, and a test would
-have to make one by hand with a binder over it.
+One of the conditions that were taken out without a test failing was no check of its own: where
+early data are accepted, a second ClientHello was left out (§4.3.10; `E:1802` at `8f891ed2`). A
+second ClientHello that carries `early_data` is refused before that line is reached (§4.2.2;
+TL-60 has its test), so the condition decided nothing. It is removed, and a comment says where the
+rule is held.
 
 A share that is no point of its curve (§4.3.8.2) is refused by the provider and is asked of
 OpenSSL's, so that test runs where pyca/cryptography is installed.

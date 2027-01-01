@@ -1803,7 +1803,8 @@ class Server(Connection):
             self._retry(ch, raw, suite_code, target)
             return
         accept = False
-        if early_offered and chosen is not None and not second:
+        # A second ClientHello offers none: `_hold_retry` has refused one that does (§4.2.2).
+        if early_offered and chosen is not None:
             issued = chosen.issued
             accept = (
                 chosen.index == 0
