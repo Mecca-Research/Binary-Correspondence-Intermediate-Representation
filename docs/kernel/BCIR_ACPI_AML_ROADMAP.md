@@ -119,7 +119,7 @@ table that fails its schema or checksum is refused, logged and measured as refus
 ### 3.1 The interpreter core
 A strict ACPI interpreter in freestanding C, with an oracle twin:
 - **The AML parser** is generated from chapter 20's grammar (ACPI 6.6 §20.2, "AML Grammar
-  Definition") by BCIR-GEN, the grammar compiler in progress on PR #838's branch, with hard bounds on
+  Definition") by BCIR-GEN, the grammar compiler whose first milestone landed with #838, with hard bounds on
   nesting depth, package length (a `PkgLength` lead byte announces 0–3 following bytes, §20.2),
   namespace size and object count. A bound exceeded is a refusal, never a truncation.
 - **The namespace**: devices, methods, named objects, scopes and aliases, with load-time and

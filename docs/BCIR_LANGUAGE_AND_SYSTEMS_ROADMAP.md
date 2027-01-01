@@ -96,14 +96,14 @@ The division of responsibility the pages settle on, kept here because later slic
 |---|---|---|
 | ASN.1 encoding families, X.681–X.683, ECN, R24/R25 | **built** | `bcir/asn1/`; interface roadmap §1 |
 | Real-world grammar corpus (IF-1), front-end refusals closed (IF-2) | **built** (2026-12-04) | interface roadmap §3 |
-| Schema-driven random values (IF-3) | **in progress** | landed on PR #838's branch, not yet on `main` |
-| cgen constructs (IF-4) | **in progress** | IF-4a–g on PR #838's branch |
-| cgen rules (IF-5) | ECN part **built** (2026-12-05); aligned PER, DER/BER and grouped decode **in progress** | `bcir/asn1/cgen_ecn.py` on `main`; IF-5a–c on PR #838's branch (2026-12-12) |
-| Generated codecs in the artifact path (IF-6) | **in progress** | landed on PR #838's branch (2026-12-12), not yet on `main` |
-| Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **in progress** | IF-7a–c on PR #838's branch (2026-12-12) |
-| ABNF ↔ ASN.1 interop levels A0–A4, GSER | **in progress** (design) | PR #838 interface roadmap §3.1 |
-| BCIR-GEN (GIR, BCIR-LEX, GL1–GL16) | **in progress**: GEN-0–GEN-5 and parser rungs landed on PR #838's branch | PR #838 |
-| UDSI representation layers L0–L7, format tiers 0–4, codec-op vocabulary, query pushdown, D-Bus topologies, RPC pipelining, `InterfaceContractV1` cost | **in progress** (design) | PR #838 UDSI roadmap §11 |
+| Schema-driven random values (IF-3) | **built** (with #838) | `bcir/asn1/generate.py`, `bcir/asn1/admit.py`; interface roadmap §3 |
+| cgen constructs (IF-4) | **built** (with #838) | `bcir/asn1/cgen.py`; interface roadmap §3 |
+| cgen rules (IF-5) | **built** (with #838): aligned PER, DER out and BER in, grouped decode, and X.692's codec compiled to C (2027-01-01) | `bcir/asn1/cgen.py`, `cgen_der.py`, `cgen_ecn_codec.py`; the older `cgen_ecn.py` encodes only |
+| Generated codecs in the artifact path (IF-6) | **built** (with #838) | `bcir/asn1/realization.py`; interface roadmap §3 |
+| Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **built** (with #838) | `tools/asn1/cli.py`, `bcir/asn1/layout.py`; interface roadmap §3 |
+| ABNF ↔ ASN.1 interop levels A0–A4, GSER | A1 and GSER **built** (with #838: ABNF-5, ABNF-7); the other levels as designed | interface roadmap §3.1 |
+| BCIR-GEN (GIR, BCIR-LEX, GL1–GL16) | GEN-0–GEN-5 and the parser rungs **built** (with #838); the later rungs proposed | [`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md) |
+| UDSI representation layers L0–L7, format tiers 0–4, codec-op vocabulary, query pushdown, D-Bus topologies, RPC pipelining, `InterfaceContractV1` cost | **designed**, not built | UDSI roadmap §11 |
 | Format coverage matrix | **proposed** | §4.7 (BENCH-1) |
 | e-graph, egg-style extraction under K_BCIR cost | **built** | [`kbcir/egraph.py`](../bcir/kbcir/egraph.py) |
 | Incremental re-planning and re-verification (delta chain) | **built** | [`kernel/BCIR_DELTA_CHAIN.md`](kernel/BCIR_DELTA_CHAIN.md) |
@@ -112,7 +112,7 @@ The division of responsibility the pages settle on, kept here because later slic
 | Program structure in JSON (P0–P6) | **built** | [`BCIR_JSON_PROGRAM_REPRESENTATION.md`](BCIR_JSON_PROGRAM_REPRESENTATION.md) |
 | Program Model, analysis registry, transformation IR, AI transformation loop | **proposed** | §4.2 |
 | Reflection (RFL-L0–L5) | **proposed** | §4.3 |
-| Packet, DNS, hosted UDP/TCP, HTTP/1.1, TLS | **planned** | IF-24, IF-25 |
+| Packet, DNS, hosted UDP/TCP, HTTP/1.1, TLS | **built** (with #838); TLS 1.3 is research-grade | IF-23, IF-24, IF-25 |
 | virtio-net and a native stack | **planned** | driver roadmap §5.6 row 3; interface roadmap §6 |
 | Network layers NL0–NL8, NET-0–NET-17, Wasm guests | **proposed** | §4.4 |
 | HAM planning, context-shard activation, provider-neutral fabric | **built** foundations; physical bindings **planned** | [`kernel/BCIR_HAM_MEMORY_FABRIC.md`](kernel/BCIR_HAM_MEMORY_FABRIC.md) |
@@ -121,7 +121,7 @@ The division of responsibility the pages settle on, kept here because later slic
 | Simulated device (16550 UART) | **built** | U2, UART blueprint |
 | Virtual environment, fault laboratory, record/replay, sandbox profiles | **proposed** | §4.6 |
 | Bounded sandbox for the agent loop's tests | **planned** | AIS-8 |
-| Comparator harness and five workloads | **planned** | IF-8, IF-9; UDSI SI-06 |
+| Comparator harness and five workloads | **built** (with #838) | IF-8, IF-9; `tools/compare/compare.py` |
 | Whole-workload experimental program and Pareto frontier | **proposed** | §4.7 |
 
 ## 4. The programs
@@ -138,10 +138,10 @@ design pages matter to the rest of this document:
 - **Tiers.** Tier 0 is foundational and finishes first: ASN.1, ECN, JSON/JER and ABNF, with a
   complete backend, canonical typed values, generated codecs and grammar bindings. Tier 1 is core
   interop and is already scheduled (CSN.1, XDR, CBOR/CDDL, Protobuf, XML, SDXF, MessagePack). Tiers
-  2–4 follow by workload. PR #838's UDSI §11.3 records the full ladder.
+  2–4 follow by workload. The UDSI roadmap's §11.3 records the full ladder.
 - **A0/A1 first.** Of the ABNF ↔ ASN.1 interop levels, A0 (shared byte buffers, cursor and
   validation utilities) and A1 (ABNF captures bound to ASN.1 abstract values) are marked
-  immediate; A2–A4 come after. PR #838's interface roadmap §3.1 records them.
+  immediate; A2–A4 come after. The interface roadmap's §3.1 records them.
 - **The minimal deployed runtime.** The full toolchain is never a mandatory deployment. A provider
   declares its runtime operations, optional features, memory and hardware needs, transitive
   dependencies and resource ceilings, and a hosted provider (XML, Parquet, RPC) never enters a
@@ -676,8 +676,7 @@ flowchart TD
 **Phases**, relative to the master order:
 1. **Now: the interface phase** is unchanged. IF-4 to IF-6 first; this program has no slice that
    can usefully land before them, except the documents PTS-0 and VENV-0 and the data file BENCH-1.
-   As of 2026-12-12, IF-4 to IF-7 have landed on PR #838's branch; this gate opens when they reach
-   `main`.
+   IF-4 to IF-7 landed with #838, which opens this gate.
 2. **With stage D (IF-11 onward):** PTS-1, RFL-1, RFL-2, VENV-1 and VENV-2 (with NET-3),
    BENCH-2 once IF-8 lands.
 3. **With the foundation phase:** PTS-2 to PTS-5, VENV-3 and VENV-4, FMEM-1, NET-0 to NET-2.
@@ -765,7 +764,7 @@ LLVM lowering covers one elementwise claim, and `bcir-aot` is partial (`docs/BCI
 | Fault simulation | appears twice: NET-3 and the virtual environment | neither exists | one laboratory (VENV-2) serving both |
 | Reflection | inspired by C++26 | no reflection, and no C++26 dependency anywhere | a BCIR-native registry; C++26 is a reference, not a dependency |
 | The ITS "smaller and faster" result | the recent ASN.1 size and performance win | a scoped `ratio` result until IF-8/IF-9 (interface roadmap §4.1) | no general claim made here |
-| Status of BCIR-GEN, IF-3, IF-4, A0–A4, UDSI §11 | described as current | on PR #838's branch, not on `main` | marked **in progress**, not built |
+| Status of BCIR-GEN, IF-3, IF-4, A0–A4, UDSI §11 | described as current | on PR #838's branch, not on `main`, when this was written | §3's ledger has what landed with #838 and what stays a design |
 
 ## 8. Risks
 

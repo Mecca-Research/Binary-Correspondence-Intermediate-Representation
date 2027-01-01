@@ -17,7 +17,7 @@
 > slices with GSER as its ASN.1 bridge (Stage D's IF-12 row and §3.1). By the owner's direction this phase
 > runs **first**, before the foundation phase ([`BCIR_MASTER_ROADMAP.md`](BCIR_MASTER_ROADMAP.md)
 > §3.1) for consumers that require a new codec or transport.
-> **Open points, found on 2026-12-29 and not repaired yet.** RFC 5280, and the RFCs that update or replace what
+> **The open points of 2026-12-29, and what became of each.** RFC 5280, and the RFCs that update or replace what
 > `bcir/pkix`, `bcir/cms` and `bcir/smime` cite, were read against the code.
 >
 > - *Certificates, CMS, mail and HTTP.* Repaired on 2026-12-31 (the development history has each point). Declared and not
