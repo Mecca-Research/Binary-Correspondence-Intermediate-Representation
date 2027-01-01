@@ -1,0 +1,1639 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cpp_asn1_lower:_CXX",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_construct",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_refuses_what_stands_for_more_than_the_bound",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_long_definitions_in_proportion",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_subtypes",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_actuals_that_lead_back",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_reads_a_number_of_at_most_4096_characters"
+ ],
+ "faults": [
+  {
+   "label": "CEX-1 a type of the notation not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    Deep deep(run_.depth);\n    spend(1);\n",
+   "new": "    Deep deep(run_.depth);\n"
+  },
+  {
+   "label": "CEX-2 the parts of a value not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(weight_of(v));\n    S problem = misfit(built, v, m_);\n",
+   "new": "    S problem = misfit(built, v, m_);\n"
+  },
+  {
+   "label": "CEX-3 the constraint of a type not counted again where it is constrained further",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      weigh(before);  // what each is applied to is a type too (X.680 50.8)\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-4 the elements of a constraint not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      weigh(resolved.back());\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-5 what a constraint's values are looked up in not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        spend(bcir::asn1_lower::look_ups(parent, run_.pool) * letters);\n",
+   "new": "        spend(0 * letters);\n"
+  },
+  {
+   "label": "CEX-6 the constraint of a contained subtype not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      weigh(target->constraint);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-7 the components an inner type constraint goes through not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    const V<Flat> &parts = told.flat;\n    spend(static_cast<long long>(parts.size()));\n",
+   "new": "    const V<Flat> &parts = told.flat;\n"
+  },
+  {
+   "label": "CEX-8 the components that COMPONENTS OF includes not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      spend(static_cast<long long>(spliced.size()));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-9 an object identifier value that begins another, or a relative one in another, not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        spend(weight_of(defined));\n        for (const S &a : defined->arcs)",
+   "new": "        for (const S &a : defined->arcs)"
+  },
+  {
+   "label": "CEX-10 the numbers a type names not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(static_cast<long long>(x->l1.size() + x->l2.size()));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-11 the items of an enumeration's additions not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(static_cast<long long>(x->l1.size() + x->l2.size()));\n",
+   "new": "    spend(static_cast<long long>(x->l1.size()));\n"
+  },
+  {
+   "label": "CEX-12 the tags of a type not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return weigh(with_tag(built, p.cls, p.number, explicit_(p.mode, built, p.inner)));\n",
+   "new": "      return with_tag(built, p.cls, p.number, explicit_(p.mode, built, p.inner));\n"
+  },
+  {
+   "label": "CEX-13 the tags of a type that is an actual not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return weigh(with_tag(x->ty, x->tag_cls, x->tag_num, x->tag_explicit));\n",
+   "new": "      return with_tag(x->ty, x->tag_cls, x->tag_num, x->tag_explicit);\n"
+  },
+  {
+   "label": "CEX-14 the objects of a set in a set not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      spend(count_in(held));\n      for (XObject *obj : objects_in(held, m_)) found.set(obj->key, obj);\n",
+   "new": "      for (XObject *obj : objects_in(held, m_)) found.set(obj->key, obj);\n"
+  },
+  {
+   "label": "CEX-15 the identifier fields that objects are held to not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      spend(static_cast<long long>(out->objects.size() * (unique - 1)));\n",
+   "new": "      spend(0 * static_cast<long long>(unique));\n"
+  },
+  {
+   "label": "CEX-16 the first identifier field counted, which every object is looked up by anyway",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      spend(static_cast<long long>(out->objects.size() * (unique - 1)));\n",
+   "new": "      spend(static_cast<long long>(out->objects.size() * unique));\n"
+  },
+  {
+   "label": "CEX-17 the objects that a column begins with not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    bool extensible = held.extensible();\n    spend(count_in(held));\n    out = objects_in(held, m_);\n",
+   "new": "    bool extensible = held.extensible();\n    out = objects_in(held, m_);\n"
+  },
+  {
+   "label": "CEX-18 the objects at a link not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      spend(count);  // before there are so many\n",
+   "new": "      spend(0 * count);  // before there are so many\n"
+  },
+  {
+   "label": "CEX-19 the objects taken from objects not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(count);\n    for (const XObject *from : column.objects) {\n",
+   "new": "    spend(0 * count);\n    for (const XObject *from : column.objects) {\n"
+  },
+  {
+   "label": "CEX-20 the cells of a table not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const V<Filled> &row : filled) asked += static_cast<long long>(row.size());\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-21 what the rows of a table are made from not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const V<Filled> &row : filled) asked += static_cast<long long>(row.size());\n",
+   "new": "    asked = 0;\n    for (const V<Filled> &row : filled) asked += static_cast<long long>(row.size());\n"
+  },
+  {
+   "label": "CEX-22 the fields of an object not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(static_cast<long long>(def->fields.size()));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-23 the components of a value's type not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    spend(static_cast<long long>(comps.size()));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-24 the look-ups of one column's cells in another not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (both_of && !extensible) spend(look_ups(built->table_values) * look_ups(cells));\n",
+   "new": "    if (both_of && !extensible) spend(0 * look_ups(cells));\n"
+  },
+  {
+   "label": "CEX-25 a long number counted as a short one",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return digits > 18 ? static_cast<long long>(digits) : 0;\n",
+   "new": "  return digits > 4096 ? static_cast<long long>(digits) : 0;\n"
+  },
+  {
+   "label": "CEX-26 a number of eighteen digits counted by its digits",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  return digits > 18 ? static_cast<long long>(digits) : 0;\n",
+   "new": "  return digits > 17 ? static_cast<long long>(digits) : 0;\n"
+  },
+  {
+   "label": "CEX-27 the digits of a REAL not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      return 1 + (parts.finite && parts.base == 10 ? digits_of(parts.mantissa) : 0);\n",
+   "new": "      return parts.finite ? 1 : 1;\n"
+  },
+  {
+   "label": "CEX-28 the characters of a string not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case VK::Str: return 1 + static_cast<long long>(cp_count(v->s));\n",
+   "new": "    case VK::Str: return 1;\n"
+  },
+  {
+   "label": "CEX-29 the octets of a string's text counted for its characters",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case VK::Str: return 1 + static_cast<long long>(cp_count(v->s));\n",
+   "new": "    case VK::Str: return 1 + static_cast<long long>(v->s.size());\n"
+  },
+  {
+   "label": "CEX-30 the octets of a string not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case VK::Bytes:\n    case VK::BitStr: return 1 + static_cast<long long>(v->s.size());\n",
+   "new": "    case VK::Bytes: return 1;\n    case VK::BitStr: return 1 + static_cast<long long>(v->s.size());\n"
+  },
+  {
+   "label": "CEX-31 the octets of a bit string not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case VK::Bytes:\n    case VK::BitStr: return 1 + static_cast<long long>(v->s.size());\n",
+   "new": "    case VK::Bytes: return 1 + static_cast<long long>(v->s.size());\n    case VK::BitStr: return 1;\n"
+  },
+  {
+   "label": "CEX-32 the digits of an arc not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const S &arc : v->arcs) weight = weigh_both(weight, 1 + digits_of(arc));\n",
+   "new": "      weight = weigh_both(weight, static_cast<long long>(v->arcs.size()));\n"
+  },
+  {
+   "label": "CEX-33 the members of a value not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const Val *item : v->items) weight = weigh_both(weight, weight_of(item));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-34 the digits of a range's ends not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (end && (end->k == VK::Int || end->k == VK::Real)) weight += weight_of(end) - 1;\n",
+   "new": "        if (end && end->k == VK::Str) ++weight;\n"
+  },
+  {
+   "label": "CEX-35 an element counted as one whatever its value is",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case CK::Single: return weight_of(c->value);\n",
+   "new": "    case CK::Single: return 1;\n"
+  },
+  {
+   "label": "CEX-36 the parts of a union and an intersection not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const Con *one : c->parts) part(one);\n      return weight;\n    case CK::Ext:\n",
+   "new": "      return weight;\n    case CK::Ext:\n"
+  },
+  {
+   "label": "CEX-37 the additions of a constraint not counted",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      part(c->root);\n      part(c->additions);\n      return weight;\n    case CK::Except:\n",
+   "new": "      part(c->root);\n      return weight;\n    case CK::Except:\n"
+  },
+  {
+   "label": "CEX-38 what is excluded not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      part(c->base);\n      part(c->excluded);\n      return weight;\n    case CK::Size:\n",
+   "new": "      part(c->base);\n      return weight;\n    case CK::Size:\n"
+  },
+  {
+   "label": "CEX-39 what is in a SIZE or a FROM not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case CK::Size:\n    case CK::From: part(c->inner); return weight;\n",
+   "new": "    case CK::Size:\n    case CK::From: return weight;\n"
+  },
+  {
+   "label": "CEX-40 the text of what is not modelled not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!c->taken) return 1 + static_cast<long long>(cp_count(c->name));\n",
+   "new": "      if (!c->taken) return 1;\n"
+  },
+  {
+   "label": "CEX-41 the value sets in a column not counted by their parts",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (cell.con) part(cell.con);\n        else weight = weigh_both(weight, weight_of(cell.val));\n",
+   "new": "        if (cell.con) ++weight;\n        else weight = weigh_both(weight, weight_of(cell.val));\n"
+  },
+  {
+   "label": "CEX-42 the values in a column counted as one each",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        else weight = weigh_both(weight, weight_of(cell.val));\n",
+   "new": "        else ++weight;\n"
+  },
+  {
+   "label": "CEX-43 the arcs of an encoding named not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    case CK::Containing: return 1 + static_cast<long long>(c->encoded_by.size());\n",
+   "new": "    case CK::Containing: return 1;\n"
+  },
+  {
+   "label": "CEX-44 the parts of an inner type constraint not counted themselves",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        ++weight;\n        part(one);\n      };\n",
+   "new": "        part(one);\n      };\n"
+  },
+  {
+   "label": "CEX-45 what is in the parts of an inner type constraint not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        ++weight;\n        part(one);\n      };\n",
+   "new": "        if (one) ++weight;\n      };\n"
+  },
+  {
+   "label": "CEX-46 EXPLICIT tags not counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const OwnTag &tag : kind->tags) tags += tag.ex;\n",
+   "new": "      for (const OwnTag &tag : kind->tags) tags += tag.ex && kind->tags.size() > 64;\n"
+  },
+  {
+   "label": "CEX-47 IMPLICIT tags counted, which took the place of others",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      for (const OwnTag &tag : kind->tags) tags += tag.ex;\n",
+   "new": "      tags += static_cast<long long>(kind->tags.size());\n"
+  },
+  {
+   "label": "CEX-48 what waited counted at what was there of it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          spend((held.kind ? tags_of(held.kind, true) : weight_of(held.con, known)) - held.weight);\n",
+   "new": "          spend(held.weight - held.weight);\n"
+  },
+  {
+   "label": "CEX-49 a constraint with an inner type constraint not counted again in the end",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!known.empty()) checked_last(shared_->weighed, Shared::Weighed{held, nullptr, weight, shared_->count});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-50 a tagged reference not counted again in the end",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (held->k == TK::Forward) checked_last(shared_->weighed, Shared::Weighed{nullptr, held, weight, shared_->count});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-51 what has to wait counted, and once more when it is read again",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      count->end(!waits);\n",
+   "new": "      count->end(true);\n"
+  },
+  {
+   "label": "CEX-52 what is only looked at counted as if it were read",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    V<const LNode *> nodes = counted([&] { return expanded(x, label, nullptr); }, true);\n",
+   "new": "    V<const LNode *> nodes = counted([&] { return expanded(x, label, nullptr); });\n"
+  },
+  {
+   "label": "CEX-53 what is only looked at held to no bound",
+   "expects": "test_the_cpp_census_refuses_what_stands_for_more_than_the_bound",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    return count->again ? counted : *size += amount;\n",
+   "new": "    return count->again ? 0 : *size += amount;\n"
+  },
+  {
+   "label": "CEX-54 what a reading adds after it ended not handed on to what it is part of",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    while (count->kept == Kept::Yes && count->part_of) count = count->part_of;\n    if (count->kept == Kept::No) return *size;\n",
+   "new": "    if (count->kept == Kept::No) return *size;\n"
+  },
+  {
+   "label": "CEX-55 what is counted for a reading that was given up kept",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (count->kept == Kept::No) return *size;\n",
+   "new": "    if (count->kept == Kept::No) return *size += amount;\n"
+  },
+  {
+   "label": "CEX-56 what a reading counted not handed on to what it is part of",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (read) part_of->add(one.size, one.amount);\n",
+   "new": "    if (read) *one.size += one.amount;\n"
+  },
+  {
+   "label": "CEX-57 a weight counted again in the end for what was given up",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!held.count->counts()) continue;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-58 what is part of a reading that was given up counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    while (count && count->kept != Kept::No) count = count->part_of;\n    return !count;\n",
+   "new": "    return count->kept != Kept::No;\n"
+  },
+  {
+   "label": "CEX-59 a thing read once counted by nothing of its own",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    Counting now(*this, unit->part_of);\n",
+   "new": "    Counting now(*this, shared_->count);\n"
+  },
+  {
+   "label": "CEX-60 a type of its own put off not a part of what it is put off by",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    first.inside = shared_->inside;\n    first.part_of = shared_->count;\n    try {\n      doing(&first, now);\n",
+   "new": "    first.inside = shared_->inside;\n    try {\n      doing(&first, now);\n"
+  },
+  {
+   "label": "CEX-61 the actuals of an instance counted with what refers to it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    Bindings *stand_for = counted([&] { return bound(t, ref, label); });\n",
+   "new": "    Bindings *stand_for = bound(t, ref, label);\n"
+  },
+  {
+   "label": "CEX-62 an object set written in place counted with what it is for",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      held = read ? *read : counted([&] { return objects_of(x->c1, cls, cls->name, label); });\n",
+   "new": "      held = read ? *read : objects_of(x->c1, cls, cls->name, label);\n"
+  },
+  {
+   "label": "CEX-63 a setting counted with what asks for it first",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          field->cell = owner->counted([&] { return owner->read_as(f, x, type_field(obj, f, where), where); });\n",
+   "new": "          field->cell = owner->read_as(f, x, type_field(obj, f, where), where);\n"
+  },
+  {
+   "label": "CEX-64 a type that is an actual counted with what asks for it first",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    unit->inside = nowhere(instances_made());\n    doing(unit, [&] {\n      unit->type = type(actual->c2, label);\n",
+   "new": "    unit->inside = nowhere(instances_made());\n    unit->part_of = shared_->count;\n    doing(unit, [&] {\n      unit->type = type(actual->c2, label);\n"
+  },
+  {
+   "label": "CEX-65 everything counted for the module that reads it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    const Lowerer *whose = shared_->whose ? shared_->whose : this;\n    if (shared_->count->add",
+   "new": "    const Lowerer *whose = this;\n    if (shared_->count->add"
+  },
+  {
+   "label": "CEX-66 a module at the bound refused",
+   "expects": "test_the_cpp_census_refuses_what_stands_for_more_than_the_bound",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (shared_->count->add(&whose->size, amount) > kMaxExpansion)\n",
+   "new": "    if (shared_->count->add(&whose->size, amount) >= kMaxExpansion)\n"
+  },
+  {
+   "label": "CEX-67 twice the bound",
+   "expects": "test_the_cpp_census_refuses_what_stands_for_more_than_the_bound",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "constexpr long long kMaxExpansion = 1 << 19;",
+   "new": "constexpr long long kMaxExpansion = 1 << 20;"
+  },
+  {
+   "label": "CEX-68 what an object says read for each object",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!field) {\n      field = run_.pool.make<Shared::Field>",
+   "new": "    if (field = nullptr; !field) {\n      field = run_.pool.make<Shared::Field>"
+  },
+  {
+   "label": "CEX-69 the setting of one object taken for another's",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    const S content = cat(m_, {name, \" \", obj->key});\n",
+   "new": "    const S content = cat(m_, {name, \" \", obj->cls->name});\n"
+  },
+  {
+   "label": "CEX-70 a setting that is none left for what says the same",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        shared_->fields.set(content, nullptr);  // it has another setting now, or none\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-71 a table with linked columns made for each use",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (Table **there = shared_->wide.find(key)) return *there;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-72 a table with linked columns kept by its set's columns alone",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    key += held->content(m_);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-73 the runs of an intersection gone through for each of the others",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (to - from == 1) return std::move(sets[from]);\n  const std::size_t half = from + (to - from) / 2;\n",
+   "new": "  if (to - from == 1) return std::move(sets[from]);\n  const std::size_t half = to - 1;\n"
+  },
+  {
+   "label": "CEX-74 a character looked for in each run of an alphabet",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  const auto after = std::upper_bound(a.iv.begin(), a.iv.end(), c, [](char32_t ch, const auto &run) { return ch < run.first; });\n",
+   "new": "  const auto after = std::find_if(a.iv.begin(), a.iv.end(), [&](const auto &run) { return c < run.first; });\n"
+  },
+  {
+   "label": "CEX-75 the last character of a run left out",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  return after != a.iv.begin() && c <= std::prev(after)->second;\n",
+   "new": "  return after != a.iv.begin() && c < std::prev(after)->second;\n"
+  },
+  {
+   "label": "CEX-76 whether a set of strings is told by its characters asked for each character",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::Inter:\n      if (c->told < 0) c->told",
+   "new": "    case CK::Inter:\n      c->told"
+  },
+  {
+   "label": "CEX-77 whether an exclusion is told by its characters asked for each character",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::Except:\n      if (c->told < 0) c->told",
+   "new": "    case CK::Except:\n      c->told"
+  },
+  {
+   "label": "CEX-78 the characters of an element gathered for each character",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      if (!c->letters) c->letters = pool.make<AnyCharacter>(c, pool.mem());\n",
+   "new": "      c->letters = pool.make<AnyCharacter>(c, pool.mem());\n"
+  },
+  {
+   "label": "CEX-79 a character asked of each part of a FROM",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        case CK::Union: waiting.insert(waiting.end(), part->parts.begin(), part->parts.end()); break;\n        case CK::Ext:\n          waiting.push_back(part->root);\n          if (part->additions) waiting.push_back(part->additions);\n          break;\n",
+   "new": "        case CK::Union:\n          others.insert(others.end(), part->parts.begin(), part->parts.end());\n          break;\n        case CK::Ext:\n          waiting.push_back(part->root);\n          if (part->additions) waiting.push_back(part->additions);\n          break;\n"
+  },
+  {
+   "label": "CEX-80 the additions of a FROM having no characters",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "          if (part->additions) waiting.push_back(part->additions);\n          break;\n",
+   "new": "          break;\n"
+  },
+  {
+   "label": "CEX-81 a contained alphabet asked as no element is",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        case CK::From: waiting.push_back(part->inner); break;  // what a contained subtype has\n",
+   "new": "        case CK::From: break;\n"
+  },
+  {
+   "label": "CEX-82 the first character of a string alone",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "          for (std::size_t i = 0; part->value->k == VK::Str && i < part->value->s.size();) {\n",
+   "new": "          for (std::size_t i = 0; part->value->k == VK::Str && i < part->value->s.size() && !i;) {\n"
+  },
+  {
+   "label": "CEX-83 a range of every string without characters",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (!range->lo && !range->hi) {  // every value of the parent type\n      written.iv.push_back({0, 0x10FFFF});\n      return;\n    }\n",
+   "new": "    if (!range->lo && !range->hi) return;\n"
+  },
+  {
+   "label": "CEX-84 the excluded first character of a range taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    const char32_t low = next_cp(range->lo->s, i) + range->lo_open, high",
+   "new": "    const char32_t low = next_cp(range->lo->s, i), high"
+  },
+  {
+   "label": "CEX-85 the excluded last character of a range taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    written.iv.push_back({low, high - range->hi_open});\n",
+   "new": "    written.iv.push_back({low, high});\n"
+  },
+  {
+   "label": "CEX-86 a size of nothing one of a string with a character",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "{ return !s.hi || big_cmp(*s.hi, \"0\") > 0; });\n      }\n      return c->characters;\n",
+   "new": "{ return !s.hi || big_cmp(*s.hi, \"0\") >= 0; });\n      }\n      return c->characters;\n"
+  },
+  {
+   "label": "CEX-87 what is excluded read again for each value",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (c->excludes < 0) {\n    c->excluding",
+   "new": "  if (c->excludes < 2) {\n    c->excluding"
+  },
+  {
+   "label": "CEX-88 what is not evaluated excluded",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  return c->excludes ? c->excluding : nullptr;\n",
+   "new": "  return c->excluding;\n"
+  },
+  {
+   "label": "CEX-89 the additions of what is excluded excluded too",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    c->excluding = without_extension(c->excluded, pool);\n",
+   "new": "    c->excluding = c->excluded;\n"
+  },
+  {
+   "label": "CEX-90 a union gathered for each value",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (!c->any) c->any = pool.make<AnyOf>(c, pool);\n",
+   "new": "  c->any = pool.make<AnyOf>(c, pool);\n"
+  },
+  {
+   "label": "CEX-91 the runs of a union not made one",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        integers_->insert(integers_->end(), one.begin(), one.end());\n      }\n      merge(*integers_, pool.mem());\n",
+   "new": "        integers_->insert(integers_->end(), one.begin(), one.end());\n      }\n"
+  },
+  {
+   "label": "CEX-92 an integer at the end of a run left out",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "(!std::prev(after)->hi || big_cmp(n, *std::prev(after)->hi) <= 0)) return true;\n",
+   "new": "(!std::prev(after)->hi || big_cmp(n, *std::prev(after)->hi) < 0)) return true;\n"
+  },
+  {
+   "label": "CEX-93 a REAL named by itself not found",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        if (v->k == VK::Real) reals_->insert(v->s);\n",
+   "new": "        if (v->k == VK::Real && v->b) reals_->insert(v->s);\n"
+  },
+  {
+   "label": "CEX-94 the ranges of REALs in the order they are written",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      std::sort(all.begin(), all.end(), [](const RealEnds &a, const RealEnds &b) { return real_place_cmp(a.low, b.low) < 0; });\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-95 a range of REALs that another reaches past ended with it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "          if (real_place_cmp(runs_.back().high, run.high) < 0) runs_.back().high = std::move(run.high);\n",
+   "new": "          runs_.back().high = std::move(run.high);\n"
+  },
+  {
+   "label": "CEX-96 a REAL at the end of a range left out",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  return after != runs_.begin() && real_place_cmp(at, std::prev(after)->high) <= 0;\n",
+   "new": "  return after != runs_.begin() && real_place_cmp(at, std::prev(after)->high) < 0;\n"
+  },
+  {
+   "label": "CEX-97 the keys of a union's values made for each value",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (!keys_) {\n      keys_.emplace(m);\n",
+   "new": "    if (!keys_ || !keys_->empty()) {\n      keys_.emplace(m);\n"
+  },
+  {
+   "label": "CEX-98 what a union asks counted without its other parts",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      look_ups += asn1_lower::look_ups(part, pool);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-99 an intersection looked up in once",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      for (const Con *part : c->parts) count += look_ups(part, pool);\n      return count;\n",
+   "new": "      for (const Con *part : c->parts) count = std::max(count, look_ups(part, pool));\n      return count;\n"
+  },
+  {
+   "label": "CEX-100 what is excluded asked without being counted",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      return (c->base ? look_ups(c->base, pool) : 0) + (excluded ? look_ups(excluded, pool) : 0);\n",
+   "new": "      return (c->base ? look_ups(c->base, pool) : 0) + (excluded ? 0 : 0);\n"
+  },
+  {
+   "label": "CEX-101 what is in a SIZE or a FROM looked up in once",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::Size:\n    case CK::From: return look_ups(c->inner, pool);\n",
+   "new": "    case CK::Size:\n    case CK::From: return 1;\n"
+  },
+  {
+   "label": "CEX-102 a union asked part by part",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (part->k == CK::Union) {\n      waiting.insert(waiting.end(), part->parts.begin(), part->parts.end());\n    } else if (part->k == CK::Unmod && part->taken && !part->open_ended) {\n",
+   "new": "    if (part->k == CK::Union) {\n      others.insert(others.end(), part->parts.begin(), part->parts.end());\n    } else if (part->k == CK::Unmod && part->taken && !part->open_ended) {\n"
+  },
+  {
+   "label": "CEX-103 the value sets of a column left out",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "        if (cell.con) waiting.push_back(cell.con);\n        else singles.push_back(cell.val);\n",
+   "new": "        if (!cell.con) singles.push_back(cell.val);\n"
+  },
+  {
+   "label": "CEX-104 an extensible part of a union permits what its root does",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      every = true;  // by `Extensible.permits`; or there may be more objects\n",
+   "new": "      if (part->k == CK::Ext) waiting.push_back(part->root);\n      else every = true;\n"
+  },
+  {
+   "label": "CEX-105 a column that may gain more closed",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      every = true;  // by `Extensible.permits`; or there may be more objects\n",
+   "new": "      every = part->k == CK::Ext;\n"
+  },
+  {
+   "label": "CEX-106 a range of every value one of the integers alone",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      every = every || closed_every(part);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-107 the bases of a REAL's constraint worked out for each constraint on it",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (c->bases < 0) c->bases = static_cast<signed char>(bases_of(c, pool));\n",
+   "new": "  c->bases = static_cast<signed char>(bases_of(c, pool));\n"
+  },
+  {
+   "label": "CEX-108 MIN beside what is excluded the least of the range it is taken from",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  return all.empty() ? hull(held(root, false, pool), pool) : hull(all, pool);\n",
+   "new": "  return hull(held(root, false, pool), pool);\n"
+  },
+  {
+   "label": "CEX-109 MIN and MAX of what is not evaluated taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (!is_modelled(root, pool)) {\n    S msg(where, pool.mem());\n    msg += \": `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of",
+   "new": "  if (!is_modelled(root, pool) && !every(hull(held(root, false, pool), pool))) {\n    S msg(where, pool.mem());\n    msg += \": `MIN<` or `<MAX` leaves out the end of a type this compiler does not know the values of"
+  },
+  {
+   "label": "CEX-110 the least and the greatest value worked out for each end",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (!ends_) {\n      const Span both",
+   "new": "    if (!ends_ || universal_ != 9) {\n      const Span both"
+  },
+  {
+   "label": "CEX-111 the first and the last character worked out for each end",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    if (characters_) return *characters_;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-112 a size below zero taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      auto below = std::find_if(sizes.begin(), sizes.end(), [](const Val *size) { return big_neg(size->s); });\n",
+   "new": "      auto below = std::find_if(sizes.begin(), sizes.end(), [](const Val *size) { return big_neg(size->s) && size->s.size() > 99; });\n"
+  },
+  {
+   "label": "CEX-113 a size of zero below zero",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "      auto below = std::find_if(sizes.begin(), sizes.end(), [](const Val *size) { return big_neg(size->s); });\n",
+   "new": "      auto below = std::find_if(sizes.begin(), sizes.end(), [](const Val *size) { return big_neg(size->s) || size->s == \"0\"; });\n"
+  },
+  {
+   "label": "CEX-114 a size below zero among the additions taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::Ext: return either(c->root, c->additions);\n",
+   "new": "    case CK::Ext: return size_below_zero(c->root, m);\n"
+  },
+  {
+   "label": "CEX-115 a size below zero that is excluded taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::Except: return either(c->base, c->excluded);\n",
+   "new": "    case CK::Except: return size_below_zero(c->base, m);\n"
+  },
+  {
+   "label": "CEX-116 a size below zero in a FROM taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    case CK::From: return size_below_zero(c->inner, m);\n    default: return nullptr;\n",
+   "new": "    default: return nullptr;\n"
+  },
+  {
+   "label": "CEX-117 the last size below zero said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    const S *first = size_below_zero(a, m);\n    return first ? first : size_below_zero(b, m);\n",
+   "new": "    const S *last = size_below_zero(b, m);\n    return last ? last : size_below_zero(a, m);\n"
+  },
+  {
+   "label": "CEX-118 a contained subtype as a SIZE has the sizes below zero",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    return (run.lo && big_neg(*run.lo)) || (run.hi && big_neg(*run.hi));\n",
+   "new": "    return run.lo && run.hi && big_neg(*run.hi) && !big_neg(*run.lo);\n"
+  },
+  {
+   "label": "CEX-119 the greatest end of a contained subtype alone looked at",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    return (run.lo && big_neg(*run.lo)) || (run.hi && big_neg(*run.hi));\n",
+   "new": "    return run.hi && big_neg(*run.hi);\n"
+  },
+  {
+   "label": "CEX-120 what was told of a list told for each copy of its type",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  const Obj *&told() const { return first().told_; }",
+   "new": "  const Obj *&told() const { return told_; }"
+  },
+  {
+   "label": "CEX-121 the key of an instance as long as what it is made of",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "inline S brief(S key, Mem *m) { return key.size() <= 64 ? std::move(key) : sha64(key, m); }\n",
+   "new": "inline S brief(S key, Mem *m) { return m ? std::move(key) : S(m); }\n"
+  },
+  {
+   "label": "CEX-122 a module that lists a name twice asked for it twice",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (std::find(out.begin(), out.end(), module) == out.end()) out.push_back(module);\n",
+   "new": "      out.push_back(module);\n"
+  },
+  {
+   "label": "CEX-123 a module that says what it exports exports everything",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  bool exports(std::string_view name) const { return all_exported_ || exported_.count(name); }\n",
+   "new": "  bool exports(std::string_view name) const { return all_exported_ || !name.empty() || exported_.count(name); }\n"
+  },
+  {
+   "label": "CEX-124 the last of two components of one name",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (item->k == A::ComponentNode) by_name.try_emplace(item->s, item);\n",
+   "new": "      if (item->k == A::ComponentNode) by_name.insert_or_assign(item->s, item);\n"
+  },
+  {
+   "label": "CEX-125 a type told of its parts for each use of it",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  const Obj *&told = t->comps.told();\n  if (!told) {\n",
+   "new": "  const Obj *&told = t->comps.told();\n  {\n"
+  },
+  {
+   "label": "CEX-126 an enumeration told of its numbers for each use of it",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  const Obj *&told = named.told();\n  if (!told) {\n",
+   "new": "  const Obj *&told = named.told();\n  {\n"
+  },
+  {
+   "label": "CEX-127 the tags of an untagged CHOICE gathered for each use",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (!parts.shown) {\n    Tags *shown",
+   "new": "  {\n    Tags *shown"
+  },
+  {
+   "label": "CEX-128 two enumerations compared again for each use",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      mine.alike.insert(&itself);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-129 an addition's number one of the root's",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const NamedNum &item : t->enum_extension) made->added.insert(item.number);\n",
+   "new": "    for (const NamedNum &item : t->enumeration) made->added.insert(item.number);\n"
+  },
+  {
+   "label": "CEX-130 the items of an enumeration compared as they are written",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    std::sort(made->sorted.begin(), made->sorted.end(),\n              [](const NamedNum *a, const NamedNum *b) { return a->name < b->name; });\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-131 a tag two of three members have, told apart",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if ((widest && widest->of->each.count(key)) || !seen.insert(key).second) return false;\n",
+   "new": "      if (widest && widest->of->each.count(key)) return false;\n"
+  },
+  {
+   "label": "CEX-132 the widest member not held to the others",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if ((widest && widest->of->each.count(key)) || !seen.insert(key).second) return false;\n",
+   "new": "      if (!seen.insert(key).second) return false;\n"
+  },
+  {
+   "label": "CEX-133 a member of any tag told apart",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (s->any || (s->unnamed && unnamed)) return false;\n",
+   "new": "    if (s->unnamed && unnamed) return false;\n"
+  },
+  {
+   "label": "CEX-134 two members that a later version may add to told apart",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (s->any || (s->unnamed && unnamed)) return false;\n",
+   "new": "    if (s->any) return false;\n"
+  },
+  {
+   "label": "CEX-135 each member gone through, the widest too",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (s->of && (!widest || s->of->list.size() > widest->of->list.size())) widest = s;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-136 the least of an addition's tags for the greatest",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    greatest = added->of ? added->of->greatest : least;\n",
+   "new": "    greatest = least;\n"
+  },
+  {
+   "label": "CEX-137 the greatest of an addition's tags for the least",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    const Tag *least = added->of ? added->of->least : added->single ? &added->one : nullptr;\n",
+   "new": "    const Tag *least = added->of ? added->of->greatest : added->single ? &added->one : nullptr;\n"
+  },
+  {
+   "label": "CEX-138 a type under a tag held to have distinct tags again",
+   "expects": "test_the_cpp_census_is_the_oracles_over_definitions_that_need_one_another",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    return tagged;\n  }\n",
+   "new": "    if (tagged->k == TK::Choice) check_tags(tagged, run_.pool);\n    return tagged;\n  }\n"
+  },
+  {
+   "label": "CEX-139 a copy with a list of its own",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  b->comps.share(a->comps);\n",
+   "new": "  b->comps.own() = V<Comp *>(a->comps.begin(), a->comps.end(), m);\n"
+  },
+  {
+   "label": "CEX-140 a copy with numbers of its own",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  b->numbers.share(a->numbers);\n",
+   "new": "  for (const NamedNum &n : a->numbers) b->numbers.own().push_back(NamedNum{S(n.name, m), S(n.number, m)});\n"
+  },
+  {
+   "label": "CEX-141 a copy with a column of its own",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  b->table_values.share(a->table_values);\n",
+   "new": "  b->table_values.own() = V<Cell>(a->table_values.begin(), a->table_values.end(), m);\n"
+  },
+  {
+   "label": "CEX-142 a component named twice taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (seen[at]) refuse(cat(m_, {said, \" names \", name, \" twice (X.680 51.8.6)\"}));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-143 components out of their order taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (kind->k == TK::Sequence && at < last)\n        refuse(cat(m_, {said, \" names \", name, \" out of the order",
+   "new": "      if (kind->k == TK::Sequence && at + 1 < last)\n        refuse(cat(m_, {said, \" names \", name, \" out of the order"
+  },
+  {
+   "label": "CEX-144 a table with columns of linked objects made for each that asks for it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    shared_->wide.set(key, wide);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-145 a table with columns of linked objects known by the set alone",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const S &chain : chains) key.append(chain).append(\" \");\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-146 a link that is not set leaves no row",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (!cell) continue;\n      extensible = extensible || (cell->set && cell->set->extensible);\n      FilledRows more(m_);\n",
+   "new": "      if (!cell) return FilledRows(m_);\n      extensible = extensible || (cell->set && cell->set->extensible);\n      FilledRows more(m_);\n"
+  },
+  {
+   "label": "CEX-147 the rows of a linked set that may gain more closed",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      extensible = extensible || (cell->set && cell->set->extensible);\n      FilledRows more(m_);\n",
+   "new": "      FilledRows more(m_);\n"
+  },
+  {
+   "label": "CEX-148 the first field a class names twice not said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (times[f->s] > 1) refuse(",
+   "new": "        if (times[f->s] > 9) refuse("
+  },
+  {
+   "label": "CEX-149 a component given twice in a value taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (given[at->second]) refuse(cat(m_, {label, \": component \", repr_of(named->s, m_), \" is given twice\"}));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-150 components out of their order in a value taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (built->k == TK::Sequence && at->second < last)\n",
+   "new": "      if (built->k == TK::Sequence && at->second + 1 < last)\n"
+  },
+  {
+   "label": "CEX-151 the DEFAULTs in a value held in the order it gives them",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        std::sort(named.begin(), named.end());\n        for (const auto &[at, k] : named)",
+   "new": "        for (const auto &[at, k] : named)"
+  },
+  {
+   "label": "CEX-152 a long part written out for each type that has it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (written.size() <= BCIR_AL_LONG_PART) {\n",
+   "new": "    if (written.size() <= 100000000) {\n"
+  },
+  {
+   "label": "CEX-153 a part of any length said by its digest",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (written.size() <= BCIR_AL_LONG_PART) {\n",
+   "new": "    if (written.empty()) {\n"
+  },
+  {
+   "label": "CEX-154 a part as long as the longest said by its digest",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (written.size() <= BCIR_AL_LONG_PART) {\n",
+   "new": "    if (written.size() < BCIR_AL_LONG_PART) {\n"
+  },
+  {
+   "label": "CEX-155 the text of a long part made for each type that has it",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    parts_.insert_or_assign(whole, std::move(digest));",
+   "new": "    if (whole == nullptr) parts_.insert_or_assign(whole, std::move(digest));"
+  },
+  {
+   "label": "CEX-156 a long part said as often as types have it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    long_.erase(std::unique(long_.begin(), long_.end()), long_.end());\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-157 long parts in the order they are met",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    std::sort(long_.begin(), long_.end());\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-158 a long part said by a digest that nothing in the inventory has",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  for (S &line : inv.take_long()) lines.push_back(std::move(line));\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-159 the size of a module not said",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      out += cat(m, {\"N \", big_of(r->size, m), \"\\n\"});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-160 a module's size what was read of it at first",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    out->size = size;\n",
+   "new": "    out->size = 0;\n"
+  },
+  {
+   "label": "CEX-161 the sources each as often as it has a module",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (!known.has(mod->source)) {\n",
+   "new": "        if (!mod->source.empty()) {\n"
+  },
+  {
+   "label": "CEX-162 what follows the syntax's last group can be any word",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  return false;\n}\nconstexpr std::string_view kFieldKinds",
+   "new": "  return true;\n}\nconstexpr std::string_view kFieldKinds"
+  },
+  {
+   "label": "CEX-163 what comes after a group is the next item alone",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      for (std::size_t j : begin)\n        if (cls.syntax[j] == word) return true;\n    }\n",
+   "new": "      for (std::size_t j : begin)\n        if (cls.syntax[j] == word) return true;\n      return false;\n    }\n"
+  },
+  {
+   "label": "CEX-164 what comes after a group's list not what comes after the group",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  for (; place; place = place->around)\n",
+   "new": "  for (; place; place = nullptr)\n"
+  },
+  {
+   "label": "CEX-165 the group itself among what comes after it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    for (std::size_t k = place->past; k < place->to; k = cls.goes_with[k] + 1) {\n",
+   "new": "    for (std::size_t k = cls.goes_with[place->past - 1]; k < place->to; k = cls.goes_with[k] + 1) {\n"
+  },
+  {
+   "label": "CEX-166 the words that come after a list not those after its groups",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "{ return words_.count(word) || (around_ && around_->has(word)); }\n",
+   "new": "{ return words_.count(word); }\n"
+  },
+  {
+   "label": "CEX-167 the fields that come after a list not those after its groups",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    return found != kNowhere || !around_ ? found : around_->field(kind);\n",
+   "new": "    return found;\n"
+  },
+  {
+   "label": "CEX-168 the last field that can come said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    for (std::size_t k = places.size(); k-- > 0;) before(places[k]);\n",
+   "new": "    for (std::size_t k = 0; k < places.size(); ++k) before(places[k]);\n"
+  },
+  {
+   "label": "CEX-169 what an item that is always there comes before still to come",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      follow.emplace(cls, nullptr, m);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-170 the last group that breaks a rule said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (!problem.empty()) found = std::move(problem);\n",
+   "new": "    if (!problem.empty() && found.empty()) found = std::move(problem);\n"
+  },
+  {
+   "label": "CEX-171 the groups in a group not looked at",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (problem.empty()) problem = ambiguity(cls, k, last, &*follow, m);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-172 the groups in a group looked at before it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    S problem = ambiguous(cls, k, last, begin, *follow, m);\n    if (problem.empty()) problem = ambiguity(cls, k, last, &*follow, m);\n",
+   "new": "    S problem = ambiguity(cls, k, last, &*follow, m);\n    if (problem.empty()) problem = ambiguous(cls, k, last, begin, *follow, m);\n"
+  },
+  {
+   "label": "CEX-173 a group of words alone begins with a field where a group in it does",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  while (words < to && !is_field(syntax[words]) && syntax[words] != \"[\") ++words;\n",
+   "new": "  while (words < to && !is_field(syntax[words])) ++words;\n"
+  },
+  {
+   "label": "CEX-174 a field that the syntax has twice taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (times[cls.goes_with[k]] > 1) return",
+   "new": "    if (times[cls.goes_with[k]] > 2) return"
+  },
+  {
+   "label": "CEX-175 the first of two fields that a syntax leaves out not said",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (!times[k]) return text_of(m, {\"its WITH SYNTAX leaves out \"",
+   "new": "    if (!times[k] && k) return text_of(m, {\"its WITH SYNTAX leaves out \""
+  },
+  {
+   "label": "CEX-176 the braces of a text matched for each that opens",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (braces_.empty()) {\n      braces_.resize(tk_.size());\n",
+   "new": "    {\n      braces_.assign(tk_.size(), Brace{});\n"
+  },
+  {
+   "label": "CEX-177 a brace closed by the first that closes one",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        within.pop_back();\n        if (!within.empty()) braces_[within.back()]",
+   "new": "        if (within.size() > 1) within.erase(within.begin());\n        else within.pop_back();\n        if (!within.empty()) braces_[within.back()]"
+  },
+  {
+   "label": "CEX-178 braces that the text ends in taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (opened.closed == kNowhere) {\n      i_ = tk_.size() - 1;\n      fail(\"unterminated {\");\n    }\n",
+   "new": "    if (opened.closed == kNowhere) {\n      i_ = tk_.size() - 1;\n      return;\n    }\n"
+  },
+  {
+   "label": "CEX-179 a field set twice in an object",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (!made.insert(token.text).second)\n          fail_at(text_of(m_, {token.text, \" is set twice (X.681 11.5)\"}), token);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-180 a word of a syntax read as a setting where it comes after the group",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    return settings && !(word && can_be(cls, &place, *word, m_));",
+   "new": "    return static_cast<void>(place), settings;"
+  },
+  {
+   "label": "CEX-181 a dummy that hides a class still one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    return found != those.names.end() && (found->second >= those.before || !hidden_.count(name));\n",
+   "new": "    return found != those.names.end();\n"
+  },
+  {
+   "label": "CEX-182 the encoding control sections of one reference twice",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (tag || read.count(reference))\n",
+   "new": "      if (tag)\n"
+  },
+  {
+   "label": "CEX-183 two lists of one module's symbols",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (itself || !named.insert(from.text).second)\n",
+   "new": "        if (itself)\n"
+  },
+  {
+   "label": "CEX-184 an external reference to what the list has not",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "      if (those == listed.end() || !those->second.count(symbol.text))\n",
+   "new": "      if (those == listed.end())\n"
+  },
+  {
+   "label": "CEX-185 an enumeration's number that is in the way passed over",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "        if (*taken[at] == next) add_one(next);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-186 one more than a number of nines",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  if (at == 0) digits.insert(digits.begin(), '1');\n",
+   "new": "  if (at == 0) digits[0] = '1';\n"
+  },
+  {
+   "label": "CEX-187 the numbers in the way in the order they are written",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  std::sort(taken.begin(), taken.end(), [](const S *x, const S *y) { return cmp_digits(*x, *y) < 0; });\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-188 a number of more digits below one of fewer",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "  if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-189 a name of any length read",
+   "expects": "test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxName) longer(\"name\", text.size(), kMaxName, line, col);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-190 a name as long as the longest refused",
+   "expects": "test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxName) longer(",
+   "new": "    if (text.size() >= kMaxName) longer("
+  },
+  {
+   "label": "CEX-191 a name of 2048 characters read",
+   "expects": "test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "constexpr std::size_t kMaxName = 1024;",
+   "new": "constexpr std::size_t kMaxName = 2048;"
+  },
+  {
+   "label": "CEX-192 a name's length told at the end of it",
+   "expects": "test_the_cpp_census_reads_a_name_of_at_most_1024_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "longer(\"name\", text.size(), kMaxName, line, col);",
+   "new": "longer(\"name\", text.size(), kMaxName, line_, col_);"
+  },
+  {
+   "label": "CEX-193 what a constraint leaves a value worked out each time it is asked for",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "  if (!at) at = pool.make<Kept<T>>(work());\n",
+   "new": "  at = pool.make<Kept<T>>(work());\n"
+  },
+  {
+   "label": "CEX-194 a class known to have a finite object gone through again by each that leads to it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        if (shared_->finite.has(needed->def->identity)) {\n          needed = nullptr;\n          continue;\n        }\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-195 a class that was gone through not known to have a finite object",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      shared_->finite.add(needing->def->identity);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-196 the class that was asked about named as the one without a finite object",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "refuse(cat(m_, {\"class \", way[*back].needing->name, \" has no finite object: ",
+   "new": "refuse(cat(m_, {\"class \", cls->name, \" has no finite object: "
+  },
+  {
+   "label": "CEX-197 the way to a class without a finite object said to be a part of what leads back to it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          for (std::size_t k = *back + 1; k < way.size(); ++k) fields += cat(m_, {way[k].name, \", \"});\n",
+   "new": "          for (std::size_t k = 1; k < way.size(); ++k) fields += cat(m_, {way[k].name, \", \"});\n"
+  },
+  {
+   "label": "CEX-198 what holds no open type of a class's field gone through again for each field",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (shared_->without_fields.count(at.id()) || !seen.insert(at.id()).second) continue;\n",
+   "new": "      if (!seen.insert(at.id()).second) continue;\n"
+  },
+  {
+   "label": "CEX-199 what holds no open type of a class's field not kept",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    shared_->without_fields.insert(seen.begin(), seen.end());\n    return false;",
+   "new": "    return false;"
+  },
+  {
+   "label": "CEX-200 of the templates on the way to a class's the last alone said to be one",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (const auto &[owner, each] : through) owner->class_templates_.set(each, says);\n",
+   "new": "    if (!through.empty()) through.back().first->class_templates_.set(through.back().second, says);\n"
+  },
+  {
+   "label": "CEX-201 the components of a type gone through for each copy of it",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  } else if (!at.ty->comps.empty()) {\n    out.push_back(Holder{nullptr, nullptr, nullptr, &at.ty->comps.all()});\n",
+   "new": "  } else if (!at.ty->comps.empty()) {\n    for (const Comp *comp : at.ty->comps) out.push_back(Holder{comp->type});\n"
+  },
+  {
+   "label": "CEX-202 what a value's constraint names no part of what a row leads to",
+   "expects": "test_the_cpp_census_is_the_oracles_over_subtypes",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (at.ty && at.ty->constraint) out.push_back(Holder{nullptr, nullptr, nullptr, nullptr, at.ty->constraint});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-203 the table of the relation a value is in no part of what a row leads to",
+   "expects": "test_the_cpp_census_is_the_oracles_over_table_and_contents_constraints",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "  if (at.ty && at.ty->relation && at.ty->relation->table) out.push_back(Holder{nullptr, nullptr, at.ty->relation->table});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-204 what a module's text says of names read off it for each lowerer",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      held = run_.pool.make<Lowerer>(lm->node, lm->imports, run_, shared_, lm->index);\n",
+   "new": "      held = run_.pool.make<Lowerer>(lm->node, lm->imports, run_, shared_);\n"
+  },
+  {
+   "label": "CEX-205 a lowerer of a module lowered already for each way that leads to it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    Lowerer *&held = lowered_for->children_[lm];\n",
+   "new": "    Lowerer *&held = children_[lm];\n"
+  },
+  {
+   "label": "CEX-206 a lowerer of a module lowered already for each name read of it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (!held) {\n      held = run_.pool.make<Lowerer>(lm->node",
+   "new": "    if (lm) {\n      held = run_.pool.make<Lowerer>(lm->node"
+  },
+  {
+   "label": "CEX-207 the types of a module lowered already built again",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      held->types = lm->types;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-208 the module that makes a name sought again for each that asks",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (ModRef *const *known = at->makers.find(name)) {\n        module = *known;\n        break;\n      }\n",
+   "new": "      if (std::find(way.begin(), way.end(), at) != way.end()) {\n        module = nullptr;\n        break;\n      }\n"
+  },
+  {
+   "label": "CEX-209 of the modules a name is passed on by the first alone known to have it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (Index *at : way) at->makers.set(name, module);\n",
+   "new": "    if (!way.empty()) way.front()->makers.set(name, module);\n"
+  },
+  {
+   "label": "CEX-210 a name passed on by a module that does not export it",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      V<std::string_view> from = at->exports(name) ? at->sources(name, m_) : V<std::string_view>(m_);\n",
+   "new": "      V<std::string_view> from = at->sources(name, m_);\n"
+  },
+  {
+   "label": "CEX-211 a name that a module makes and does not export taken from it",
+   "expects": "test_the_cpp_census_finds_an_imported_name_where_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      if (at->exports(name) && at->assigned(name, Kinds::any())) break;\n",
+   "new": "      if (at->assigned(name, Kinds::any())) break;\n"
+  },
+  {
+   "label": "CEX-212 a module of a finished group read on by its own lowerer",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          mr->lowered = *lowered_.find(k);\n          mr->lowered->size = row_of(k)->size = mr->sibling->size;\n",
+   "new": "          row_of(k)->size = mr->sibling->size;\n"
+  },
+  {
+   "label": "CEX-213 a module's size said before the others of its group are read",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          mr->lowered->size = row_of(k)->size = mr->sibling->size;\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-214 MIN in a SIZE that ends before 0 is every number below it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    bool below = !c->lo && (c->lo_open || ends_at_0), above = !c->hi && c->hi_open;\n",
+   "new": "    bool below = !c->lo && (c->lo_open || (ends_at_0 && false)), above = !c->hi && c->hi_open;\n"
+  },
+  {
+   "label": "CEX-215 MIN is 0 before any end that is 0 and left out",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_model.hpp",
+   "old": "    const bool ends_at_0 = at == Place::Size && c->hi && c->hi_open && c->hi->s == \"0\";\n",
+   "new": "    const bool ends_at_0 = c->hi && c->hi_open && c->hi->s == \"0\";\n"
+  },
+  {
+   "label": "CEX-216 an actual that is asked for while it is read, read again",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    held->ty = asked(held->unbuilt, cat(m_, {held->unbuilt->name,",
+   "new": "    if (held->unbuilt->busy) {\n      Unit *again = run_.pool.make<Unit>(held->unbuilt->name, m_);\n      again->read = held->unbuilt->read;\n      held->unbuilt = again;\n    }\n    held->ty = asked(held->unbuilt, cat(m_, {held->unbuilt->name,"
+  },
+  {
+   "label": "CEX-217 what a type that is not built yet is, counted for the constraint that asks",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      counted([&] { return reads_as(x->c1, V<SeenKey>(m_), true, &before); }, true);\n",
+   "new": "      counted([&] { return reads_as(x->c1, V<SeenKey>(m_), true, &before); });\n"
+  },
+  {
+   "label": "CEX-218 and for the tag that asks",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    return counted([&] { return reads_as(definition, std::move(next), body); }, true);\n",
+   "new": "    return counted([&] { return reads_as(definition, std::move(next), body); });\n"
+  },
+  {
+   "label": "CEX-219 the DEFAULT of a component taken over, counted by who takes it too",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    if (x->k == A::PreLowered && x->pk == PK::Value && x->f1) {",
+   "new": "    if (x->k == A::PreLowered && x->pk == PK::Value && !x->val) {"
+  },
+  {
+   "label": "CEX-220 the type that COMPONENTS OF has in place, counted where it is held to its rules",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    counted([&] { return type(x, where); }, true);\n",
+   "new": "    counted([&] { return type(x, where); });\n"
+  },
+  {
+   "label": "CEX-221 the strings of an encoding instruction counted for the module that writes it",
+   "expects": "test_the_cpp_census_counts_what_definitions_stand_for_as_the_oracle_does",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "        true);\n    made->changes = std::move(changes);\n",
+   "new": "        false);\n    made->changes = std::move(changes);\n"
+  },
+  {
+   "label": "CEX-222 what a definition leads to gone along again for each that asks",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          known != ends.end() && led.instances + known->second->instances <= kMaxInstanceDepth) {\n",
+   "new": "          known != ends.end() && led.instances < 0) {\n"
+  },
+  {
+   "label": "CEX-223 what a definition leads to kept for the first on the way alone",
+   "expects": "test_the_cpp_census_reads_long_definitions_in_proportion",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "    for (auto each = passed.rbegin(); each != passed.rend(); ++each) {\n",
+   "new": "    for (auto each = passed.empty() ? passed.rend() : passed.rend() - 1; each != passed.rend(); ++each) {\n"
+  },
+  {
+   "label": "CEX-224 a part of the way that has been gone before not held to the 64 instances",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "          known != ends.end() && led.instances + known->second->instances <= kMaxInstanceDepth) {\n",
+   "new": "          known != ends.end()) {\n"
+  },
+  {
+   "label": "CEX-225 the instances before a definition counted into what it leads to",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "S(named, m_), end.instances - each->instances, end.around};",
+   "new": "S(named, m_), end.instances, end.around};"
+  },
+  {
+   "label": "CEX-226 a definition that was on the way to a selection's type taken for a circle behind it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_parameterized_assignments",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      seen->erase({each->owner, each->held});\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-227 a type by two names told by the first of them",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "Body kept{end.node, end.owner, S(named, m_),",
+   "new": "Body kept{end.node, end.owner, S(end.name, m_),"
+  },
+  {
+   "label": "CEX-228 what a name leads to for a table's column taken for what a selection asks of it",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_lower.cpp",
+   "old": "      const auto &ends = field ? led.owner->field_ends_ : led.owner->ends_;\n",
+   "new": "      const auto &ends = led.owner->field_ends_.contains(led.body) ? led.owner->field_ends_ : led.owner->ends_;\n"
+  },
+  {
+   "label": "CEX-229 a number of any length read",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxNumber) longer(\"number\", text.size(), kMaxNumber, line, col);\n",
+   "new": ""
+  },
+  {
+   "label": "CEX-230 a number as long as the longest refused",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "    if (text.size() > kMaxNumber) longer(",
+   "new": "    if (text.size() >= kMaxNumber) longer("
+  },
+  {
+   "label": "CEX-231 a number of 8192 characters read",
+   "expects": "test_the_cpp_census_reads_a_number_of_at_most_4096_characters",
+   "path": "runtime/cpp/bcir_asn1_parse.hpp",
+   "old": "constexpr std::size_t kMaxNumber = 4096;",
+   "new": "constexpr std::size_t kMaxNumber = 8192;"
+  }
+ ]
+}

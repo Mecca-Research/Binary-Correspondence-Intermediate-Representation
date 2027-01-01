@@ -96,14 +96,14 @@ The division of responsibility the pages settle on, kept here because later slic
 |---|---|---|
 | ASN.1 encoding families, X.681–X.683, ECN, R24/R25 | **built** | `bcir/asn1/`; interface roadmap §1 |
 | Real-world grammar corpus (IF-1), front-end refusals closed (IF-2) | **built** (2026-12-04) | interface roadmap §3 |
-| Schema-driven random values (IF-3) | **in progress** | landed on PR #838's branch, not yet on `main` |
-| cgen constructs (IF-4) | **in progress** | IF-4a–g on PR #838's branch |
-| cgen rules (IF-5) | ECN part **built** (2026-12-05); aligned PER, DER/BER and grouped decode **in progress** | `bcir/asn1/cgen_ecn.py` on `main`; IF-5a–c on PR #838's branch (2026-12-12) |
-| Generated codecs in the artifact path (IF-6) | **in progress** | landed on PR #838's branch (2026-12-12), not yet on `main` |
-| Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **in progress** | IF-7a–c on PR #838's branch (2026-12-12) |
-| ABNF ↔ ASN.1 interop levels A0–A4, GSER | **in progress** (design) | PR #838 interface roadmap §3.1 |
-| BCIR-GEN (GIR, BCIR-LEX, GL1–GL16) | **in progress**: GEN-0–GEN-5 and parser rungs landed on PR #838's branch | PR #838 |
-| UDSI representation layers L0–L7, format tiers 0–4, codec-op vocabulary, query pushdown, D-Bus topologies, RPC pipelining, `InterfaceContractV1` cost | **in progress** (design) | PR #838 UDSI roadmap §11 |
+| Schema-driven random values (IF-3) | **built** (with #838) | `bcir/asn1/generate.py`, `bcir/asn1/admit.py`; interface roadmap §3 |
+| cgen constructs (IF-4) | **built** (with #838) | `bcir/asn1/cgen.py`; interface roadmap §3 |
+| cgen rules (IF-5) | **built** (with #838): aligned PER, DER out and BER in, grouped decode, and X.692's codec compiled to C (2027-01-01) | `bcir/asn1/cgen.py`, `cgen_der.py`, `cgen_ecn_codec.py`; the older `cgen_ecn.py` encodes only |
+| Generated codecs in the artifact path (IF-6) | **built** (with #838) | `bcir/asn1/realization.py`; interface roadmap §3 |
+| Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **built** (with #838) | `tools/asn1/cli.py`, `bcir/asn1/layout.py`; interface roadmap §3 |
+| ABNF ↔ ASN.1 interop levels A0–A4, GSER | A1 and GSER **built** (with #838: ABNF-5, ABNF-7); the other levels as designed | interface roadmap §3.1 |
+| BCIR-GEN (GIR, BCIR-LEX, GL1–GL16) | GEN-0–GEN-5 and the parser rungs **built** (with #838); the later rungs proposed | [`languages/BCIR_GENERATOR_ROADMAP.md`](languages/BCIR_GENERATOR_ROADMAP.md) |
+| UDSI representation layers L0–L7, format tiers 0–4, codec-op vocabulary, query pushdown, D-Bus topologies, RPC pipelining, `InterfaceContractV1` cost | **designed**, not built | UDSI roadmap §11 |
 | Format coverage matrix | **proposed** | §4.7 (BENCH-1) |
 | e-graph, egg-style extraction under K_BCIR cost | **built** | [`kbcir/egraph.py`](../bcir/kbcir/egraph.py) |
 | Incremental re-planning and re-verification (delta chain) | **built** | [`kernel/BCIR_DELTA_CHAIN.md`](kernel/BCIR_DELTA_CHAIN.md) |
@@ -112,7 +112,7 @@ The division of responsibility the pages settle on, kept here because later slic
 | Program structure in JSON (P0–P6) | **built** | [`BCIR_JSON_PROGRAM_REPRESENTATION.md`](BCIR_JSON_PROGRAM_REPRESENTATION.md) |
 | Program Model, analysis registry, transformation IR, AI transformation loop | **proposed** | §4.2 |
 | Reflection (RFL-L0–L5) | **proposed** | §4.3 |
-| Packet, DNS, hosted UDP/TCP, HTTP/1.1, TLS | **planned** | IF-24, IF-25 |
+| Packet, DNS, hosted UDP/TCP, HTTP/1.1, TLS | **built** (with #838); TLS 1.3 is research-grade | IF-23, IF-24, IF-25 |
 | virtio-net and a native stack | **planned** | driver roadmap §5.6 row 3; interface roadmap §6 |
 | Network layers NL0–NL8, NET-0–NET-17, Wasm guests | **proposed** | §4.4 |
 | HAM planning, context-shard activation, provider-neutral fabric | **built** foundations; physical bindings **planned** | [`kernel/BCIR_HAM_MEMORY_FABRIC.md`](kernel/BCIR_HAM_MEMORY_FABRIC.md) |
@@ -121,7 +121,7 @@ The division of responsibility the pages settle on, kept here because later slic
 | Simulated device (16550 UART) | **built** | U2, UART blueprint |
 | Virtual environment, fault laboratory, record/replay, sandbox profiles | **proposed** | §4.6 |
 | Bounded sandbox for the agent loop's tests | **planned** | AIS-8 |
-| Comparator harness and five workloads | **planned** | IF-8, IF-9; UDSI SI-06 |
+| Comparator harness and five workloads | **built** (with #838) | IF-8, IF-9; `tools/compare/compare.py` |
 | Whole-workload experimental program and Pareto frontier | **proposed** | §4.7 |
 
 ## 4. The programs
@@ -138,10 +138,10 @@ design pages matter to the rest of this document:
 - **Tiers.** Tier 0 is foundational and finishes first: ASN.1, ECN, JSON/JER and ABNF, with a
   complete backend, canonical typed values, generated codecs and grammar bindings. Tier 1 is core
   interop and is already scheduled (CSN.1, XDR, CBOR/CDDL, Protobuf, XML, SDXF, MessagePack). Tiers
-  2–4 follow by workload. PR #838's UDSI §11.3 records the full ladder.
+  2–4 follow by workload. The UDSI roadmap's §11.3 records the full ladder.
 - **A0/A1 first.** Of the ABNF ↔ ASN.1 interop levels, A0 (shared byte buffers, cursor and
   validation utilities) and A1 (ABNF captures bound to ASN.1 abstract values) are marked
-  immediate; A2–A4 come after. PR #838's interface roadmap §3.1 records them.
+  immediate; A2–A4 come after. The interface roadmap's §3.1 records them.
 - **The minimal deployed runtime.** The full toolchain is never a mandatory deployment. A provider
   declares its runtime operations, optional features, memory and hardware needs, transitive
   dependencies and resource ceilings, and a hosted provider (XML, Parquet, RPC) never enters a
@@ -676,8 +676,7 @@ flowchart TD
 **Phases**, relative to the master order:
 1. **Now: the interface phase** is unchanged. IF-4 to IF-6 first; this program has no slice that
    can usefully land before them, except the documents PTS-0 and VENV-0 and the data file BENCH-1.
-   As of 2026-12-12, IF-4 to IF-7 have landed on PR #838's branch; this gate opens when they reach
-   `main`.
+   IF-4 to IF-7 landed with #838, which opens this gate.
 2. **With stage D (IF-11 onward):** PTS-1, RFL-1, RFL-2, VENV-1 and VENV-2 (with NET-3),
    BENCH-2 once IF-8 lands.
 3. **With the foundation phase:** PTS-2 to PTS-5, VENV-3 and VENV-4, FMEM-1, NET-0 to NET-2.
@@ -705,6 +704,51 @@ change or reject; nothing in §4 depends on accepting it.
 7. **Treat C alias and lifetime analysis as the largest risk** (PTS-2, PTS-9). Plan it with the
    most margin and gate it against Clang's own analyses.
 
+### 6.1 The phase after the interface phase (the owner's direction, 2026-12-31)
+
+The owner has named the next build phase. It starts after #838 has merged, and it is a phase of experiments:
+each one ends in a measurement or a negative result, and nothing of it is built yet. The ids below are
+proposals, and so is the wording of each test.
+
+**A. Serialization without a parser.** What is stored or sent is the structure itself, and a reader takes what
+it needs from its place.
+
+| Id | The owner's term | What it means here | What there is to stand on | What the experiment has to show |
+|---|---|---|---|---|
+| PLS-1 | Direct structural encoding | An encoding whose fields have fixed places, so that reading is a load and not a decoding | `bcir/asn1/views.py`: fixed COER records and fixed arrays under UPER and COER, held to the decoder; `layout.py`; the placement record ([`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)) | The same for records with parts of varying size, behind a table of offsets: the answers of the decoder, and the cost of the table against a decoding, on both host classes |
+| PLS-2 | Zero-copy serialization | A writer fills the ring or the shard in place and a reader reads it there, with no value between them | The views' setters and `write`; borrowed views of the hand-off plane (G16); BTKS shards | A shard written and read in place keeps its digest; tokens read in a window against the native array |
+| PLS-3 | Canonical identifier resolution | A reference is an identifier that a definition has for good, not a spelling that is looked up each time | `identity.schema_identity` (two schemas are one); one meaning in any order of a module's assignments; digests of canonical octets as addresses | One identifier for one definition, whatever it is called and wherever it stands, across two front ends |
+| PLS-4 | Syntax-agnostic persistence | What is kept is the structure with its schema's identity; each notation is a projection of it | `tool.transcode` over twelve rules; DER as what is kept; canonical JER; the contract registry (IF-11) | Every projection of an artifact leads back to the same canonical octets, for artifacts of the IR as it does for ASN.1 values |
+
+**B. Compilation without a parser in its way.** A front end hands over a structure, and later stages never
+read text again.
+
+| Id | The owner's term | What it means here | What there is to stand on | What the experiment has to show |
+|---|---|---|---|---|
+| PFC-1 | Direct IR ingestion | The IR comes in as its structure, not as text that is parsed once more | The ASN.1 projections of StreamPack and the execution plan; `runtime/c/bcir_asn1_streampack.h`; lookup programs as DER (AIS-2) | The time from a front end's output to a verified plan with and without the text step, and one digest for both ways |
+| PFC-2 | Projectional and structural editing | An edit changes the structure; the text is printed from it | BCIR-GEN's grammars and the printers of the front ends (a printed module parses to itself); the delta chain; incremental re-verification; §4.2's PTS | An edit given as a delta of the structure is verified again without a parse, with the verdict of a full run |
+| PFC-3 | Multi-language front-end unification | C, ASN.1, ABNF, CSN.1, ECN and the schema languages of the peer formats lower to one structure | The front ends of the interface phase; cfront on both rails; the contract registry | Two front ends that describe one interface give one contract, by its identity |
+| PFC-4 | Deterministic verification | A verdict is a function of the structure's canonical octets, and can be replayed | R1–R25 on two rails; selection certificates and `realization.replay`; TMSAO certificates | The same digest gives the same verdict on every host, and a certificate replays it |
+
+**C. What the phase leads to.** Native kernel development (the driver roadmap's native-kernel track), and a
+first native code generator of BCIR's own. The second reopens a recorded decision:
+[`BCIR_NATIVE_OBJECT_GATE.md`](BCIR_NATIVE_OBJECT_GATE.md) defers BCIR-native instruction selection and says
+what would warrant it (G1 to G4) and what ends an experiment (S1 to S4). By the owner's direction the
+experiment is taken, and those criteria judge it:
+
+- the same plan goes through the resident path (C23 or LLVM IR, then clang and llc, which is what BCIR has
+  today) and through the native emitter;
+- what is compared is the time from a plan to runnable code, the size of the code, the time of the code that
+  runs, and parity on the differential net (G4);
+- a comparison counts as the interface phase's measurements do: on both host classes, as a paired ratio whose
+  interval excludes 1;
+- the experiment keeps to a target whose realizations are a finite table (G3), and ends where it needs general
+  register allocation or scheduling (S2).
+
+What BCIR depends on today is stated where it binds: the law rail needs one coherent LLVM and MLIR major, the
+LLVM lowering covers one elementwise claim, and `bcir-aot` is partial (`docs/BCIR_LANGREF.md`,
+`docs/PARITY.md`). The experiments are what shows which of these limits are LLVM's and which are BCIR's own.
+
 ## 7. Where the design pages and the repository disagree
 
 | Point | Design pages | Repository | How this roadmap handles it |
@@ -720,7 +764,7 @@ change or reject; nothing in §4 depends on accepting it.
 | Fault simulation | appears twice: NET-3 and the virtual environment | neither exists | one laboratory (VENV-2) serving both |
 | Reflection | inspired by C++26 | no reflection, and no C++26 dependency anywhere | a BCIR-native registry; C++26 is a reference, not a dependency |
 | The ITS "smaller and faster" result | the recent ASN.1 size and performance win | a scoped `ratio` result until IF-8/IF-9 (interface roadmap §4.1) | no general claim made here |
-| Status of BCIR-GEN, IF-3, IF-4, A0–A4, UDSI §11 | described as current | on PR #838's branch, not on `main` | marked **in progress**, not built |
+| Status of BCIR-GEN, IF-3, IF-4, A0–A4, UDSI §11 | described as current | on PR #838's branch, not on `main`, when this was written | §3's ledger has what landed with #838 and what stays a design |
 
 ## 8. Risks
 
@@ -758,7 +802,7 @@ Public references the design pages build on, cited by name and standard number:
   Equality Saturation", POPL 2021); Alive2 (Lopes et al., PLDI 2021).
 - **Reflection.** WG21 P2996, "Reflection for C++26".
 - **Grammars and protocols.** re2c and the TDFA papers (Laurikari 2000; Trofimovich 2017);
-  RFC 5234, RFC 7405 (ABNF); RFC 2045 (MIME); RFC 8551 (S/MIME 4.0); RFC 9000 (QUIC); RFC 8446
+  RFC 5234, RFC 7405 (ABNF); RFC 2045 (MIME); RFC 8551 (S/MIME 4.0); RFC 9000 (QUIC); RFC 9846
   (TLS 1.3); RFC 9804 (SPKI S-expressions).
 - **Formats.** ITU-T X.680–X.697 (ASN.1 and its encoding rules); X.891 (Fast Infoset); W3C EXI;
   Apache Arrow, Parquet and Avro; FlatBuffers; Cap'n Proto; OGDL.

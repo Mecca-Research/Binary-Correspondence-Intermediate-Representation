@@ -41,3 +41,8 @@ The older sources in MANIFEST.json (SNMP, LDAP, Kerberos, RFC 5280's 1988 PKIX m
 certificates, CMS algorithms, CRMF, CMP, PKCS #9 and #10, TSP) predate those provisions. Their extracted modules' redistribution terms are unclear,
 so they are never vendored: tools/asn1/corpus.py fetches each by its pinned URL and SHA-256 and
 holds every module extracted from it to its own pinned SHA-256.
+
+The 3GPP specifications in MANIFEST.json are not the IETF's: their copyright belongs to 3GPP's
+Organizational Partners, who reserve their reproduction. Nothing of them is vendored either. The
+same tool fetches each specification's archive by its pinned URL and SHA-256 and holds every module
+read out of it to its own pinned SHA-256.

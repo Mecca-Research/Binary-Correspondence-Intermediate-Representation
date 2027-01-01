@@ -15,7 +15,7 @@ or a value the ASN.1 type does not contain was accepted and encoded as one that 
   * §14.3 -- an ENUMERATED item after the `...` is an extension addition with its own
     encoding. The front-end put both halves of the marker in one root list, so such an item
     was encoded with a zero extension bit and a ROOT index: octets meaning a different
-    enumerator.
+    enumerator. §14.3's form is built now: the bit, then the addition's index.
   * §30.5.4 a) -- the natural-code character path checked only that a code fit the bit-field,
     never that it was in the type's repertoire, so an unconstrained VisibleString carried
     control characters and DEL.
@@ -26,8 +26,14 @@ or a value the ASN.1 type does not contain was accepted and encoded as one that 
 
 from __future__ import annotations
 
-from bcir.asn1.codec import NULL, Strictness
+from decimal import Decimal
+from functools import partial
+
+from bcir.asn1 import tool
+from bcir.asn1.admit import violations
+from bcir.asn1.codec import NULL, Oid, RelativeOid, Strictness
 from bcir.asn1.constraints import ValueRange
+from bcir.asn1.gser import encode_gser
 from bcir.asn1.per import (
     BitWriter,
     PerVariant,
@@ -35,11 +41,12 @@ from bcir.asn1.per import (
     decode_per,
     encode_per,
 )
-from bcir.asn1.schema import Choice, Component, Primitive, Sequence
+from bcir.asn1.schema import Choice, Component, Contained, Later, Primitive, Sequence
 from bcir.asn1.tags import Universal
 from bcir.asn1.tlv import encode_tlv
-from bcir.asn1.values import Asn1Error
+from bcir.asn1.values import Asn1Error, BitString
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.asn1_c_codecs import in_octets
 
 _VARIANTS = (PerVariant.UNALIGNED, PerVariant.ALIGNED)
 _BYTE = Primitive(Universal.INTEGER, "INTEGER", constraint=ValueRange(0, 255))
@@ -132,22 +139,33 @@ def test_an_enumeration_extension_item_is_not_a_root_value() -> None:
 
     The front-end flattened both halves of the marker into one list, so `b` in
     `ENUMERATED { a(0), ..., b(1) }` was encoded with a zero extension bit and root index 1 --
-    octets whose abstract meaning is a different enumerator. The two lists are separate now
-    and §14.3's form is not built, so this is a refusal BY NAME rather than a wrong encoding;
-    the decoder already refused the mirror case, so neither direction invents an answer.
+    octets whose abstract meaning is a different enumerator. The two lists are separate, and
+    an addition is the extension bit ONE and its index among the additions as a normally small
+    number (§11.6): `b` is `1 0 000000`, `c(5)` the index 1; a root value keeps the bit ZERO and
+    its root index. An index past this version's additions is one a newer version added, and is
+    read as that, and not as some enumerator; a value in neither list is refused.
     """
-    module = compile_module("M DEFINITIONS ::= BEGIN E ::= ENUMERATED { a(0), ..., b(1) } END")
+    module = compile_module(
+        "M DEFINITIONS ::= BEGIN E ::= ENUMERATED { a(0), z(9), ..., b(10), c(15) } END"
+    )
     kind = module.types["E"]
-    assert kind.enumeration == (("a", 0),), "the root holds only what precedes the marker"
-    assert kind.enum_extension == (("b", 1),)
+    assert kind.enumeration == (("a", 0), ("z", 9)), "the root holds only what precedes the marker"
+    assert kind.enum_extension == (("b", 10), ("c", 15))
     assert kind.enum_extensible is True
 
     for variant in _VARIANTS:
-        assert "extension addition" in _refused(
-            lambda v=variant: encode_per(kind, 1, variant=v),
-            "an extension-addition enumerator encoded as a root value",
+        assert encode_per(kind, 10, variant=variant) == b"\x80"  # 1, then 0 in 7 bits
+        assert encode_per(kind, 15, variant=variant) == b"\x81"  # 1, then 1
+        assert encode_per(kind, 9, variant=variant) == b"\x40"  # 0, then root index 1
+        for value in (0, 9, 10, 15):
+            assert (
+                decode_per(encode_per(kind, value, variant=variant), kind, variant=variant) == value
+            )
+        unknown = Later(f"CANONICAL-PER, {variant.name}", 2)
+        assert decode_per(b"\x82", kind, variant=variant) == unknown
+        assert "not an enumeration value" in _refused(
+            lambda v=variant: encode_per(kind, 3, variant=v), "a value in neither list encoded"
         )
-        assert decode_per(encode_per(kind, 0, variant=variant), kind, variant=variant) == 0
 
     # A non-extensible enumeration keeps every item in the root, and still round-trips.
     plain = compile_module(
@@ -232,3 +250,135 @@ def test_a_recursive_type_encodes_at_depth() -> None:
         for value in values:
             raw = encode_per(kind, value, variant=variant)
             assert decode_per(raw, kind, variant=variant) == value, (variant.value, value)
+
+
+def test_a_value_that_is_none_of_its_type_is_refused_by_name_on_every_rule() -> None:
+    """What stands for a value of a type is one kind of Python value, on every rail: an encoder given another refuses it in
+    its own words, never by an error of Python's, and never as something else. GSER wrote `TRUE` for 5, `NULL` for
+    anything and a set padding bit away; OER and BER took the names of a mapping for the items of a list."""
+    text = (str,)
+    given = {
+        "BOOLEAN": bool, "INTEGER": int, "BIT STRING": BitString, "OCTET STRING": (bytes, bytearray), "NULL": type(NULL),
+        "OBJECT IDENTIFIER": (tuple, list), "RELATIVE-OID": (tuple, list), "REAL": (float, Decimal),
+        "ENUMERATED { a(5), b(6) }": int, "SEQUENCE OF INTEGER": (list, tuple), "SET OF INTEGER": (list, tuple),
+        "SEQUENCE { a INTEGER }": dict, "SET { a INTEGER }": dict, "CHOICE { a INTEGER }": (tuple, dict),
+        "UTF8String": text, "NumericString": text, "PrintableString": text, "IA5String": text, "VisibleString": text,
+        "BMPString": text, "UniversalString": text, "TeletexString": text, "GeneralString": text, "GraphicString": text,
+        "VideotexString": text, "ObjectDescriptor": text, "UTCTime": text, "GeneralizedTime": text, "DATE": text,
+        "TIME-OF-DAY": text, "DATE-TIME": text, "DURATION": text, "OID-IRI": text, "RELATIVE-OID-IRI": text,
+    }  # fmt: skip
+    values = (
+        None, True, 5, -5, 10**30, 1.5, Decimal("1.5"), "x", "5", "261226120000Z", "20261226120000Z", "2026-12-26",
+        "12:00:00", "2026-12-26T12:00:00", "P1D", "/ISO", "a", b"\x05", bytearray(b"\x05"), BitString(b"\x08", 3),
+        BitString(b"\x05", 3), NULL, [], [5], [None], ["a", "b"], (), (1, 2), Oid((1, 2)), RelativeOid((1, 2)), (1, None),
+        ("a", 5), ("a", "b"), {}, {"a": 5}, {"a": 5, "b": 6}, {"a": None}, object(), {5}, Contained(5),
+    )  # fmt: skip
+    rules = {rule: partial(tool.encode, rule=rule) for rule in tool.RULE_NAMES if rule != "ber"}
+    rules["gser"] = encode_gser
+    module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
+    for notation, python in given.items():
+        kind = compile_module(module.format(notation), "<value model>").module.types["T"]
+        # The text rails also take what they write for these: `1.2`, and an item's name.
+        spelled = notation.startswith(("OBJECT ", "REL", "ENUM"))
+        # RFC 3641 is older than the types that X.680 (2008) brought, and has no form for them.
+        newer = notation.startswith(("DATE", "TIME-", "DURATION", "OID-", "RELATIVE-OID-"))
+        for rule, encode in rules.items():
+            own = (python, str) if spelled and rule in ("cxer", "xer", "cjer", "jer") else python
+            taken = []
+            for value in values:
+                try:
+                    encode(kind, value)
+                except Asn1Error:
+                    continue
+                taken.append(value)
+            assert bool(taken) is not (newer and rule == "gser"), (rule, notation, taken)
+            for value in taken:
+                assert isinstance(value, own), (rule, notation, value)
+                assert python is bool or not isinstance(value, bool), (rule, notation, value)
+                assert value != BitString(b"\x05", 3), (rule, notation, "a padding bit is set")
+
+
+def test_a_number_of_thousands_of_digits_is_refused_as_any_other() -> None:
+    """A refusal names the value that it refuses, and Python writes no number of more than 4,300 digits: the text of the
+    refusal failed there, with a ValueError. A peer can send such a number. So each reader, each encoder that it is
+    handed on to, and the checker answer as they do for a number that is shorter."""
+    module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
+    free = {"INTEGER": "INTEGER", "ENUMERATED": "ENUMERATED { a(1), ... }"}
+    kinds = (
+        "ENUMERATED { a(1) }", "ENUMERATED { a(1), ... }", "ENUMERATED { a(1), ..., b(2) }", "INTEGER", "INTEGER (3)",
+        "INTEGER (0..7)", "INTEGER (0..7, ...)", "INTEGER (0..MAX)", "INTEGER (5..MAX)", "INTEGER (MIN..5)",
+        "INTEGER (MIN..5, ...)", "INTEGER (0..18446744073709551615) (3, ...)",
+    )  # fmt: skip
+    types = {
+        text: compile_module(module.format(text), "<numbers>").module.types["T"]
+        for text in (*kinds, *free.values())
+    }
+
+    def told(ask, *of) -> str:
+        try:
+            ask(*of)
+        except Asn1Error as error:
+            assert len(str(error)) < 400, str(error)[:400]
+            return "refused"
+        return "taken"
+
+    def answers(text: str, number: int) -> list:
+        kind, out = types[text], []
+        for rule in ("der", "coer", "boer", "uper", "aper", "buper", "baper"):
+            out.append((rule, "written", told(tool.encode, kind, number, rule)))
+            for writer in (kind, types[free[text.split()[0]]]):
+                try:
+                    octets = tool.encode(writer, number, rule)
+                except Asn1Error:
+                    continue
+                for sent in (octets, bytes([octets[0] ^ 0x80]) + octets[1:]):  # X.691 13.1's bit
+                    out.append((rule, "read", told(tool.decode, kind, sent, rule)))
+        found = [str(violation) for violation in violations(kind, number)]
+        assert not any("could not inspect" in said for said in found), (text, found)
+        return [*out, bool(found)]
+
+    refused = 0
+    for text in kinds:
+        for sign in (1, -1):
+            long, short = answers(text, sign << 16_000), answers(text, sign << 1_200)
+            assert long == short, (text, sign, long, short)
+            refused += sum(answer[-1] == "refused" for answer in long[:-1])
+    assert refused > 150, refused
+
+    # and a number with an octet too many (X.690 8.3.2, X.691 11.7.4, 11.8.2), beside the same one without it
+    for bits in (16_000, 2_400):
+        body = (1 << bits).to_bytes(bits // 8 + 2, "big")
+        for sent, want in ((body, "refused"), (body[1:], "taken")):
+            size = len(sent)
+            field = (0x8000 | size).to_bytes(2, "big") + sent
+            for rule, octets in (
+                ("der", b"\x02\x82" + size.to_bytes(2, "big") + sent),
+                *((rule, field) for rule in ("uper", "aper", "buper", "baper")),
+            ):
+                for text in ("INTEGER", "INTEGER (0..MAX)"):
+                    assert told(tool.decode, types[text], octets, rule) == want, (bits, rule, text)
+
+
+def test_the_index_of_an_addition_is_read_and_shown_whatever_its_length() -> None:
+    """X.691 14.3 and 23.8: an enumerator or an alternative that another version added comes as its index, a normally
+    small number (11.6), which has as many octets as its sender writes. It is sent on as it came, and a refusal and what
+    Python shows of it have it in no more digits than Python writes."""
+    module = "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN\nT ::= {}\nEND"
+    for text, own, contents in (
+        ("ENUMERATED { a, ..., b }", 1, ""),
+        ("CHOICE { a NULL, ..., b NULL }", ("b", NULL), " | 00000001 00000000"),
+    ):
+        kind = compile_module(module.format(text), "<index>").module.types["T"]
+        for rule in ("uper", "buper", "aper", "baper"):
+            aligned = rule.endswith("aper")
+            assert tool.decode(kind, in_octets(f"1 0 000000{contents}", aligned), rule) == own
+            for octets in (1, 8, 9, 127, 128, 1_785, 1_786, 16_000):
+                size = f"{octets:08b}" if octets < 128 else f"{0x8000 | octets:016b}"
+                sent = in_octets(f"1 1 | {size} {'1' * 8 * octets}{contents}", aligned)
+                got = tool.decode(kind, sent, rule)
+                unknown = Later(tool.carrier(rule).name, (1 << 8 * octets) - 1)
+                assert got == ((unknown, b"\0") if contents else unknown), (text, octets, rule)
+                assert tool.encode(kind, got, rule) == sent, (text, octets, rule)
+                assert len(repr(got)) < 2 * octets + 100, (text, octets, rule)
+                said = _refused(partial(tool.encode, kind, got, "der"), f"{text}, {octets}, {rule}")
+                assert "the transfer syntax it came in" in said and len(said) < 300, said[:400]

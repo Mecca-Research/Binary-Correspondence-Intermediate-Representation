@@ -296,6 +296,8 @@ bcir_jer_status index_scan(const uint8_t *data, size_t len, const bcir_jer_limit
       return st;
 
     if (byte == '{' || byte == '[') {
+      if (depth != 0)
+        stack[depth - 1].state = 1;
       depth++;
       if (depth > limits->depth)
         return fail(diag, BCIR_JER_DEPTH_EXCEEDED, pos, depth);
@@ -313,6 +315,9 @@ bcir_jer_status index_scan(const uint8_t *data, size_t len, const bcir_jer_limit
         return fail(diag, BCIR_JER_MALFORMED, pos, 0);
       if (stack[depth - 1].is_object != static_cast<uint8_t>(byte == '}'))
         return fail(diag, BCIR_JER_MALFORMED, pos, 0);
+      st = bcir_jer_level_closed(&stack[depth - 1], stack[depth - 1].state, limits, pos, diag);
+      if (st != BCIR_JER_OK)
+        return st;
       depth--;
       pos++;
       continue;
@@ -335,6 +340,8 @@ bcir_jer_status index_scan(const uint8_t *data, size_t len, const bcir_jer_limit
       pos++;
       continue;
     }
+    if (depth != 0)
+      stack[depth - 1].state = 1;
     if (byte == '"') {
       size_t end = pos;
       st = bcir_jer_scan_string_token(data, len, pos, &cursor, &end);

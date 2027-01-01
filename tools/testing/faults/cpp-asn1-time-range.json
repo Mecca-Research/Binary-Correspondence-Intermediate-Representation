@@ -1,0 +1,53 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cpp_asn1_lower:_CXX",
+  "bcir.tests.test_cpp_asn1_lower:test_the_cpp_census_is_the_oracles_over_each_construct"
+ ],
+ "faults": [
+  {
+   "label": "YC1 a DATE of the proleptic calendar taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "!d.done() || year < kFirstBasicYear || !day_ok(year, month, day))\n",
+   "new": "!d.done() || !day_ok(year, month, day))\n"
+  },
+  {
+   "label": "YC2 a DATE-TIME of the proleptic calendar taken",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "          year < kFirstBasicYear || !day_ok(",
+   "new": "          !day_ok("
+  },
+  {
+   "label": "YC3 1582 a year of the proleptic calendar",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "kFirstBasicYear = 1582;\n",
+   "new": "kFirstBasicYear = 1583;\n"
+  },
+  {
+   "label": "YC4 a GeneralizedTime without a leap second",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "minutes > 59 || seconds > 60 || !within)\n",
+   "new": "minutes > 59 || seconds > 59 || !within)\n"
+  },
+  {
+   "label": "YC5 a second after a leap second",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "minutes > 59 || seconds > 60 || !within)\n",
+   "new": "minutes > 59 || seconds > 61 || !within)\n"
+  },
+  {
+   "label": "YC6 a UTCTime with a leap second",
+   "expects": "test_the_cpp_census_is_the_oracles_over_each_construct",
+   "path": "runtime/cpp/bcir_asn1_values.hpp",
+   "old": "minutes > 59 || seconds > 59 || !within)\n",
+   "new": "minutes > 59 || seconds > 60 || !within)\n"
+  }
+ ]
+}

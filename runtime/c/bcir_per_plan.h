@@ -59,12 +59,16 @@ typedef enum bcir_per_bounds {
 
 typedef struct bcir_per_field {
   bcir_per_kind kind;
-  bcir_per_bounds bounds;
-  int64_t lb;             /* SEMI and CONSTRAINED; for VAR_OCTETS, the SIZE lower bound
-                           * (read only while the upper bound in `fixed_len` is below 64K) */
-  int64_t ub;             /* CONSTRAINED only */
-  uint32_t fixed_len;     /* BCIR_PER_K_FIXED_OCTETS: octets. VAR_OCTETS: SIZE upper bound,
-                           * or 0 for an unbounded length determinant. */
+  bcir_per_bounds bounds; /* INTEGER: 13.2's shape. VAR_OCTETS: BCIR_PER_B_CONSTRAINED when
+                           * `ub` carries the SIZE's upper bound, anything else when it has
+                           * none past `fixed_len` */
+  int64_t lb;             /* SEMI and CONSTRAINED; for VAR_OCTETS, the SIZE lower bound, held
+                           * on every length form (11.9.3.3 offsets the constrained one by it) */
+  int64_t ub;             /* CONSTRAINED; for VAR_OCTETS, the SIZE's own upper bound, held on
+                           * every length form -- 11.9's range forgets one at or past 64K */
+  uint32_t fixed_len;     /* BCIR_PER_K_FIXED_OCTETS: octets. VAR_OCTETS: the SIZE upper bound
+                           * when below 64K (11.9.3.3's constrained length), or 0 for the
+                           * unconstrained length determinant. */
   uint8_t optional;       /* participates in 18.2's preamble */
 } bcir_per_field;
 

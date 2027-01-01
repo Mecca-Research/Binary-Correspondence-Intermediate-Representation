@@ -141,6 +141,14 @@ bcir_asn1_status bcir_asn1_validate(const uint8_t *BCIR_ASN1_RESTRICT data, size
 bcir_asn1_status bcir_asn1_validate_der(const uint8_t *BCIR_ASN1_RESTRICT data,
                                         size_t len, unsigned max_depth);
 
+/* As bcir_asn1_validate_der, for an encoding a schema governs -- the contents of an open type
+ * a schema-directed decoder carries. A universal SET there may close a SET, whose components
+ * ascend by tag (10.3), as well as a SET OF (11.6): an order that is neither is refused, and
+ * the decoder that knows which holds it to its own rule. Python's twin is
+ * der.der_violations(tlv, schema=True). */
+bcir_asn1_status bcir_asn1_validate_der_typed(const uint8_t *BCIR_ASN1_RESTRICT data,
+                                              size_t len, unsigned max_depth);
+
 /* The clause 10/11 restrictions visible in ONE encoding, without walking its
  * children. Exposed so a caller that already has a tlv can check it in place. */
 bcir_asn1_status bcir_asn1_check_der_node(const bcir_asn1_tlv *tlv);

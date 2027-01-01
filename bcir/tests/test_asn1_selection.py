@@ -30,42 +30,11 @@ from bcir.asn1.selection import (
 )
 from bcir.asn1.tags import Universal
 from bcir.frontends.asn1.lower import compile_module
-
-_A1_MODULE = """
-AnnexA1 DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name, title [0] VisibleString, number EmployeeNumber,
-      dateOfHire [1] Date, nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE OF ChildInformation DEFAULT {} }
-  ChildInformation ::= SET { name Name, dateOfBirth [0] Date }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName VisibleString, initial VisibleString, familyName VisibleString }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString
-END
-"""
-
-_PERSONNEL_RECORD = {
-    "name": {"givenName": "John", "initial": "P", "familyName": "Smith"},
-    "title": "Director",
-    "number": 51,
-    "dateOfHire": "19710917",
-    "nameOfSpouse": {"givenName": "Mary", "initial": "T", "familyName": "Smith"},
-    "children": [
-        {
-            "name": {"givenName": "Ralph", "initial": "T", "familyName": "Smith"},
-            "dateOfBirth": "19571111",
-        },
-        {
-            "name": {"givenName": "Susan", "initial": "B", "familyName": "Jones"},
-            "dateOfBirth": "19590717",
-        },
-    ],
-}
+from bcir.tests.asn1_loan import LENT, MODULE, TIGHT
 
 
-def _annex_a1():
-    return compile_module(_A1_MODULE, "<annex>").module.types["PersonnelRecord"]
+def _loan(module: str = MODULE):
+    return compile_module(module, "<loan>").module.types["Loan"]
 
 
 def _sizes(kind, value) -> dict[str, int | None]:
@@ -96,37 +65,33 @@ def test_the_five_selectable_candidates_are_the_ones_section_6_names():
             assert candidate.oid is not None, candidate.name
 
 
-def test_every_candidate_round_trips_the_annex_a_record():
+def test_every_candidate_round_trips_a_whole_record():
     """Legality is a round trip, not "the encoder did not raise" — see `measure_one`."""
-    kind = _annex_a1()
-    for measurement in measure(kind, _PERSONNEL_RECORD, repeats=1):
+    kind = _loan()
+    for measurement in measure(kind, LENT, repeats=1):
         assert measurement.legal, f"{measurement.candidate}: {measurement.refusal}"
         assert measurement.octets is not None and measurement.octets > 0
 
 
-def test_the_wire_sizes_of_the_annex_a_record():
-    """Exact, and cross-checked against each standard's own Annex A where it states one.
-
-    X.693 A.3 states 653 octets for BASIC-XER and, in the same sentence, 84 for UNALIGNED
-    PER, 94 for ALIGNED PER and "a minimum of 136" for BER with the definite length form.
-    Three of those four are candidates here and all three match, which is a stronger check
-    than any of them alone: four independent encoders agreeing with one annex's arithmetic.
-    """
-    sizes = _sizes(_annex_a1(), _PERSONNEL_RECORD)
-    assert sizes["DER"] == 136  # X.693 A.3, and X.690 Annex A
-    assert sizes["CANONICAL-PER-UNALIGNED"] == 84  # X.691 A.1.4
-    assert sizes["CANONICAL-PER-ALIGNED"] == 94  # X.691 A.1.3
-    assert sizes["COER"] == 95
-    assert sizes["JER-BCIR-CANONICAL"] == 385
-    # The spread is what makes selection worth doing at all: 4.6x between the smallest and
+def test_the_wire_sizes_of_a_whole_record():
+    """Exact: the octets themselves are in `test_asn1_per` and `test_asn1_oer`, where they are what
+    other implementations write, and in `asn1_x697_rows`. DER's length is counted by hand: thirty
+    encodings, each with one octet for its tag and one for its length, and sixty octets of values."""
+    sizes = _sizes(_loan(), LENT)
+    assert sizes["DER"] == 120
+    assert sizes["CANONICAL-PER-UNALIGNED"] == 71
+    assert sizes["CANONICAL-PER-ALIGNED"] == 79
+    assert sizes["COER"] == 80
+    assert sizes["JER-BCIR-CANONICAL"] == 318
+    # The spread is what makes selection worth doing at all: 4.5x between the smallest and
     # the largest legal encoding of one value.
     assert max(sizes.values()) / min(sizes.values()) > 4
 
 
 def test_the_report_records_the_measurement_the_gate_asks_to_be_recorded():
     """§6: "Record the decision with the measurement that justified it"."""
-    text = report(_annex_a1(), _PERSONNEL_RECORD, label="Annex A.1", repeats=1)
-    assert "Annex A.1" in text
+    text = report(_loan(), LENT, label="a loan", repeats=1)
+    assert "a loan" in text
     for candidate in ALL_CANDIDATES:
         assert candidate.name in text
     assert "% of DER" in text
@@ -211,8 +176,8 @@ def test_a_rule_with_no_canonical_variant_is_decodable_but_never_selected():
     """
     non_canonical = [c.name for c in ALL_CANDIDATES if not c.canonical]
     assert non_canonical == ["BER", "BASIC-PER-UNALIGNED", "BASIC-PER-ALIGNED", "BASIC-OER", "JER"]
-    kind = _annex_a1()
-    measurements = measure(kind, _PERSONNEL_RECORD, repeats=1)
+    kind = _loan()
+    measurements = measure(kind, LENT, repeats=1)
     # They measure identically to their canonical siblings, so cost is not what excludes
     # them -- the property is.
     by_name = {m.candidate: m for m in measurements}
@@ -229,10 +194,10 @@ def test_a_rule_with_no_canonical_variant_is_decodable_but_never_selected():
 def test_with_no_budget_selection_reproduces_todays_der_exactly():
     """The roadmap's degenerate case: "with no budget it reproduces today's DER exactly
     (the degenerate case, pinning that nothing regresses)"."""
-    measurements = measure(_annex_a1(), _PERSONNEL_RECORD, repeats=1)
+    measurements = measure(_loan(), LENT, repeats=1)
     chosen = select(measurements, objective=Objective.NONE, candidates=SELECTABLE)
     assert chosen.candidate == "DER"
-    assert chosen.octets == 136
+    assert chosen.octets == 120
 
 
 def test_on_a_bandwidth_capped_objective_selection_prefers_unaligned_per_over_der():
@@ -240,12 +205,12 @@ def test_on_a_bandwidth_capped_objective_selection_prefers_unaligned_per_over_de
     PER over DER".
 
     This one is decided by arithmetic rather than by measurement, which is why it is a
-    genuine gate: 84 octets against 136 is a 38% reduction that holds on every host.
+    genuine gate: 71 octets against 120 is a 41% reduction that holds on every host.
     """
-    measurements = measure(_annex_a1(), _PERSONNEL_RECORD, repeats=1)
+    measurements = measure(_loan(), LENT, repeats=1)
     chosen = select(measurements, objective=Objective.WIRE_SIZE, candidates=SELECTABLE)
     assert chosen.candidate == "CANONICAL-PER-UNALIGNED"
-    assert chosen.octets == 84
+    assert chosen.octets == 71
     der = next(m for m in measurements if m.candidate == "DER")
     assert chosen.octets / der.octets < 0.65
 
@@ -264,40 +229,26 @@ def test_the_decode_latency_gate_does_not_hold_on_the_python_oracle_and_says_so(
     `kbcir/microbench.py`; a Python-oracle timing is not that table and must not be mistaken
     for it.
     """
-    measurements = measure(_annex_a1(), _PERSONNEL_RECORD, repeats=3)
+    measurements = measure(_loan(), LENT, repeats=3)
     chosen = select(measurements, objective=Objective.DECODE_LATENCY, candidates=SELECTABLE)
     assert chosen is not None and chosen.legal
     # The exact half is untouched by whatever the clock said.
-    assert next(m for m in measurements if m.candidate == "COER").octets == 95
+    assert next(m for m in measurements if m.candidate == "COER").octets == 80
 
 
 def test_constraints_widen_the_gap_that_makes_selection_worth_governing():
-    """X.691 Annex A.2 constrains the same value; PER shrinks and the others do not.
+    """`asn1_loan.TIGHT` constrains the types of the same value: PER writes it in much less, COER leaves out
+    the lengths that are fixed, and DER and JER write what they did.
 
     §7.2.2 l) makes an integer's value constraint invisible to JER and X.690 encodes a value
     the same way regardless, so a constraint that costs PER nothing to exploit is free size
-    for exactly one candidate. That asymmetry is the whole reason a fixed candidate set
+    for the candidates that see it. That asymmetry is the whole reason a fixed candidate set
     still needs an optimizer.
     """
-    constrained = """
-AnnexA2 DEFINITIONS ::= BEGIN
-  PersonnelRecord ::= [APPLICATION 0] IMPLICIT SET {
-      name Name, title [0] VisibleString, number EmployeeNumber,
-      dateOfHire [1] Date, nameOfSpouse [2] Name,
-      children [3] IMPLICIT SEQUENCE OF ChildInformation DEFAULT {} }
-  ChildInformation ::= SET { name Name, dateOfBirth [0] Date }
-  Name ::= [APPLICATION 1] IMPLICIT SEQUENCE {
-      givenName NameString, initial NameString (SIZE(1)), familyName NameString }
-  EmployeeNumber ::= [APPLICATION 2] IMPLICIT INTEGER
-  Date ::= [APPLICATION 3] IMPLICIT VisibleString (FROM("0".."9") ^ SIZE(8))
-  NameString ::= VisibleString (FROM("a".."z" | "A".."Z" | "-.") ^ SIZE(1..64))
-END
-"""
-    kind = compile_module(constrained, "<annex>").module.types["PersonnelRecord"]
-    tight = _sizes(kind, _PERSONNEL_RECORD)
-    loose = _sizes(_annex_a1(), _PERSONNEL_RECORD)
-    assert tight["CANONICAL-PER-UNALIGNED"] == 61  # X.691 A.2.4
-    assert tight["CANONICAL-PER-ALIGNED"] == 74  # X.691 A.2.3
+    tight, loose = _sizes(_loan(TIGHT), LENT), _sizes(_loan(), LENT)
+    assert tight["CANONICAL-PER-UNALIGNED"] == 48
+    assert tight["CANONICAL-PER-ALIGNED"] == 59
+    assert tight["COER"] == loose["COER"] - 7  # four names of one letter, and three days (X.696 27)
     assert tight["CANONICAL-PER-UNALIGNED"] < loose["CANONICAL-PER-UNALIGNED"]
     assert tight["DER"] == loose["DER"], "X.690 encodes a value the same way regardless"
     assert tight["JER-BCIR-CANONICAL"] == loose["JER-BCIR-CANONICAL"], "7.2.2 l)"
@@ -329,10 +280,10 @@ def test_measure_one_reports_a_refusal_rather_than_raising():
 
 def test_selection_is_deterministic_across_repeated_measurement():
     """Ties break on the declared candidate order, never on whichever run was fastest."""
-    kind = _annex_a1()
+    kind = _loan()
     picks = {
         select(
-            measure(kind, _PERSONNEL_RECORD, repeats=1),
+            measure(kind, LENT, repeats=1),
             objective=Objective.WIRE_SIZE,
             candidates=SELECTABLE,
         ).candidate

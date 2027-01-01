@@ -9,12 +9,11 @@
  * ASN.1 build-out roadmap pairs it with the driver-side and DMA-fed fast path -- this is the
  * rail a privileged consumer would actually want.
  *
- * AND WHY IT IS SCHEMA-DIRECTED, WHICH IS NOT A DESIGN CHOICE. X.696 6.2 is explicit:
- * "without knowledge of the type of the value encoded, it is not possible to determine the
- * structure of the encoding". There are no tags on the wire outside a CHOICE (8.7.1) and no
- * lengths except where a clause asks for one, so there IS no schema-free structural pass
- * over OER -- the same law X.691 7.2 states for PER. A decoder that guessed would not be a
- * lenient decoder, it would be a wrong one.
+ * AND WHY IT IS SCHEMA-DIRECTED, WHICH IS NOT A DESIGN CHOICE. X.696 6.2 is explicit: only
+ * who knows the type can tell what the octets of a value are. There are no tags on the wire
+ * outside a CHOICE (8.7.1) and no lengths except where a clause asks for one, so there IS no
+ * schema-free structural pass over OER -- the same law X.691 7.2 states for PER. A decoder
+ * that guessed would not be a lenient decoder, it would be a wrong one.
  *
  * The consequence for measurement is worth stating because it was got wrong once: OER's
  * absence from the native cost table was labelled "no C decoder exists yet", as though it
@@ -108,11 +107,11 @@ bcir_oer_status bcir_oer_integer(const uint8_t *data, size_t len, size_t pos,
  * type's preamble also carries 16.2.2's extension bit FIRST: pass the presence-bit count plus
  * one and bit 0 of `present` is the extension bit (bcir_oer_decode_sequence_ext does this).
  *
- * 16.2.2's trailing padding bits "shall be zero" under CANONICAL-OER. `canonical` reports
- * whether they were, for the same reason the length determinant does. */
+ * 16.2.4 sets the unused bits after them to 0 under both rules, so a preamble has one spelling
+ * and nothing to report as BASIC-OER's own: a set bit there is BCIR_OER_MALFORMED. */
 bcir_oer_status bcir_oer_preamble(const uint8_t *data, size_t len, size_t pos,
                                   unsigned optional_count, uint64_t *present,
-                                  size_t *end, int *canonical, bcir_oer_diag *diag);
+                                  size_t *end, bcir_oer_diag *diag);
 
 /* --- the plan -------------------------------------------------------------------------------
  *
@@ -124,8 +123,8 @@ bcir_oer_status bcir_oer_preamble(const uint8_t *data, size_t len, size_t pos,
  * a silent misread. */
 typedef enum bcir_oer_kind {
   BCIR_OER_INTEGER = 0,     /* width/is_signed from the plan (10.3, 10.4) */
-  BCIR_OER_BOOLEAN = 1,     /* 12.1: one octet, zero is FALSE and any non-zero is TRUE */
-  BCIR_OER_NULL = 2,        /* 11: no octets at all */
+  BCIR_OER_BOOLEAN = 1,     /* 9: one octet, zero is FALSE and any non-zero is TRUE */
+  BCIR_OER_NULL = 2,        /* 15: no octets at all */
   BCIR_OER_FIXED_OCTETS = 3,/* 14.1: a SIZE-fixed OCTET STRING, no length determinant */
   BCIR_OER_VAR_OCTETS = 4   /* 14.2/27: a length determinant then that many octets */
 } bcir_oer_kind;

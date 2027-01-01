@@ -16,6 +16,7 @@
  * Input, one command per line:
  *
  *   both <work> <hex>     `work` 0 keeps the default ceiling; `-` spells the empty document
+ *   held <members> <elements> <hex>   the two ceilings on what a container holds, 0 a ceiling too
  *   tiers                 report the available tier, its name, and which tiers are compiled
  *
  * Output:
@@ -75,6 +76,8 @@ int main() {
   while (std::fgets(line, static_cast<int>(sizeof(line)), stdin) != nullptr) {
     char op[32];
     unsigned long work = 0;
+    unsigned long members = 0;
+    unsigned long elements = 0;
     long len;
     if (std::sscanf(line, "%31s", op) != 1)
       continue;
@@ -87,9 +90,11 @@ int main() {
                   bcir_jer_simd_tier_compiled(BCIR_JER_SIMD_NEON));
       continue;
     }
-    if (std::strcmp(op, "both") != 0)
+    bool held = std::strcmp(op, "held") == 0;
+    if (!held && std::strcmp(op, "both") != 0)
       continue;
-    if (std::sscanf(line, "%31s %lu %s", op, &work, hex) != 3) {
+    if (held ? std::sscanf(line, "%31s %lu %lu %s", op, &members, &elements, hex) != 4
+             : std::sscanf(line, "%31s %lu %s", op, &work, hex) != 3) {
       std::printf("error\n");
       continue;
     }
@@ -105,6 +110,10 @@ int main() {
      * one, and a driver that widened it would be measuring a different contract. */
     if (work != 0 && static_cast<uint64_t>(work) < limits.work)
       limits.work = work;
+    if (held && static_cast<uint64_t>(members) < limits.members)
+      limits.members = members;
+    if (held && static_cast<uint64_t>(elements) < limits.elements)
+      limits.elements = elements;
 
     bcir_jer_diag scalar_diag;
     uint64_t scalar_nodes = 0;

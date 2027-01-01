@@ -1,0 +1,296 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_x682_codecs:test_a_constraint_names_a_type_where_every_value_is_of_that_one",
+  "bcir.tests.test_asn1_x682_codecs:test_a_table_tells_the_type_before_a_constraint_does",
+  "bcir.tests.test_asn1_x682_codecs:test_a_constraint_that_names_a_type_tells_it_to_every_rule",
+  "bcir.tests.test_asn1_x682_codecs:test_a_default_of_an_open_type_that_a_constraint_gives_a_type",
+  "bcir.tests.test_asn1_x682_codecs:test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+  "bcir.tests.test_asn1_x682_codecs:test_a_type_is_one_with_the_same_type_of_another_module",
+  "bcir.tests.test_asn1_x682_codecs:test_a_table_keeps_what_it_said_of_two_types_and_not_of_their_identities",
+  "bcir.tests.test_asn1_order:test_a_circle_is_told_as_one_wherever_it_is_entered",
+  "bcir.tests.test_asn1_x682_codecs:test_a_type_that_its_objects_give_other_instructions_has_no_json",
+  "bcir.tests.test_asn1_x697:test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+  "bcir.tests.test_asn1_x682_values:test_a_value_of_an_open_type_is_of_a_type_by_its_tags",
+  "bcir.tests.test_asn1_x682_values:test_a_generated_value_is_one_the_checker_admits_by_every_rule",
+  "bcir.tests.test_abnf_bind:test_the_grammar_of_an_open_type_has_each_type_that_it_may_be_told",
+  "bcir.tests.test_asn1_x693:test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+  "bcir.tests.test_asn1_corpus:test_the_inventory_holds_what_a_type_is_written_as"
+ ],
+ "faults": [
+  {
+   "label": "TY-1 a union with a part that names no type taken by the others",
+   "expects": "test_a_constraint_names_a_type_where_every_value_is_of_that_one",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, Union) and not all(said):\n        return ()\n",
+   "new": ""
+  },
+  {
+   "label": "TY-2 what a constraint with EXCEPT is of not asked",
+   "expects": "test_a_constraint_names_a_type_where_every_value_is_of_that_one",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if isinstance(constraint, Except):\n        return type_of_all(constraint.base, one_type)\n",
+   "new": ""
+  },
+  {
+   "label": "TY-3 the root of a constraint that a later version may extend taken for the whole",
+   "expects": "test_a_constraint_names_a_type_where_every_value_is_of_that_one",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    if not isinstance(constraint, (Union, Intersection)):\n        return ()\n    said = [",
+   "new": "    if isinstance(constraint, Extensible):\n        return type_of_all(constraint.root, one_type)\n    if not isinstance(constraint, (Union, Intersection)):\n        return ()\n    said = ["
+  },
+  {
+   "label": "TY-4 the first of several types that a constraint names",
+   "expects": "test_a_constraint_names_a_type_where_every_value_is_of_that_one",
+   "path": "bcir/asn1/constraints.py",
+   "old": "    return tuple(ways.values()) if all(one_type(other[0], first[0]) for other in others) else ()\n",
+   "new": "    return tuple(ways.values())\n"
+  },
+  {
+   "label": "TY-5 the type that a constraint names before the one that a row has",
+   "expects": "test_a_table_tells_the_type_before_a_constraint_does",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if kind.table is not None and kind.governing:\n        pairs = governed(kind, around)\n        rows = () if pairs",
+   "new": "    if kind.table is not None and kind.governing and not _said(kind):\n        pairs = governed(kind, around)\n        rows = () if pairs"
+  },
+  {
+   "label": "TY-6 an open type that its constraint tells left as one that nothing tells",
+   "expects": "test_a_constraint_that_names_a_type_tells_it_to_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "_AT_ONCE = _Levels(0)\n",
+   "new": "_AT_ONCE = _NOTHING\n"
+  },
+  {
+   "label": "TY-7 a text rule not told of the type that a constraint names",
+   "expects": "test_a_constraint_that_names_a_type_tells_it_to_every_rule",
+   "path": "bcir/asn1/schema.py",
+   "old": "    ways = _said(kind)\n    if not ways:\n        return untold(None)\n    return _made(",
+   "new": "    ways = ()\n    if not ways:\n        return untold(None)\n    return _made("
+  },
+  {
+   "label": "TY-8 a DEFAULT's octets not made for the type that a constraint names",
+   "expects": "test_a_default_of_an_open_type_that_a_constraint_gives_a_type",
+   "path": "bcir/asn1/schema.py",
+   "old": "        said = told_type(kind, None)\n        return untold(None) if said is None else octets(said)\n",
+   "new": "        return untold(None)\n"
+  },
+  {
+   "label": "TY-9 two types compared by what they are called",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "    skip = written.get(of, (\"name\", \"tags\") if issubclass(of, Asn1Type) else ())\n",
+   "new": "    skip = written.get(of, (\"tags\",) if issubclass(of, Asn1Type) else ())\n"
+  },
+  {
+   "label": "TY-10 two types taken for one under other tags",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "            if tags != their_tags:\n                return False\n",
+   "new": ""
+  },
+  {
+   "label": "TY-11 the form of an IMPLICIT tag taken for its own",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "            tags = ((cls, number, tags[0][2]), *tags[1:])\n",
+   "new": "            tags = ((cls, number, explicit), *tags[1:])\n"
+  },
+  {
+   "label": "TY-12 the tag of a component compared apart from those of its type",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "{Component: (\"type\", \"tag\", \"tag_class\", \"explicit\"), ",
+   "new": "{Component: (\"type\", \"tag\", \"tag_class\"), "
+  },
+  {
+   "label": "TY-13 the tags of components not compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "            over, their_over = tag_over(mine), tag_over(theirs)\n",
+   "new": ""
+  },
+  {
+   "label": "TY-14 the text of a type constraint compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return \"type\", \"reference\"\n",
+   "new": "        return \"called\", \"type\", \"reference\"\n"
+  },
+  {
+   "label": "TY-15 the text of the objects that a constraint takes its values from compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": ", FromObjects: (\"text\",)}",
+   "new": "}"
+  },
+  {
+   "label": "TY-16 two types that a constraint names taken for one",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return \"type\", \"reference\"\n",
+   "new": "        return ()\n"
+  },
+  {
+   "label": "TY-17 the name that XER has for the type that a constraint names not compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return \"type\", \"reference\"\n",
+   "new": "        return (\"type\",)\n"
+  },
+  {
+   "label": "TY-18 the names that two tables have for their types not compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "(*(one[name] for name in names), getattr(one, \"names\", None))\n",
+   "new": "tuple(one[name] for name in names)\n"
+  },
+  {
+   "label": "TY-19 the components that two values have not compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return (type(one), names), (",
+   "new": "        return type(one), ("
+  },
+  {
+   "label": "TY-20 numbers compared that no equality tells",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if isinstance(one, (float, Decimal)):\n        return real_key(one), ()\n    if isinstance(one, (tuple, list)):",
+   "new": "    if isinstance(one, (tuple, list)):"
+  },
+  {
+   "label": "TY-21 lists of other lengths compared as far as the shorter goes",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return (type(one), len(one)), tuple(one)\n",
+   "new": "        return type(one), tuple(one)\n"
+  },
+  {
+   "label": "TY-22 how the items of a list are written compared too",
+   "expects": "test_a_type_is_one_with_the_same_type_of_another_module",
+   "path": "bcir/asn1/schema.py",
+   "old": "    #: And how it is written, as in `Component.notation`.\n    notation: tuple | None = _field(default=None, repr=False, compare=False)\n",
+   "new": "    #: And how it is written, as in `Component.notation`.\n    notation: tuple | None = _field(default=None, repr=False)\n"
+  },
+  {
+   "label": "TY-23 the types of a table kept for whichever rows are asked of",
+   "expects": "test_a_table_keeps_what_it_said_of_two_types_and_not_of_their_identities",
+   "path": "bcir/asn1/schema.py",
+   "old": "        kept = self.__dict__.setdefault(\"_types\", {}) if rows is self.rows else {}\n",
+   "new": "        kept = self.__dict__.setdefault(\"_types\", {})\n"
+  },
+  {
+   "label": "TY-24 an answer on two types taken for two others with their identities",
+   "expects": "test_a_table_keeps_what_it_said_of_two_types_and_not_of_their_identities",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if kept is None or kept[0] is not one or kept[1] is not other:\n",
+   "new": "    if kept is None:\n"
+  },
+  {
+   "label": "TY-25 the types of a constraint asked for before they are there",
+   "expects": "test_a_circle_is_told_as_one_wherever_it_is_entered",
+   "path": "bcir/asn1/schema.py",
+   "old": "        except IncompleteReference:\n            if unready is not None:\n                unready.append(kind)\n            return ()\n",
+   "new": "        except ZeroDivisionError:\n            return ()\n"
+  },
+  {
+   "label": "TY-26 a type with several sets of instructions written by the first of them",
+   "expects": "test_a_type_that_its_objects_give_other_instructions_has_no_json",
+   "path": "bcir/asn1/jer.py",
+   "old": "    _hold_one_way(kind, ways_told(kind, value), opts)\n",
+   "new": ""
+  },
+  {
+   "label": "TY-27 a type with several sets of instructions read by the first of them",
+   "expects": "test_a_type_that_its_objects_give_other_instructions_has_no_json",
+   "path": "bcir/asn1/jer.py",
+   "old": "        _hold_one_way(kind, ways, opts)\n        value = _decode(inner, of, replace(opts, held=True))\n",
+   "new": "        value = _decode(inner, of, replace(opts, held=True))\n"
+  },
+  {
+   "label": "TY-28 the instructions within a type not compared",
+   "expects": "test_a_type_that_its_objects_give_other_instructions_has_no_json",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return asked_once(self._same, one, other, alike)\n",
+   "new": "        return alike(one, other)\n"
+  },
+  {
+   "label": "TY-29 the types that a constraint names not asked for their instructions (13.3.3)",
+   "expects": "test_final_instructions_that_x697_restricts_are_refused_with_whatever_value",
+   "path": "bcir/asn1/jer.py",
+   "old": "        return [*(kind.table.column(kind.field) if related else ()), *types_in(kind.constraint)]\n",
+   "new": "        return [*(kind.table.column(kind.field) if related else ())]\n"
+  },
+  {
+   "label": "TY-30 a value of a constrained open type held to its constraint by another rule's octets",
+   "expects": "test_a_value_of_an_open_type_is_of_a_type_by_its_tags",
+   "path": "bcir/asn1/admit.py",
+   "old": "                self.within(kind, self.told(kind, value, around), path, \"the value\")\n",
+   "new": "                self.within(kind, value, path, \"the value\")\n"
+  },
+  {
+   "label": "TY-31 a part that is an open type held to its constraint by another rule's octets",
+   "expects": "test_a_value_of_an_open_type_is_of_a_type_by_its_tags",
+   "path": "bcir/asn1/admit.py",
+   "old": "        value = self.told(kind, value, around)\n",
+   "new": ""
+  },
+  {
+   "label": "TY-32 a value taken for one of a type by what it is in the value model",
+   "expects": "test_a_value_of_an_open_type_is_of_a_type_by_its_tags",
+   "path": "bcir/asn1/admit.py",
+   "old": "            if held is None or value.told is of:\n                value = held or value.given\n",
+   "new": "            if True:\n                value = held or value.given\n"
+  },
+  {
+   "label": "TY-33 a generated value of a type that only an inner constraint names",
+   "expects": "test_a_generated_value_is_one_the_checker_admits_by_every_rule",
+   "path": "bcir/asn1/generate.py",
+   "old": "        told = told_type(own, around) is not None\n",
+   "new": "        told = told_type(kind, around) is not None\n"
+  },
+  {
+   "label": "TY-34 a type that a constraint names left out of the grammar",
+   "expects": "test_the_grammar_of_an_open_type_has_each_type_that_it_may_be_told",
+   "path": "bcir/asn1/gser.py",
+   "old": "schema.told_type(k, None)]",
+   "new": "None]"
+  },
+  {
+   "label": "TY-35 one of the names that a type may have in XML read",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        names = [element_name(way.type, way.reference, opts.names) for way in ways]\n",
+   "new": "        names = [element_name(ways[0].type, ways[0].reference, opts.names)]\n"
+  },
+  {
+   "label": "TY-36 the reference that a type constraint names forgotten",
+   "expects": "test_a_value_has_one_cxer_and_basic_xer_reads_every_other_text_of_it",
+   "path": "bcir/frontends/asn1/lower.py",
+   "old": "            written = _reference_itself(node), self._notation(node, label)\n",
+   "new": "            written = None, self._notation(node, label)\n"
+  },
+  {
+   "label": "TY-37 the reference that a type constraint names not in the inventory",
+   "expects": "test_the_inventory_holds_what_a_type_is_written_as",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "                out += f\"<{_said(element.reference)}{self._sub(element.type)}>\"\n",
+   "new": "                out += f\"<{self._sub(element.type)}>\"\n"
+  },
+  {
+   "label": "TY-38 the type reference of items that a list gives a name of their own compared",
+   "expects": "test_objects_that_agree_on_a_type_tell_it_whatever_it_is_called",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if isinstance(one, (SequenceOf, SetOf)) and item_identifier(one):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TY-39 a value that an encoder has in its place read by the constraint",
+   "expects": "test_a_table_tells_the_type_before_a_constraint_does",
+   "path": "bcir/asn1/schema.py",
+   "old": "        told = value.told if isinstance(value, Placed) else told_type(kind, around)\n",
+   "new": "        told = told_type(kind, around)\n"
+  }
+ ]
+}

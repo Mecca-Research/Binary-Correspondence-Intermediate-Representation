@@ -1,0 +1,202 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_iri:_CC",
+  "bcir.tests.test_asn1_cgen_iri:test_a_text_is_an_iri_by_its_arcs",
+  "bcir.tests.test_asn1_cgen_iri:test_a_label_has_the_characters_of_an_iri",
+  "bcir.tests.test_asn1_cgen_iri:test_octets_that_are_no_utf8_are_no_iri"
+ ],
+ "faults": [
+  {
+   "label": "IR1 the C has any character in a label",
+   "expects": "test_a_label_has_the_characters_of_an_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (!P_label_char(cp)) return 0;\n",
+   "new": ""
+  },
+  {
+   "label": "IR2 the C has characters of private use in a label",
+   "expects": "test_a_label_has_the_characters_of_an_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(c >= 0xF900u && c <= 0xFDCFu)",
+   "new": "(c >= 0xE000u && c <= 0xFDCFu)"
+  },
+  {
+   "label": "IR3 the C has the last two code points of a plane in a label",
+   "expects": "test_a_label_has_the_characters_of_an_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return (c & 0xFFFFu) <= 0xFFFDu && (c < 0xE0000u",
+   "new": "  return (c < 0xE0000u"
+  },
+  {
+   "label": "IR4 the C has the characters of the tags in a label",
+   "expects": "test_a_label_has_the_characters_of_an_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(c >= 0xE1000u && c < 0xF0000u)",
+   "new": "(c >= 0xE0000u && c < 0xF0000u)"
+  },
+  {
+   "label": "IR5 the C has no tilde in a label",
+   "expects": "test_a_label_has_the_characters_of_an_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "c == 45u || c == 46u || c == 95u || c == 126u;",
+   "new": "c == 45u || c == 46u || c == 95u;"
+  },
+  {
+   "label": "IR6 the C has a hyphen that begins a label",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c == 0u || p[at] == 45u || hyphen) return 0;\n",
+   "new": "    if (c == 0u || hyphen) return 0;\n"
+  },
+  {
+   "label": "IR7 the C has a hyphen that ends a label",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c == 0u || p[at] == 45u || hyphen) return 0;\n",
+   "new": "    if (c == 0u || p[at] == 45u) return 0;\n"
+  },
+  {
+   "label": "IR8 the C has a label with two hyphens as its third and fourth characters",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (cp == 45u && c == 3u && hyphen) return 0;\n",
+   "new": ""
+  },
+  {
+   "label": "IR9 the C has no label with two hyphens anywhere",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (cp == 45u && c == 3u && hyphen) return 0;\n",
+   "new": "      if (cp == 45u && hyphen) return 0;\n"
+  },
+  {
+   "label": "IR10 the C counts a label's octets for its characters",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (cp == 45u && c == 3u && hyphen) return 0;\n",
+   "new": "      if (cp == 45u && i - at == 4u && hyphen) return 0;\n"
+  },
+  {
+   "label": "IR11 the C has an arc of nothing",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (c == 0u || p[at] == 45u || hyphen) return 0;\n",
+   "new": "    if (c != 0u && (p[at] == 45u || hyphen)) return 0;\n"
+  },
+  {
+   "label": "IR12 the C has a number with a zero in front",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (number && c > 1u && p[at] == 48u) return 0;\n",
+   "new": ""
+  },
+  {
+   "label": "IR13 the C has any number at the root",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (number && (c > 1u || p[at] > 50u)) return 0;\n",
+   "new": ""
+  },
+  {
+   "label": "IR14 the C has 40 beneath 0 and 1",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(c > 2u || (c == 2u && p[at] > 51u))",
+   "new": "(c > 2u || (c == 2u && p[at] > 52u))"
+  },
+  {
+   "label": "IR15 the C has a number of three digits beneath 0 and 1",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(c > 2u || (c == 2u && p[at] > 51u))",
+   "new": "(c == 2u && p[at] > 51u)"
+  },
+  {
+   "label": "IR16 the C has any number beneath the name of an arc whose number it bounds",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      forty = number ? p[at] < 50u\n                     : (c == 3u && memcmp(p + at, \"ISO\", 3u) == 0) || (c == 5u && memcmp(p + at, \"ITU-T\", 5u) == 0);\n",
+   "new": "      forty = number && p[at] < 50u;\n"
+  },
+  {
+   "label": "IR17 the C bounds the numbers beneath a name that begins as ISO does",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(c == 3u && memcmp(p + at, \"ISO\", 3u) == 0)",
+   "new": "memcmp(p + at, \"IS\", 2u) == 0 || p[at] == 105u"
+  },
+  {
+   "label": "IR18 the C has an IRI from the root without the solidus in front",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (n == 0u || (p[0] == 47u) != (root != 0)) return 0;\n",
+   "new": "  if (n == 0u) return 0;\n"
+  },
+  {
+   "label": "IR19 the C bounds the arcs of a relative IRI as those of the root",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (root && arc == 0u) {\n",
+   "new": "    if (arc == 0u) {\n"
+  },
+  {
+   "label": "IR20 the C takes a relative IRI for one from the root",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    root = int(k.asn1.universal == Universal.OID_IRI)\n",
+   "new": "    root = 1\n"
+  },
+  {
+   "label": "IR21 the C has an IRI that is no UTF-8",
+   "expects": "test_octets_that_are_no_utf8_are_no_iri",
+   "path": "bcir/asn1/cgen.py",
+   "old": "!bcir_utf8_valid({lv}.p, {lv}.n) || !P_iri_ok(",
+   "new": "!P_iri_ok("
+  },
+  {
+   "label": "IR22 COER writes what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                _oid_check(k, lv, \"P_E_VALUE\")\n                + f\"  st = P_oer_put_len(w, {lv}.n);",
+   "new": "                f\"  st = P_oer_put_len(w, {lv}.n);"
+  },
+  {
+   "label": "IR23 COER reads what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "{lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n                + _oid_check(k, lv, \"P_E_MALFORMED\")\n",
+   "new": "{lv}.p = r->p;\\n  r->p += {lv}.n;\\n\"\n"
+  },
+  {
+   "label": "IR24 PER writes what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            return _oid_check(k, lv, \"P_E_VALUE\") + self._octets_put(lv)\n",
+   "new": "            return self._octets_put(lv)\n"
+  },
+  {
+   "label": "IR25 PER reads what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen.py",
+   "old": "self._octets_get(f\"{lv}.p\", f\"{lv}.n\") + _oid_check(k, lv, \"P_E_MALFORMED\")\n",
+   "new": "self._octets_get(f\"{lv}.p\", f\"{lv}.n\")\n"
+  },
+  {
+   "label": "IR26 DER writes what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "            check = _oid_check(k, lv, \"P_E_VALUE\")\n",
+   "new": "            check = \"\"\n"
+  },
+  {
+   "label": "IR27 BER reads what is no IRI",
+   "expects": "test_a_text_is_an_iri_by_its_arcs",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "{lv}.p = {cur}.content;\\n  {lv}.n = {cur}.content_len;\\n\"\n                + _oid_check(k, lv, \"P_E_MALFORMED\")",
+   "new": "{lv}.p = {cur}.content;\\n  {lv}.n = {cur}.content_len;\\n\""
+  }
+ ]
+}

@@ -1,0 +1,109 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_canonical_text:test_a_second_spelling_is_read_by_the_basic_rule_alone",
+  "bcir.tests.test_asn1_canonical_text:test_a_mutated_document_is_refused_or_is_what_its_value_is_written_as",
+  "bcir.tests.test_asn1_canonical_text:test_a_document_of_another_version_is_held_to_the_part_this_one_knows"
+ ],
+ "faults": [
+  {
+   "label": "CT-1 CXER's reader without the order of a SET OF's elements",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if isinstance(kind, SetOf) and opts.rules is XerRules.CANONICAL:\n        parts.sort()\n",
+   "new": "    if isinstance(kind, SetOf) and opts.rules is XerRules.CANONICAL and node is None:\n        parts.sort()\n"
+  },
+  {
+   "label": "CT-2 CXER's reader without the comparison with its encoder",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if opts.read:\n            again = _typed(",
+   "new": "        if False:\n            again = _typed("
+  },
+  {
+   "label": "CT-3 CXER's reader passing over the white space beside the elements that a later version sent",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "        raise _refused(text, end, \"a text beside an element is part of no value\")\n    return \"\"\n",
+   "new": "        raise _refused(text, end, \"a text beside an element is part of no value\")\n    return text[at:stop]\n"
+  },
+  {
+   "label": "CT-4 CXER's reader taking <n></n> for the <n/> of a later version",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if within == [\"\"]:\n",
+   "new": "        if within == [\"\"] and item.inner == item.end:\n"
+  },
+  {
+   "label": "CT-5 XER's reader passing over what it cannot name wherever it comes",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "            _hold_unknown(element, kind)\n        if isinstance(kind, Sequence):\n",
+   "new": "            _hold_unknown(element, kind)\n        elif isinstance(kind, Sequence):\n"
+  },
+  {
+   "label": "CT-6 a CXER document holding a later version's component compared with what this version writes",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "    if there:\n        known = {comp.name for comp in components}\n",
+   "new": "    if False:\n        known = {comp.name for comp in components}\n"
+  },
+  {
+   "label": "CT-7 a CXER document of an earlier version compared with what this version writes",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/xer.py",
+   "old": "        out.update(behind)\n    return out\n",
+   "new": "        pass\n    return out\n"
+  },
+  {
+   "label": "CT-8 CXER's reader taking a root component left out at its DEFAULT for an earlier version's",
+   "expects": "test_a_second_spelling_is_read_by_the_basic_rule_alone",
+   "path": "bcir/asn1/xer.py",
+   "old": "        if comp.group is None and not comp.extension:\n            continue\n",
+   "new": ""
+  },
+  {
+   "label": "CT-9 CANONICAL-JER's reader without the comparison with its encoder",
+   "expects": "test_a_second_spelling_is_read_by_the_basic_rule_alone",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if opts.read:\n            hold_spelling(\"JER\"",
+   "new": "        if False:\n            hold_spelling(\"JER\""
+  },
+  {
+   "label": "CT-10 a SET OF of a document held to no order",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if sort:\n        items.sort()",
+   "new": "    if sort and node is None:\n        items.sort()"
+  },
+  {
+   "label": "CT-11 a later version's members left out of the text CANONICAL-JER's reader compares",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/jer.py",
+   "old": "    if there:  # what this version does not name\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "CT-12 the items of a SET OF written beside the JSON of other ones",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/jer.py",
+   "old": "    items = [_encode(kind.element, item, opts, at) for item, at in zip(value, there)]\n",
+   "new": "    there = there if node is None else node[::-1]\n    items = [_encode(kind.element, item, opts, at) for item, at in zip(value, there)]\n"
+  },
+  {
+   "label": "CT-13 a canonical rule of text passing over white space",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/spelling.py",
+   "old": "    if again == text:\n",
+   "new": "    if again == \"\".join(text.split()):\n"
+  },
+  {
+   "label": "CT-14 CANONICAL-JER's reader with a later version's members before this version's",
+   "expects": "test_a_document_of_another_version_is_held_to_the_part_this_one_knows",
+   "path": "bcir/asn1/jer.py",
+   "old": "        if index < insertion_point(kind):\n            at = len(members)\n",
+   "new": ""
+  }
+ ]
+}

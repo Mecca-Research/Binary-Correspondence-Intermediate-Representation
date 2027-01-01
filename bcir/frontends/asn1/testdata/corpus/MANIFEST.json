@@ -1,6 +1,6 @@
 {
  "schema": "bcir.asn1.corpus.manifest/1",
- "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). Sources in chronological order, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
+ "about": "IF-1's real-world grammar corpus (docs/BCIR_INTERFACE_PHASE_ROADMAP.md). The RFCs in chronological order, then 3GPP's specifications by number, which is also the order an import resolves in: a module imported by name resolves in its own source first, then in the latest source that carries it. A module that is no ASN.1 as it is printed, and that the RFC's verified errata correct, quotes them and is read as corrected; an erratum that changes what a module means is not applied. A specification's archive names how its document marks the modules (`marks`) or which files beside it they are (`files`), and what holds a module header and is `left_out`, with the reason; what it misprints is not corrected, and its census row says what stands there. tools/asn1/corpus.py pins, fetches and checks; bcir/frontends/asn1/corpus.py reads.",
  "sources": [
   {
    "id": "rfc1155",
@@ -107,7 +107,15 @@
    "modules": [
     {
      "name": "PKIXAttributeCertificate",
-     "sha256": "43dadb427b5bf9547074e04ab6ae23d6ce6e9a011daf1a85f46a23e14334ff91"
+     "sha256": "43dadb427b5bf9547074e04ab6ae23d6ce6e9a011daf1a85f46a23e14334ff91",
+     "errata": [
+      {
+       "id": 303,
+       "url": "https://www.rfc-editor.org/errata/eid303",
+       "printed": "AttCertVersion  -- version is v2,",
+       "corrected": "AttCertVersion,  -- version is v2,"
+      }
+     ]
     }
    ]
   },
@@ -318,7 +326,21 @@
     {
      "name": "CMS-AES-CCM-and-AES-GCM-2009",
      "sha256": "1c3234116b397e1d7c3773780032cccab3e2176e525cef6e3cb4ada6562f5add",
-     "file": "CMS-AES-CCM-and-AES-GCM-2009.asn1"
+     "file": "CMS-AES-CCM-and-AES-GCM-2009.asn1",
+     "errata": [
+      {
+       "id": 9285,
+       "url": "https://www.rfc-editor.org/errata/eid9285",
+       "printed": "cea-aes192-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes128-GCM",
+       "corrected": "cea-aes192-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes192-GCM"
+      },
+      {
+       "id": 9285,
+       "url": "https://www.rfc-editor.org/errata/eid9285",
+       "printed": "cea-aes256-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes128-GCM",
+       "corrected": "cea-aes256-GCM CONTENT-ENCRYPTION ::= {\n          IDENTIFIER id-aes256-GCM"
+      }
+     ]
     },
     {
      "name": "SMIMESymmetricKeyDistribution-2009",
@@ -562,37 +584,1145 @@
     {
      "name": "PKCS5v2-1",
      "sha256": "b8fd06561131b40f5259806623c53cb2244d95e0b70e22f7edc7946200a63446",
-     "file": "PKCS5v2-1.asn1"
+     "file": "PKCS5v2-1.asn1",
+     "errata": [
+      {
+       "id": 5808,
+       "url": "https://www.rfc-editor.org/errata/eid5808",
+       "printed": "     {NULL IDENTIFIED BY id-hmacWithSHA1},\n     {NULL IDENTIFIED BY id-hmacWithSHA224},\n     {NULL IDENTIFIED BY id-hmacWithSHA256},\n     {NULL IDENTIFIED BY id-hmacWithSHA384},\n     {NULL IDENTIFIED BY id-hmacWithSHA512},\n     {NULL IDENTIFIED BY id-hmacWithSHA512-224},\n     {NULL IDENTIFIED BY id-hmacWithSHA512-256},\n",
+       "corrected": "     {NULL IDENTIFIED BY id-hmacWithSHA1} |\n     {NULL IDENTIFIED BY id-hmacWithSHA224} |\n     {NULL IDENTIFIED BY id-hmacWithSHA256} |\n     {NULL IDENTIFIED BY id-hmacWithSHA384} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512-224} |\n     {NULL IDENTIFIED BY id-hmacWithSHA512-256},\n"
+      },
+      {
+       "id": 5809,
+       "url": "https://www.rfc-editor.org/errata/eid5809",
+       "printed": "rc5-CBC-PAD},        |",
+       "corrected": "rc5-CBC-PAD}         |"
+      }
+     ]
     }
    ],
    "year": 2017
+  },
+  {
+   "id": "ts24080",
+   "title": "3GPP TS 24.080 V19.4.0 (2026-09): Mobile radio interface layer 3; Supplementary services specification; Formats and coding",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/24_series/24.080/24080-j40.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": ".$",
+   "bytes": 233988,
+   "sha256": "2aeb4c0269ff6d7294fec1b1144a5e49cb4fce494af4aaeb9d6a07ed59b2b36f",
+   "modules": [
+    {
+     "name": "SS-Operations",
+     "sha256": "db4662d6e2b7f8d5595dcf2e7e63af4c2a50a422b3efa0b3f3f575c0eef7cce3"
+    },
+    {
+     "name": "SS-Errors",
+     "sha256": "7fc826c83ba87d2c595faed1e0b932ac27d65e1c5d5f819da8b995db2697a08a"
+    },
+    {
+     "name": "SS-DataTypes",
+     "sha256": "73162b0bc50b21036521ea767ae988d017eed8545f08e686732474db53679a49"
+    },
+    {
+     "name": "SS-Protocol",
+     "sha256": "e67a8b4ea2f3ecb1fc06370ea2a68eabdec633e4155c3cc22ac6b623e6b85aca"
+    }
+   ]
+  },
+  {
+   "id": "ts25413",
+   "title": "3GPP TS 25.413 V19.0.0 (2025-09): UTRAN Iu interface Radio Access Network Application Part (RANAP) signalling",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/25_series/25.413/25413-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 1480928,
+   "sha256": "26871831c8de97f072add7a53a3ff54a5d6ff707aa1ec3a378342add9f588d9f",
+   "modules": [
+    {
+     "name": "RANAP-PDU-Descriptions",
+     "sha256": "df98eb22dfc5540d170d9c03a4b900dd381d731c162117c7bcc8863c350fe337"
+    },
+    {
+     "name": "RANAP-PDU-Contents",
+     "sha256": "1571c1769e77ade5eec724557c9ff3dae87ecda6d85e798aab297e5b8b17caeb"
+    },
+    {
+     "name": "RANAP-IEs",
+     "sha256": "420a973e06755a03fb50cdee7a4157a40af6c18fe43460aeb52db9d5ed26d6e9"
+    },
+    {
+     "name": "RANAP-CommonDataTypes",
+     "sha256": "66254e0369bc45fc14007953ff2b27b4c0b76b3be5d1699438bc615b802d0a3d"
+    },
+    {
+     "name": "RANAP-Constants",
+     "sha256": "8a219a6267b58075dc27434354d1c4f341796402e2714a9f368a0199ce24939f"
+    },
+    {
+     "name": "RANAP-Containers",
+     "sha256": "70ed148d44449400f7bb7468545ea3aa548b0d3e68c0ff1beaeadcccdf123d84"
+    }
+   ]
+  },
+  {
+   "id": "ts25423",
+   "title": "3GPP TS 25.423 V19.0.0 (2025-09): UTRAN Iur interface Radio Network Subsystem Application Part (RNSAP) signalling",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/25_series/25.423/25423-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 2826042,
+   "sha256": "e0e5327fb532755dd0309a1a7504831b42a78ee58a1840f08104fdc8e589314e",
+   "modules": [
+    {
+     "name": "RNSAP-PDU-Descriptions",
+     "sha256": "cefaaef9f15790960e773ef217dcc46562724e00b67fe89c0bdedf22d7d6a2e2"
+    },
+    {
+     "name": "RNSAP-PDU-Contents",
+     "sha256": "c1708087317a616bfb882713eab179527b1f2d2ca7f0ea9bb7f381f6e2754f2f"
+    },
+    {
+     "name": "RNSAP-IEs",
+     "sha256": "3c7ff3974f4f11fbb364ffd4c6008548137ed69d05ecd1fd61998eb7560c45f1"
+    },
+    {
+     "name": "RNSAP-CommonDataTypes",
+     "sha256": "2583df940189fc0c3a5ab123438e62f42be8c0fcde0f931c36830392fc43f625"
+    },
+    {
+     "name": "RNSAP-Constants",
+     "sha256": "1311ff3939134feadde19fd03b025bdc7756394fcc008d9d3d27b30975543c89"
+    },
+    {
+     "name": "RNSAP-Containers",
+     "sha256": "67c6de109e0f0a170d1f053ab2280b7648e2333bc6ab3a1ea6f1b627ec07d78f"
+    }
+   ]
+  },
+  {
+   "id": "ts25433",
+   "title": "3GPP TS 25.433 V19.0.0 (2025-09): UTRAN Iub interface Node B Application Part (NBAP) signalling",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/25_series/25.433/25433-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 3029162,
+   "sha256": "df027966414fa2931d93c6f439f7eff91b74299c8aebafedd20f161694a5d6e0",
+   "modules": [
+    {
+     "name": "NBAP-PDU-Descriptions",
+     "sha256": "24ac70d50b35500efd226a75bcc742f1757b54997fa9b46354dc7342f675453b"
+    },
+    {
+     "name": "NBAP-PDU-Contents",
+     "sha256": "e530a3c487e4bd3d7e8d817409d47553cc7040604d306eb2fae8dbd7aef80cc1"
+    },
+    {
+     "name": "NBAP-IEs",
+     "sha256": "4678b1ab7ce4a386e98a3d1c9ae83000a5f9bc3e86d498cb0c36b63926bc1d2c"
+    },
+    {
+     "name": "NBAP-CommonDataTypes",
+     "sha256": "803c922daadea65d199b5d2b0d439718054db96a862ca5cf1021d62aed8341a8"
+    },
+    {
+     "name": "NBAP-Constants",
+     "sha256": "0195e65cbd5da2409c08d97a0eadd80a49c894468755f9fdbfc2ae56add6a0b9"
+    },
+    {
+     "name": "NBAP-Containers",
+     "sha256": "963ba1f4fea02a1bb1fd4d3de23aa65a95af7a0cad9f1b87f69e7bf9adfafab8"
+    }
+   ]
+  },
+  {
+   "id": "ts25453",
+   "title": "3GPP TS 25.453 V19.0.0 (2025-09): UTRAN Iupc interface Positioning Calculation Application Part (PCAP) signalling",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/25_series/25.453/25453-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 676267,
+   "sha256": "9aa3672fd208ef1615fa5d44c1024682671d124428f8b5084ddd1ffe0dfda9c4",
+   "modules": [
+    {
+     "name": "PCAP-PDU-Descriptions",
+     "sha256": "b15cf6255b97d37a0f52f5630d51b40b0548d901ce96d7d219f0871cde82e668"
+    },
+    {
+     "name": "PCAP-PDU-Contents",
+     "sha256": "1541395ec906be833c1bb6161dfdbd8c9a81cf5f99e6aabbf8b3ca9858130677"
+    },
+    {
+     "name": "PCAP-IEs",
+     "sha256": "8778aaf9931d6b04647a530fa660d6a00f19a28c0fad1fc5fcd7d118ecb540ed"
+    },
+    {
+     "name": "PCAP-CommonDataTypes",
+     "sha256": "28564c85c535034605a2d5f7b831afbf223016aea67706132572ab7af64a267b"
+    },
+    {
+     "name": "PCAP-Constants",
+     "sha256": "b3692096ad5e9485514110ea50392e7bc86d120bad4e52e7b46fbeeda67253e5"
+    },
+    {
+     "name": "PCAP-Containers",
+     "sha256": "951f4f2f05b8d34a94c45ab60bc9aef749558f6c8f6040e5976c459ff67a67d7"
+    }
+   ]
+  },
+  {
+   "id": "ts25469",
+   "title": "3GPP TS 25.469 V19.0.0 (2025-09): UTRAN Iuh interface Home Node B (HNB) Application Part (HNBAP) signalling",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/25_series/25.469/25469-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 330352,
+   "sha256": "bc39702b09e9e67f54bd50693cab938a795b3e172fc32cb5973d47dd5e53ea26",
+   "modules": [
+    {
+     "name": "HNBAP-PDU-Descriptions",
+     "sha256": "de2653602c9e6197b48597787150d8fc6af368577424bf129251ece13c238247"
+    },
+    {
+     "name": "HNBAP-PDU-Contents",
+     "sha256": "68349fe4fb3adf1c5c24cae9b6eedbf78326c9a9ca2c91fd606d10a281ef0566"
+    },
+    {
+     "name": "HNBAP-IEs",
+     "sha256": "7f08477dec306235c91872c5d0753513fb1374ed0db94b9c3f70b25ec4723b02"
+    },
+    {
+     "name": "HNBAP-CommonDataTypes",
+     "sha256": "79a2d9d13bb1e6ab44518d1718ea1f7e1cd2b369be2a61648eef08922d022881"
+    },
+    {
+     "name": "HNBAP-Constants",
+     "sha256": "e3aead23ecb3a2754065f294268eb8687badb4a3bc6f96356ff9fc1abecd4fd9"
+    },
+    {
+     "name": "HNBAP-Containers",
+     "sha256": "dedba67cd28d0878bf00541104d6472c6c698101afb3b1aa8075db10838a908a"
+    }
+   ]
+  },
+  {
+   "id": "ts29002",
+   "title": "3GPP TS 29.002 V19.1.0 (2025-12): Mobile Application Part (MAP) specification",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/29_series/29.002/29002-j10.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": ".$",
+   "bytes": 6379182,
+   "sha256": "ce8369c9fd6d8e8d5d2a226b89a0d059e02f72b7e8e85fd00b4328edaa262e64",
+   "modules": [
+    {
+     "name": "MAP-Frame",
+     "sha256": "58931b996d91d647eda7a60743a2e410a0c3cd1c6bee199e58c0ff962a434eac"
+    },
+    {
+     "name": "MAP-ApplicationContexts",
+     "sha256": "5e3c956b34004c6a020ba651da0cbf53a65a34850f86b05d704494bfe15ec61c"
+    },
+    {
+     "name": "MAP-DialogueInformation",
+     "sha256": "39cd9d6abd20088efda6589d3254bdaf4e4b052c4a301d2507fff1cc18bab4c4"
+    },
+    {
+     "name": "MAP-Protocol",
+     "sha256": "764bedceabb1ccd7c7f288da0369dfe6e01a3dab6f6dbb3f47282db99b0bbc12"
+    },
+    {
+     "name": "MAP-MobileServiceOperations",
+     "sha256": "f7267de5cbe256bd5c7d8e3bebac27d28f425357c98ba3f1cd904a7ccf595f60"
+    },
+    {
+     "name": "MAP-OperationAndMaintenanceOperations",
+     "sha256": "4cc830270fc6f8246508b6265549b48c1ec0805b4c846915dad1d04452a0946b"
+    },
+    {
+     "name": "MAP-CallHandlingOperations",
+     "sha256": "a6ef6eba12392a09434815bd1d83dde6f2a269562c9c7b713e1d2f44ce4e3998"
+    },
+    {
+     "name": "MAP-SupplementaryServiceOperations",
+     "sha256": "e1760b2875b48464de325952e61e64e733b32160ddc521bcd6a3dc56442ab63c"
+    },
+    {
+     "name": "MAP-ShortMessageServiceOperations",
+     "sha256": "d63ba42d495a99a868c867a8192ea3895e2f550c63d94ead5d6451971c3800f0"
+    },
+    {
+     "name": "MAP-Errors",
+     "sha256": "18af885c71485996a60628dbcb0a4049defa14e291c442fad3c2a0e808c45433"
+    },
+    {
+     "name": "MAP-Group-Call-Operations",
+     "sha256": "f619754bba60155e7d1e5ead2fa43b95b27da8c701453ff4371884066b489e8d"
+    },
+    {
+     "name": "MAP-LocationServiceOperations",
+     "sha256": "be03139b569e90e7795aa6b9df16e077e129bd4da571aa516bef7df104f97675"
+    },
+    {
+     "name": "MAP-MS-DataTypes",
+     "sha256": "f83305de14f4de61ecdeec57740cf9eeb56749f5f7f0fd56afbcf14080af9d05"
+    },
+    {
+     "name": "MAP-OM-DataTypes",
+     "sha256": "62a02260e67bdab9881636dfc0c5f341416945280fc618f9111fd507f95c693d"
+    },
+    {
+     "name": "MAP-CH-DataTypes",
+     "sha256": "d3bbee710a7faec9aa91e644394d575392e6e3761ebc5ead2914ecb51b563182"
+    },
+    {
+     "name": "MAP-SS-DataTypes",
+     "sha256": "65e45d89b64785f96f8208d925e1d81009ba8964c01c4c3d0a43576a03d34260"
+    },
+    {
+     "name": "MAP-SS-Code",
+     "sha256": "6c8d4a59bf4041446898da43efc4a0dd6f2979624577fbbf9d3c1b8413a1400c"
+    },
+    {
+     "name": "MAP-SM-DataTypes",
+     "sha256": "786a9d9c7b3f59df9270815db8bd37c15963842737e1d037fae3ad1353a06dcf"
+    },
+    {
+     "name": "MAP-ER-DataTypes",
+     "sha256": "943e9ae5e240b802eb33cc66664baf6606b84b174147916f6d30ae990b812c9d"
+    },
+    {
+     "name": "MAP-CommonDataTypes",
+     "sha256": "05b64833b1c02f0128ca6623525041d332cb06dd78f7b1132bebca3cd32ffaa6"
+    },
+    {
+     "name": "MAP-TS-Code",
+     "sha256": "aed409e2f0a0ff383efd39ea152908b8bdb91d76eb1e04043a9fdbdbce71a767"
+    },
+    {
+     "name": "MAP-BS-Code",
+     "sha256": "cc6d3ab65299629e13555b8348af9b366a4ff29ee3ccc11ad8766515452cb312"
+    },
+    {
+     "name": "MAP-ExtensionDataTypes",
+     "sha256": "d53a89d73aec4e17cf81df6eae75eb46afd6c6f1dca17a157f75a4d847b52b65"
+    },
+    {
+     "name": "MAP-GR-DataTypes",
+     "sha256": "f24dc86591e83c6cde44395d4364197851d3c264d45ccfd519f46d74c26cb85f"
+    },
+    {
+     "name": "MAP-LCS-DataTypes",
+     "sha256": "d7e0b8256fb12bdc5edb2e8a1701ac9adc3c3912a3f92f7e9a6a43afee37cb48"
+    }
+   ]
+  },
+  {
+   "id": "ts29078",
+   "title": "3GPP TS 29.078 V19.0.0 (2024-09): Customised Applications for Mobile network Enhanced Logic (CAMEL) Phase 4; CAMEL Application Part (CAP) specification",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/29_series/29.078/29078-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "left_out": [
+    {
+     "file": "29078-Rel-19 modules.txt",
+     "why": "a text of the modules that the document does not mention and does not agree with (MAXIMUM-FOR-GSMSCF-ID is 10 in the file and 25 in clause 5.5): the document is the specification"
+    }
+   ],
+   "bytes": 516299,
+   "sha256": "8c04cdace11bee09f7c0e6e62b25f7a503923b07506ff954a15cbe13927b4907",
+   "modules": [
+    {
+     "name": "CAP-datatypes",
+     "sha256": "f7d56a1a3140f2725388683cbb8d7e7b9b576024bf5b4e40bde9c3f9379d80e7"
+    },
+    {
+     "name": "CAP-errortypes",
+     "sha256": "bdb28f049a77e091093d91c0c984f26b564c2a7c94f8ad0c084029f290ce19cf"
+    },
+    {
+     "name": "CAP-operationcodes",
+     "sha256": "10efeea004d57017eddcc7b68d67e3f6d58b53ad57677a0d61cbc07f058fd69f"
+    },
+    {
+     "name": "CAP-errorcodes",
+     "sha256": "f7540752700998bb738b369e80ea7ac04b49727acf0d1705b74f8b975f244d97"
+    },
+    {
+     "name": "CAP-classes",
+     "sha256": "8318242f03fbdb939d165e4c760ab8f4686a12379e340edadba6d8550e3dd1d5"
+    },
+    {
+     "name": "CAP-object-identifiers",
+     "sha256": "e339161c4d21d7c191ed4d92c068fe7ef69947cb95cb379b52cd52201b6c0de2"
+    },
+    {
+     "name": "CAP-U-ABORT-Data",
+     "sha256": "0248a5638a7101678dd3422c912204d8feb22a2fe17c8c102c9a14876a4e4feb"
+    },
+    {
+     "name": "CAP-gsmSSF-gsmSCF-ops-args",
+     "sha256": "b3ef6cace6dabfe248b79138e9808e0ea62fbc04c4184e11ff60894f682eff2f"
+    },
+    {
+     "name": "CAP-gsmSSF-gsmSCF-pkgs-contracts-acs",
+     "sha256": "de024d92d16ea1757eb676f0f38a69bdcb8b7c01fea302a2a8fec85c22fe4e59"
+    },
+    {
+     "name": "CAP-gsmSCF-gsmSRF-ops-args",
+     "sha256": "0590cf34b4f007c496fd12566dfcbd0bad9a7c151fc1ea8c0a9837eb4ce067d0"
+    },
+    {
+     "name": "CAP-gsmSCF-gsmSRF-pkgs-contracts-acs",
+     "sha256": "dbaa6d41e7c952d1fdedc004551bb7a11e83b6a0635619d0d2b939c8747aa4c0"
+    },
+    {
+     "name": "CAP-SMS-ops-args",
+     "sha256": "4c3f8f14e548fee4ef7c6085311e0b42c0771a36f1a0520284cc332c9d076861"
+    },
+    {
+     "name": "CAP-smsSSF-gsmSCF-pkgs-contracts-acs",
+     "sha256": "30ba21c18b322f489c58d0b1933cb4f1f256b07d684116dc202d8afe4e1b7aa3"
+    },
+    {
+     "name": "CAP-gprsSSF-gsmSCF-ops-args",
+     "sha256": "c533fb78212e22d7ddce6ca0a9ec30e8784e449a8b9c0fd54e04faf91b1f8200"
+    },
+    {
+     "name": "CAP-GPRS-ReferenceNumber",
+     "sha256": "0d6b84446fe40d00245bba0230897f37c4162b738397b42d909ce74bfc184a83"
+    },
+    {
+     "name": "CAP-gprsSSF-gsmSCF-pkgs-contracts-acs",
+     "sha256": "f73373da2afc5eacaa6c8b698b9019376dc06f1afdabe095b777d49082c83e6e"
+    }
+   ]
+  },
+  {
+   "id": "ts33108",
+   "title": "3GPP TS 33.108 V19.1.0 (2026-12): 3G security; Handover interface for Lawful Interception (LI)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/33_series/33.108/33108-j10.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "files": [
+    "33108-j10-attachments.zip/CONF-HI3-IMS.asn",
+    "33108-j10-attachments.zip/CONFHI2Operations.asn",
+    "33108-j10-attachments.zip/CSvoice-HI3-IP.asn",
+    "33108-j10-attachments.zip/Eps-HI3-PS.asn",
+    "33108-j10-attachments.zip/EpsHI2Operations.asn",
+    "33108-j10-attachments.zip/GCSE-HI3.asn",
+    "33108-j10-attachments.zip/GCSEHI2Operations.asn",
+    "33108-j10-attachments.zip/HI3CCLinkData.asn",
+    "33108-j10-attachments.zip/IWLANUmtsHI2Operations.asn",
+    "33108-j10-attachments.zip/MBMSUmtsHI2Operations.asn",
+    "33108-j10-attachments.zip/Mms-HI3-PS.asn",
+    "33108-j10-attachments.zip/MmsHI2Operations.asn",
+    "33108-j10-attachments.zip/ProSeHI2Operations.asn",
+    "33108-j10-attachments.zip/ThreeGPP-HI1NotificationOperations.asn",
+    "33108-j10-attachments.zip/Umts-HI3-PS.asn",
+    "33108-j10-attachments.zip/UMTS-HI3CircuitLIOperations.asn",
+    "33108-j10-attachments.zip/UmtsCS-HI2Operations.asn",
+    "33108-j10-attachments.zip/UmtsHI2Operations.asn",
+    "33108-j10-attachments.zip/VoIP-HI3-IMS.asn"
+   ],
+   "left_out": [
+    {
+     "name": "",
+     "why": "clause G.2.1.3 prints type definitions under a header without a name, and no BEGIN or END: no module"
+    },
+    {
+     "name": "",
+     "why": "clause G.3.1.2 does the same"
+    }
+   ],
+   "bytes": 974064,
+   "sha256": "b532bb5e0a1c0439576a288e889cf440dabf658e954a71fdc499f6e1c7c33bba",
+   "modules": [
+    {
+     "name": "CONF-HI3-IMS",
+     "sha256": "13e91dab03f44f860b67e6f4e2e1879cf7f9a4dbae3dcba2406bb766851a55be"
+    },
+    {
+     "name": "CONFHI2Operations",
+     "sha256": "5ee278be6e9700e63dd8f5704a57374ee7975845220925164704995143c5e868"
+    },
+    {
+     "name": "CSvoice-HI3-IP",
+     "sha256": "77f258cbab9f01f81e1db57e7776eaee91fe96692ee52274f37bd72ebaf31898"
+    },
+    {
+     "name": "Eps-HI3-PS",
+     "sha256": "1403f8950aceafa6f30a7199f98cc4f3402840e07cd1a145f4441b46147d9d9b"
+    },
+    {
+     "name": "EpsHI2Operations",
+     "sha256": "ad12a50049a16b3bd021f926f9ae3081fbcfaf4b5745f91df187adb9ad522a80"
+    },
+    {
+     "name": "GCSE-HI3",
+     "sha256": "047e98cc3bf792b27a5b75400e9c976367f6a9485033014981fc72107ec1b681"
+    },
+    {
+     "name": "GCSEHI2Operations",
+     "sha256": "b522fba68512c45ac8c7d80894824b1ab175154bea6a54211bd0a05491c849ed"
+    },
+    {
+     "name": "HI3CCLinkData",
+     "sha256": "0a807a6d67e095a4cc94c95201a7243529d825aca49eb275c5a77e101fbad7f4"
+    },
+    {
+     "name": "IWLANUmtsHI2Operations",
+     "sha256": "853c82cb1ac0629c42f6d1a8616b91a59406f05b2868408d5c9214ba0a8dc611"
+    },
+    {
+     "name": "MBMSUmtsHI2Operations",
+     "sha256": "c3e093ce6eab76f9e92508b9b98519897e0daee38e846f0fa2b3e16607fa64b6"
+    },
+    {
+     "name": "Mms-HI3-PS",
+     "sha256": "cd8f206d132ccc2369c2218cbbe45ec0df01b81444e01614bff0599907417f5b"
+    },
+    {
+     "name": "MmsHI2Operations",
+     "sha256": "3421af60cb85e3c21eb0aed2ada3441732bb1daf76df6557671a5f742fe6627d"
+    },
+    {
+     "name": "ProSeHI2Operations",
+     "sha256": "e50701706fffe5f982a382ae54cfa742c111c94e6700f5d47525ecdd7413f4df"
+    },
+    {
+     "name": "ThreeGPP-HI1NotificationOperations",
+     "sha256": "d1fb6a5925b23076ebb9f5759ea2f5eb68ceabf907be534341a23a1075bf621a"
+    },
+    {
+     "name": "Umts-HI3-PS",
+     "sha256": "55dde1d99835a90526b8ff892066c62cbc8ad61ec6ebd0cb51a1faabdb480dba"
+    },
+    {
+     "name": "UMTS-HI3CircuitLIOperations",
+     "sha256": "1723048c88fc0d98257de2031abcf199cd3b00a64948c2fbe50090b3614ae626"
+    },
+    {
+     "name": "UmtsCS-HI2Operations",
+     "sha256": "3deea42d2e94caae4d4d980d9cb06b212613eb34a40d383f7a9630f80ee006e0"
+    },
+    {
+     "name": "UmtsHI2Operations",
+     "sha256": "a4c620bbe91b8b5d9d7f4c400124df889ccb2230963cdf2934fd3da354b3488e"
+    },
+    {
+     "name": "VoIP-HI3-IMS",
+     "sha256": "99456b6b7c59666f3111eac9b842560aceab10ab1e76314e8dffa39524f07e30"
+    }
+   ]
+  },
+  {
+   "id": "ts33128",
+   "title": "3GPP TS 33.128 V19.9.0 (2026-12): Security; Protocol and procedures for Lawful Interception (LI); Stage 3",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/33_series/33.128/33128-j90.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "files": [
+    "33128-j90-attachments.zip/TS33128IdentityAssociation.asn",
+    "33128-j90-attachments.zip/TS33128Payloads.asn"
+   ],
+   "left_out": [
+    {
+     "name": "ConformantModule",
+     "why": "an example of the conventions of clause D.4, not the protocol's"
+    },
+    {
+     "name": "NonconformantModule",
+     "why": "an example of what clause D.4 advises against"
+    }
+   ],
+   "bytes": 1791642,
+   "sha256": "d4d1fce03a45c5603dbf3bc19a14074a165752158c1d51880adecf8bcc4cab80",
+   "modules": [
+    {
+     "name": "TS33128IdentityAssociation",
+     "sha256": "deddcda3bcae9169a48fc18e87a810823a7bb59baf4fe22becf1695cdedcf355"
+    },
+    {
+     "name": "TS33128Payloads",
+     "sha256": "b04829266b5884b3f0c086012d6c43769d545d705b224823f732abe7773fedc5"
+    }
+   ]
+  },
+  {
+   "id": "ts36331",
+   "title": "3GPP TS 36.331 V19.5.0 (2026-12): Evolved Universal Terrestrial Radio Access (E-UTRA); Radio Resource Control (RRC); Protocol specification",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.331/36331-j50.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 3686901,
+   "sha256": "af995df43e3b211153737e1dc394b9f87efdbc70a54d63f8d954a2679eec802d",
+   "modules": [
+    {
+     "name": "EUTRA-RRC-Definitions",
+     "sha256": "45e7de336b10d02242e369b77ae3b57de15257a19f6830f77befa4582131881f"
+    },
+    {
+     "name": "PC5-RRC-Definitions",
+     "sha256": "f63072ead47f9753b0a3c5b64bb41b12d2f62360c1d5951170f57d9f15bf6e5a"
+    },
+    {
+     "name": "NBIOT-RRC-Definitions",
+     "sha256": "129c4741c76e7727c9edbde5d4356329c5193a5e99350d9905098380189d84b3"
+    },
+    {
+     "name": "EUTRA-UE-Variables",
+     "sha256": "2f85abc2c275274b07dbf7aea04efbf93caa91874560dfab6d30e29031b3dd45"
+    },
+    {
+     "name": "NBIOT-UE-Variables",
+     "sha256": "6dbecc56d288cf703b2381799de1f24129bd7bafca2fbc5db6f3643fc9a374dd"
+    },
+    {
+     "name": "EUTRA-Sidelink-Preconf",
+     "sha256": "1f3fee89578540d0c5f7344273893acbcae3ef8c61a7ff31987a73780056005a"
+    },
+    {
+     "name": "EUTRA-InterNodeDefinitions",
+     "sha256": "f97ccbe30392741a13c779181888ca15c0df85f0ea905b7a99f91f16d75f67ab"
+    },
+    {
+     "name": "NBIOT-InterNodeDefinitions",
+     "sha256": "4bed10f61a4c8823af022cc5f70db277ccc8a8790172be00d95bc0f134d5550f"
+    }
+   ]
+  },
+  {
+   "id": "ts36413",
+   "title": "3GPP TS 36.413 V19.2.0 (2026-06): E-UTRAN; S1 Application Protocol (S1AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.413/36413-j20.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 1683066,
+   "sha256": "fa32efd47f0bed848add0c0f036615b238e87b8c99ba51e00749e3f27200167d",
+   "modules": [
+    {
+     "name": "S1AP-PDU-Descriptions",
+     "sha256": "79676b00626300f7d0cb3c02817e231bbde5b34681baa74ecb5b8f89d16a02de"
+    },
+    {
+     "name": "S1AP-PDU-Contents",
+     "sha256": "280894af93484dc4e5ab677c23b76979cfd317789b8419cb6a2045527d960236"
+    },
+    {
+     "name": "S1AP-IEs",
+     "sha256": "de636b11deba314d5bde79ae93f97d094f292a56a2038057fbdad8e8a866be25"
+    },
+    {
+     "name": "S1AP-CommonDataTypes",
+     "sha256": "d5eb3e2ab169cc7e25e33debe42d679a49af8d106bc228f450c17d6de661f607"
+    },
+    {
+     "name": "S1AP-Constants",
+     "sha256": "45cf7d3d3493ad93462846b9734d5965925e8211220c7243eccc71bce2cf143c"
+    },
+    {
+     "name": "S1AP-Containers",
+     "sha256": "81e63445b88fb613659c0f00005faac8e6d48d69980745399219af297ba7f577"
+    },
+    {
+     "name": "SonTransfer-IEs",
+     "sha256": "f48470cd6adb8b8369e9c44b136ada9cb4907d838ac8dec3aaeb5218f7c569ee"
+    }
+   ]
+  },
+  {
+   "id": "ts36423",
+   "title": "3GPP TS 36.423 V19.1.0 (2025-12): E-UTRAN; X2 application protocol (X2AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.423/36423-j10.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 2497544,
+   "sha256": "84c66487625748b329a0ba6c5f6fc05ac6f4a9fbd68f707c07ce0ad68427c522",
+   "modules": [
+    {
+     "name": "X2AP-PDU-Descriptions",
+     "sha256": "cfddd57ba9af655362e6d205c3172c080895f2b3ebf4e6627df1d20631f768d4"
+    },
+    {
+     "name": "X2AP-PDU-Contents",
+     "sha256": "b7b316ffe93edf7266c2d04bc95473a94ca56658ffdbae671aec0a731f21571f"
+    },
+    {
+     "name": "X2AP-IEs",
+     "sha256": "c37df406881f6446f256cb25464d08c6caf1427da843d7568a2897799d7a3839"
+    },
+    {
+     "name": "X2AP-CommonDataTypes",
+     "sha256": "e92d3358674d56a2762d211cd6c3d89c6964b304d13269d7a6750108433fd8b0"
+    },
+    {
+     "name": "X2AP-Constants",
+     "sha256": "672841c1de857f1a58fcf4b006156346e15aee1a4c437e5d282bad7446252865"
+    },
+    {
+     "name": "X2AP-Containers",
+     "sha256": "5632b8e53872810fcebc47ce3fb6f695b8ad16843bab8c5e945b5428430f0898"
+    }
+   ]
+  },
+  {
+   "id": "ts36443",
+   "title": "3GPP TS 36.443 V19.1.0 (2025-12): E-UTRAN; M2 Application Protocol (M2AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.443/36443-j10.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 388125,
+   "sha256": "1beb39916707ccfd612ac8cb600a01364c496019e04be8067e20e99c3c047934",
+   "modules": [
+    {
+     "name": "M2AP-PDU-Descriptions",
+     "sha256": "014c5a0977d4411a2779b6c2e9c5f3542dca53d4807e712c5c0d6f8ae53a95fe"
+    },
+    {
+     "name": "M2AP-PDU-Contents",
+     "sha256": "bc25ca098f27c5fa30900db5be7d47ab98cb509b14c3716dcd2c503761cd83c3"
+    },
+    {
+     "name": "M2AP-Ies",
+     "sha256": "548b7c58373a2ee08cfc48350476114ff8d71b213a04d7148373b340d5713a06"
+    },
+    {
+     "name": "M2AP-CommonDataTypes",
+     "sha256": "35d30ccdc8a5875b16b8ff373849f73f42227276979a4205dccd0cdfbfeb2177"
+    },
+    {
+     "name": "M2AP-Constants",
+     "sha256": "18d440274b5b33c82475a6939ed860e6cf6827c69e963885e95ce1c1306e64ad"
+    },
+    {
+     "name": "M2AP-Containers",
+     "sha256": "2ad410bf705ccbce57497ca2ad75bf5afe35a3637ea5dcdf2070b1853e3c27b3"
+    }
+   ]
+  },
+  {
+   "id": "ts36444",
+   "title": "3GPP TS 36.444 V19.0.0 (2025-09): E-UTRAN; M3 Application Protocol (M3AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.444/36444-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 269945,
+   "sha256": "c6fdf567be7d4ce99f6627bc061baccbad77dda3c00f1f403886895b0a81f8a1",
+   "modules": [
+    {
+     "name": "M3AP-PDU-Descriptions",
+     "sha256": "6557446cea50e757ab908ea2485f864f6aeabdce07623a62e1c795c641537921"
+    },
+    {
+     "name": "M3AP-PDU-Contents",
+     "sha256": "11595c6b3b17f7ee64fe959591686d651fffc02d295738c283b533636255a387"
+    },
+    {
+     "name": "M3AP-IEs",
+     "sha256": "eb912b0e1bba4903cdfd140952322c6624caa7c3692c2e8cd411c21f3babbd25"
+    },
+    {
+     "name": "M3AP-CommonDataTypes",
+     "sha256": "2fd361ab26d23c5b228fe38452831de3c4beff6d5a7e107b94f24a02fe3fe6af"
+    },
+    {
+     "name": "M3AP-Constants",
+     "sha256": "c98aab4d5998bb23375557342536b70da96f1265179cd93ad0723ec05e82f83d"
+    },
+    {
+     "name": "M3AP-Containers",
+     "sha256": "b009cbc01b94c70c662cd9905b89cc4ff75b00d334fb7aba578a4e6f696c17dc"
+    }
+   ]
+  },
+  {
+   "id": "ts36455",
+   "title": "3GPP TS 36.455 V19.0.0 (2025-09): E-UTRA; LTE Positioning Protocol A (LPPa)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.455/36455-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 484503,
+   "sha256": "fe91147c089c63121dd925c73786d0b69f1e3b60cc1ce55b55f01cc242f29f49",
+   "modules": [
+    {
+     "name": "LPPA-PDU-Descriptions",
+     "sha256": "7dc9047d8ac9128fa6054c7ba5141e50b2ffdb16c57431c8a8b80452457d9d2d"
+    },
+    {
+     "name": "LPPA-PDU-Contents",
+     "sha256": "e1f33b42c34a0c47ee7ed55dbae6f084b4eacf929456934ba472308121e96c45"
+    },
+    {
+     "name": "LPPA-IEs",
+     "sha256": "ad52c038d8833fb9045626b3c7583fc116c5fb78bcc4ca9e5433c4fbdf8e9532"
+    },
+    {
+     "name": "LPPA-CommonDataTypes",
+     "sha256": "36e39e142ddda1f468ecf46116d91a58cd298c86863a3e19688d1218727dc70a"
+    },
+    {
+     "name": "LPPA-Constants",
+     "sha256": "807d813ff7407559ab97228a321b455e1be506f80d5266d0456bf1e80aae64ed"
+    },
+    {
+     "name": "LPPA-Containers",
+     "sha256": "6da6f6abc574facd46fcc1ca22b6286d8790b43964434106d4a583b4ae62ab15"
+    }
+   ]
+  },
+  {
+   "id": "ts36459",
+   "title": "3GPP TS 36.459 V19.0.0 (2025-09): E-UTRAN; SLm interface Application Protocol (SLmAP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/36_series/36.459/36459-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "PL",
+   "bytes": 214571,
+   "sha256": "b4e0294e2b6feeaa56b58fd186994cf968a3d3bc4431c1f09c4dc449d758684b",
+   "modules": [
+    {
+     "name": "SLMAP-PDU-Descriptions",
+     "sha256": "a02d2b41251b7e02bb3438a9aa60fc53b54355646baac6a3f0dcae01a928f5b9"
+    },
+    {
+     "name": "SLMAP-PDU-Contents",
+     "sha256": "c55f3fdb6cfcbca4bc7001de92978f37d0f389502b12e54bfa8aa4ac48068a2d"
+    },
+    {
+     "name": "SLMAP-IEs",
+     "sha256": "be9c117d7c31c9c27b08c47bad0fa906c1b16db32678f859210690ac6c94ff0e"
+    },
+    {
+     "name": "SLMAP-CommonDataTypes",
+     "sha256": "6405e6b8769cd3dcb1694bff8ba6c01adda858f6dd97d2b32c6a086bc7af3b92"
+    },
+    {
+     "name": "SLMAP-Constants",
+     "sha256": "0c5969520e8ee4e2d5e4256ba07d2c1501c25ac0697cfe9aa71fa4085960ab89"
+    },
+    {
+     "name": "SLMAP-Containers",
+     "sha256": "3bd57b279f596564952a78e9016bf715ec732f22de5944f5fbe5c61434cf44cc"
+    }
+   ]
+  },
+  {
+   "id": "ts37355",
+   "title": "3GPP TS 37.355 V19.4.0 (2026-12): LTE Positioning Protocol (LPP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/37_series/37.355/37355-j40.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 1857758,
+   "sha256": "a960a2a9be39fb2ffe9a550a3ed779e0615da609f12bd9b2df669b791b159c41",
+   "modules": [
+    {
+     "name": "LPP-PDU-Definitions",
+     "sha256": "f17e54fafd7cf2d37608058b2503223dd48622ac5d9fa798685d5e078b1336c8"
+    },
+    {
+     "name": "LPP-Broadcast-Definitions",
+     "sha256": "51d7dddf7bada47766ca1fb34b08ef192f0c1d641e41338d66d5899672d3fb66"
+    }
+   ]
+  },
+  {
+   "id": "ts37473",
+   "title": "3GPP TS 37.473 V19.0.0 (2025-09): W1 interface; Application Protocol (W1AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/37_series/37.473/37473-j00.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 806816,
+   "sha256": "aba196e92f988821c2a8b264eea9fb36e35400a511b2e4c7dbd074471d4cc5a3",
+   "modules": [
+    {
+     "name": "W1AP-PDU-Descriptions",
+     "sha256": "abff2dc09093a50b0be8b5b52aef68341fc72c34aba93a0033e478fdd5d390d1"
+    },
+    {
+     "name": "W1AP-PDU-Contents",
+     "sha256": "815793f8cc0eb2103b7ac3efab6e7235a804b5463ab7e212134ced8ff999fe83"
+    },
+    {
+     "name": "W1AP-IEs",
+     "sha256": "48ee0f677b1bcea6571bdb5f297e705a52f74eb5f7d37ab86784517229a8719d"
+    },
+    {
+     "name": "W1AP-CommonDataTypes",
+     "sha256": "1d06e2f921af2bf33e223f7f5b8f5bfe854ed0e3677df5773c27b6a8e3722d2c"
+    },
+    {
+     "name": "W1AP-Constants",
+     "sha256": "78c60cb53d9bf0142cab14197083ece32f5a20476d73acbf1d8e65551bc4a0ca"
+    },
+    {
+     "name": "W1AP-Containers",
+     "sha256": "298575af2a456c7f8977ed7ac24f73742489d94d6bc74f28b13883a204edf538"
+    }
+   ]
+  },
+  {
+   "id": "ts37483",
+   "title": "3GPP TS 37.483 V19.5.0 (2026-12): E1 Application Protocol (E1AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/37_series/37.483/37483-j50.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 1461780,
+   "sha256": "52350c008d98ba719d1da950c850ae9498df6186b2930cbb569175e3e1a82596",
+   "modules": [
+    {
+     "name": "E1AP-PDU-Descriptions",
+     "sha256": "a72acea46e6e5dde8f8252a26691fe10f867c20eb1a7e11de2a5796603b2983d"
+    },
+    {
+     "name": "E1AP-PDU-Contents",
+     "sha256": "5cfd4a62d4364986a24cad591c5713936fe381727e596894dbec42f574ef1b7b"
+    },
+    {
+     "name": "E1AP-IEs",
+     "sha256": "a99abca7a90e7ff467aaff000de129f4ab3c2ca271f335c78b78e139f2d024ad"
+    },
+    {
+     "name": "E1AP-CommonDataTypes",
+     "sha256": "58adea8660f14ef0bbdab1b030627a46b3a819a6536ca6082776d723c532c9c7"
+    },
+    {
+     "name": "E1AP-Constants",
+     "sha256": "e01576da500d5511d4f5c996688d34edafe9c4d2efec4aa72b89e40d6705139c"
+    },
+    {
+     "name": "E1AP-Containers",
+     "sha256": "0a7600dc78da32de3255c086fdb444c82e6bbc67e144235d68c7e259d09b9386"
+    }
+   ]
+  },
+  {
+   "id": "ts38331",
+   "title": "3GPP TS 38.331 V19.5.0 (2026-12): NR; Radio Resource Control (RRC); Protocol specification",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/38_series/38.331/38331-j50.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 4351101,
+   "sha256": "d0ec5d4d06bb0d685ad82e199a4d47bb822a4ccb5b021ea7fed72fa8bd0196fe",
+   "modules": [
+    {
+     "name": "NR-RRC-Definitions",
+     "sha256": "4826108514e2b86a5906b1cfe733506589bbaeacac460310a1934e9b69ca76f0"
+    },
+    {
+     "name": "PC5-RRC-Definitions",
+     "sha256": "806735c844fc17feec878a6b1d6659e1136e44ec81e94f2a6922f1ffd2d0c6df"
+    },
+    {
+     "name": "NR-UE-Variables",
+     "sha256": "179ed3a5ba059b430ae4ae680d1e57d914389d790281e706f9b2513a7b5f77aa"
+    },
+    {
+     "name": "NR-Sidelink-Preconf",
+     "sha256": "c19a900250cad2ed7883e8b2c2bb85a34f3a51ef901f6466a123d6581f8618e6"
+    },
+    {
+     "name": "NR-Sidelink-DiscoveryMessage",
+     "sha256": "34bf6db125af9f3cdd000da5a4adbdf5af8056a94f4d86b70ef46983467a2130"
+    },
+    {
+     "name": "NR-InterNodeDefinitions",
+     "sha256": "fae63222f6ccc4f70b99ca5bd60d1f50730a33f538acee84360241958eee8dbd"
+    }
+   ]
+  },
+  {
+   "id": "ts38413",
+   "title": "3GPP TS 38.413 V19.4.0 (2026-09): NG-RAN; NG Application Protocol (NGAP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/38_series/38.413/38413-j40.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 3723925,
+   "sha256": "7e559e1cfdcea8459e0b0c9e58f91b603c5f60ebebbda949b4d06acf4fcc5a4f",
+   "modules": [
+    {
+     "name": "NGAP-PDU-Descriptions",
+     "sha256": "b047d20b534afb1182b60760f67a9a65cfa89163e13f81d36de57b3f71e20cec"
+    },
+    {
+     "name": "NGAP-PDU-Contents",
+     "sha256": "c8b63e1dc730b83bf7715c88c96f2034c3acfabad05804273a8ecbdd5e66109b"
+    },
+    {
+     "name": "NGAP-IEs",
+     "sha256": "fa6638c4e86b316201b6e945dff5a19b665d9479a545ace8332f06a583d1a094"
+    },
+    {
+     "name": "NGAP-CommonDataTypes",
+     "sha256": "5798c203e98ab6520186f4f68cc702085c23f90d00b57ae8f885f3d43c78941c"
+    },
+    {
+     "name": "NGAP-Constants",
+     "sha256": "2f178ece9a080d3c98053f132c99f65f64907f08e3dd123834c7e0772d4a280a"
+    },
+    {
+     "name": "NGAP-Containers",
+     "sha256": "51f1b700da52e372fc9f574fbe52fe41d9111195d5c8f91482dda8bfb6dff441"
+    }
+   ]
+  },
+  {
+   "id": "ts38423",
+   "title": "3GPP TS 38.423 V19.5.0 (2026-12): NG-RAN; Xn application protocol (XnAP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/38_series/38.423/38423-j50.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 2966030,
+   "sha256": "847f41cfe2c595f654b988876fa84932dd4d2109684f64217fc0df0c78075703",
+   "modules": [
+    {
+     "name": "XnAP-PDU-Descriptions",
+     "sha256": "49eb4ba9dc53b696df1710c98e897191ea0e73ada4e72039edd0762f326ead1f"
+    },
+    {
+     "name": "XnAP-PDU-Contents",
+     "sha256": "6ccbecbd4b25c695e0bac7993b2c0595e2efeafc235605f334de2214c0f4d99f"
+    },
+    {
+     "name": "XnAP-IEs",
+     "sha256": "853f86e20a0405facb6eb9285e85d6e7a753efb4d6ecbe6a48db7e66a561f857"
+    },
+    {
+     "name": "XnAP-CommonDataTypes",
+     "sha256": "fabfbd8ab672d3b90528f50d30d1157d90738624bca0fa0df8e71fe53a04e524"
+    },
+    {
+     "name": "XnAP-Constants",
+     "sha256": "e1e1c3854dada983a96cbaa3eaa405e57b5cebf2f7106928325a2e8318f8586d"
+    },
+    {
+     "name": "XnAP-Containers",
+     "sha256": "53eb6e031c63fe665cb2c6f2ac43a74f880d44009b320e55db5a7f3534292c77"
+    }
+   ]
+  },
+  {
+   "id": "ts38455",
+   "title": "3GPP TS 38.455 V19.3.0 (2026-09): NG-RAN; NR Positioning Protocol A (NRPPa)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/38_series/38.455/38455-j30.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 956862,
+   "sha256": "cb73a2e7a988885ce525626d74a4f6a95cdf804845f76c1ecd1ba6d0cda283a6",
+   "modules": [
+    {
+     "name": "NRPPA-PDU-Descriptions",
+     "sha256": "eec871428e5fe5c18bcbed06f1e8da99a85270f9f3813b8ca9c7edd58a1f9e5c"
+    },
+    {
+     "name": "NRPPA-PDU-Contents",
+     "sha256": "0ef4d5a6c70ca72b443577e14b7a86bfbd0e11d73205eda2b8cac850bc666a8d"
+    },
+    {
+     "name": "NRPPA-IEs",
+     "sha256": "aa6ab9f6511dfb42ec9b50fa4eba52b9551fcff599851f54783b82729beffdef"
+    },
+    {
+     "name": "NRPPA-CommonDataTypes",
+     "sha256": "1a48a86629c6997c42e1b8710f1783f6f61c309c284df545cf9ab0760050d272"
+    },
+    {
+     "name": "NRPPA-Constants",
+     "sha256": "083f7a55a5e990d6fd8f2ef61c9f62a01273ef4cd91fb7230876178f50d4c585"
+    },
+    {
+     "name": "NRPPA-Containers",
+     "sha256": "17f90546d644bb10da9e9ac1b59b83c1070f60e3e127831b1d7ddd5aaecc11db"
+    }
+   ]
+  },
+  {
+   "id": "ts38473",
+   "title": "3GPP TS 38.473 V19.5.0 (2026-12): NG-RAN; F1 application protocol (F1AP)",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/38_series/38.473/38473-j50.zip",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched by its pinned URL and SHA-256 and never vendored",
+   "vendored": false,
+   "marks": "ASN1START",
+   "bytes": 3321139,
+   "sha256": "ef86e4884d1ba53315a9352e0c1fb1594908244a29aeb855c5d19905c8b14fe0",
+   "modules": [
+    {
+     "name": "F1AP-PDU-Descriptions",
+     "sha256": "d2a8728512d39a85b69a4b8f6e70abe609cdb4936a159e7fab2f57f76b2af3b0"
+    },
+    {
+     "name": "F1AP-PDU-Contents",
+     "sha256": "524ceae8b3487cd825828e1446baa357408031b75248747a911e4ea1ec0d297f"
+    },
+    {
+     "name": "F1AP-IEs",
+     "sha256": "fb90726dbfd66cbe3e163e88806d38f6767291c7140fd577f3b334a262dbf0cb"
+    },
+    {
+     "name": "F1AP-CommonDataTypes",
+     "sha256": "d814b70c09e74fbab02744aa01677ec8d629ebde2bfd2a846a3d30da5217845e"
+    },
+    {
+     "name": "F1AP-Constants",
+     "sha256": "f0143af661eb777aa24b622b294b397767f5b6f5a712e74053f424ee3711c34c"
+    },
+    {
+     "name": "F1AP-Containers",
+     "sha256": "1331e804b85ff0dbdaa02816cb7be2c695e2ee6ab41a3ca19bd68ac2f3daf565"
+    }
+   ]
   }
  ],
  "pending": [
   {
    "id": "itu-x500",
    "what": "ITU-T's X.500-series modules (X.501 UsefulDefinitions and InformationFramework, X.509 AuthenticationFramework, X.520 SelectedAttributeTypes and UpperBounds), which PKCS #9, #10 and #12 import",
-   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored"
+   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S)"
   },
   {
-   "id": "3gpp",
-   "what": "3GPP control-plane modules: RRC (TS 38.331, TS 36.331), NGAP (TS 38.413), S1AP (TS 36.413)",
-   "why": "the 3GPP specification host is not reachable from the environment the corpus was built in; the modules are extracted from the specifications' text, under 3GPP's copyright notice, so they would be fetched by pin, not vendored"
+   "id": "itu-rose-tc",
+   "what": "ITU-T's X.880 (Remote-Operations-Information-Objects), Q.773 (TCAPMessages, DialoguePDUs) and Q.775 (TC-Notation-Extensions), which the operations of MAP (TS 29.002), CAP (TS 29.078) and the supplementary services (TS 24.080) import",
+   "why": "ITU-T's site was unreachable when the corpus was built, and its modules are under ITU-T's copyright: fetched by pin when reachable, never vendored. Deferred at the owner's direction (IF-1S). With X.880's module at hand every module of TS 29.002 and TS 24.080 compiles where the others that are not are passed over"
+  },
+  {
+   "id": "etsi-in-li",
+   "what": "ETSI's CS1-DataTypes (ETS 300 374-1) and CS2-datatypes (EN 301 140-1), which CAP imports; HI2Operations (TS 101 671) and IPAccessPDU (TS 102 232-3), which 3GPP's Lawful Interception modules (TS 33.108, TS 33.128) import; and MobileDomainDefinitions, which TS 29.002 imports and does not print",
+   "why": "ETSI's delivery site has most of them as files beside the documents, whose reproduction ETSI reserves: by pin, never vendored. TS 33.108 needs two more that only a PDF prints (TS101909201 and TS101909202, TS 101 909-20-1 and -20-2), the second with a reference misprinted, LIIdType for LIIDType; with those taken out by hand it compiles whole. CAP's own CAP-datatypes lacks commas, and its templates have dummies that they do not use (X.683 8.6)"
+  },
+  {
+   "id": "3gpp-doc",
+   "what": "3GPP's RRC of UMTS (TS 25.331)",
+   "why": "its archive holds a document in the older binary format (.doc) alone, which the reader of 3GPP's archives refuses"
   },
   {
    "id": "etsi-its",
    "what": "ETSI ITS messages: ITS-Container (TS 102 894-2), CAM (EN 302 637-2), DENM (EN 302 637-3)",
-   "why": "the ETSI forge is not reachable from the environment the corpus was built in; license to be reviewed when it is"
-  },
-  {
-   "id": "asn1c",
-   "what": "asn1c's test grammars (BSD-2-Clause)",
-   "why": "many are deliberate negative cases, each needing its own expected verdict; a later IF-1 slice"
+   "why": "ETSI's delivery site has them in PDFs alone. As files they are on its forge, which is not reachable from the environment the corpus was built in; license to be reviewed when it is"
   },
   {
    "id": "asn1scc",
    "what": "asn1scc's test grammars",
-   "why": "license not yet reviewed"
+   "why": "GPL-2.0-or-later, with the ASN1SCC exception for its runtime libraries and for what it generates: to be read by pin, never vendored. The release that the comparators pin has the compiler alone, without a grammar"
   }
  ],
  "dropped": [

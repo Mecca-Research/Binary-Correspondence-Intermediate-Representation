@@ -2,7 +2,7 @@
 
 #682 established, against the oracle's own encoders, that a **schema-free** encode column is
 not the decode column's mirror: `encode_der` takes a value and no type, and every other
-encoder takes the type first, because X.697 §22.2 puts member *identifiers* in a JER document
+encoder takes the type first, because X.697 §27.3.2 puts member *identifiers* in a JER document
 and an identifier exists only in the schema. So a schema-free harness would yield a two-row
 table with JER missing — an unfinished implementation, not the law it is.
 
@@ -60,9 +60,9 @@ from .constraints import (
     Constraint,
     effective_size_constraint,
     effective_value_constraint,
-    root_alphabet,
     root_size_bounds,
     root_value_bounds,
+    type_alphabet,
 )
 from .schema import Asn1Type, Choice, Primitive, Reference, Sequence, SequenceOf
 from .tags import Asn1Error, TagClass, Universal
@@ -74,6 +74,15 @@ PLAN_VERSION = 5
 #: is version 5, byte for byte, and a version-5 reader refuses this one (§5.1: unknown required
 #: descriptor features fail closed).
 PLAN_VERSION_TAGGED = 6
+#: The version a plan carries when a node is a contents-constrained octet string (X.682 §11,
+#: `OCTET STRING (CONTAINING T)` without ENCODED BY): its node says so on a `contains` line.
+#: BER, DER, OER and PER carry such a value's octets as they are, and the plan emits them so;
+#: X.697 §25.4 makes JER write the CONTAINED value instead, which the value stream does not
+#: carry, so the JER emitter refuses the node by name. Before this the plan wrote hex there --
+#: a JER document of a different value, silently (IF-3's differential found it). A plan with
+#: no such node keeps version 5 or 6, byte for byte; a version-5 or -6 reader refuses this
+#: one (§5.1: unknown required descriptor features fail closed).
+PLAN_VERSION_CONTAINING = 7
 PLAN_COMPILER = "bcir-encode-plan/1"
 
 #: The longest DEFAULT value recorded, in neutral-stream octets. Stated rather than
@@ -219,8 +228,7 @@ class EncodeNode:
     #: The enumeration ROOT as `(identifier, number)` pairs, in source order. **Both halves
     #: are load-bearing and to different rules.** X.690 §8.4 and X.696 §11 encode the
     #: *number*, which the value stream already carries. X.697 §22.2 encodes the
-    #: *identifier* — "the identifier of the chosen enumeration item" — and says so
-    #: explicitly because it cannot be derived from the number. X.691 §14.1 encodes neither:
+    #: *identifier*, which cannot be derived from the number. X.691 §14.1 encodes neither:
     #: it encodes the value's INDEX into the root sorted ascending. One field, three
     #: readings, and a plan that carried only names could not serve the third.
     enumeration: tuple[tuple[str, int], ...] = ()
@@ -236,6 +244,12 @@ class EncodeNode:
     #: type is folded into the member, where version 5 already put it, so this holds only
     #: what version 5 could not say. Version 6.
     tags: tuple[tuple[str, int, bool], ...] = ()
+    #: X.682 §11's contents constraint without ENCODED BY, on an octet string. Version 7.
+    contains: bool = False
+    #: An ENUMERATED's items after its `...`, in order. X.691 §14.3 writes one as its index among
+    #: them and X.697 §22.2 as its identifier. The `enum=` field has them after a `+`, so a plan
+    #: without any is what it was, and a reader from before them refuses one that has some.
+    additions: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -280,6 +294,8 @@ def _serialize_node(node: EncodeNode, path: str, out: list[str]) -> None:
     # Version 2 was exactly this addition; version 3 adds the optional `constraint` line
     # below, which a node emits only when it has something an encoder would read.
     enumeration = "|".join(f"{name}:{number}" for name, number in node.enumeration)
+    if node.additions:
+        enumeration += "+" + "|".join(f"{name}:{number}" for name, number in node.additions)
     # `type` is LAST because it is the only free-text field on the line. A type name may
     # contain a space — `SEQUENCE OF INTEGER` is an ordinary one — and the descriptor's
     # tokens are space-delimited, so a reader parsing named fields *after* it would split
@@ -297,6 +313,8 @@ def _serialize_node(node: EncodeNode, path: str, out: list[str]) -> None:
     if node.tags:
         layers = " ".join(f"{cls}:{number}:{'1' if exp else '0'}" for cls, number, exp in node.tags)
         out.append(f"tags {here} {layers}")
+    if node.contains:
+        out.append(f"contains {here}")
     for member in node.members:
         out.append(
             f"member {here} {member.index} name={member.name} id={member.identifier} "
@@ -352,8 +370,22 @@ def compile_encode_plan(
         type_name=type_name,
         source_sha256=hashlib.sha256(source).hexdigest(),
         root=root,
-        plan_version=PLAN_VERSION_TAGGED if _has_node_tags(root) else PLAN_VERSION,
+        plan_version=(
+            PLAN_VERSION_CONTAINING
+            if _has_contains(root)
+            else PLAN_VERSION_TAGGED
+            if _has_node_tags(root)
+            else PLAN_VERSION
+        ),
         _kind=kind,
+    )
+
+
+def _has_contains(node: EncodeNode) -> bool:
+    if node.contains:
+        return True
+    return any(_has_contains(m.node) for m in node.members) or (
+        node.element is not None and _has_contains(node.element)
     )
 
 
@@ -398,7 +430,9 @@ def _compile_untagged(kind: Asn1Type, path: str, depth: int) -> EncodeNode:
             type_name=kind.name,
             constraint=constraint,
             enumeration=_record_enumeration(kind, path),
+            additions=_record_items(kind.enum_extension or (), path),
             extensible=bool(getattr(kind, "enum_extensible", False)),
+            contains=kind.contains is not None and kind.encoded_by is None,
         )
     if isinstance(kind, Sequence):
         return EncodeNode(
@@ -458,7 +492,8 @@ def _record_constraint(kind, path: str) -> EncodeConstraint | None:
     size_low, size_high = effective_size_constraint(constraint)
     (root_value_low, root_value_high), value_extensible = root_value_bounds(constraint)
     (root_size_low, root_size_high), size_extensible = root_size_bounds(constraint)
-    alphabet = root_alphabet(constraint)
+    universal = getattr(kind, "universal", None)
+    alphabet = None if universal is None else type_alphabet(universal, constraint)
     recorded = EncodeConstraint(
         value_low=value_low,
         value_high=value_high,
@@ -505,10 +540,10 @@ def _record_enumeration(kind: Primitive, path: str) -> tuple[tuple[str, int], ..
     """The enumeration root, refusing an ENUMERATED that has none.
 
     A bare ENUMERATED is encodable under X.690 and X.696, which read the *number* the value
-    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as
-    "the identifier of the chosen enumeration item", and no identifier can be derived from a
-    number — nor under X.691, whose §14.1 needs the whole root to compute an index. The
-    oracle's `encode_jer` refuses it for exactly that reason.
+    already carries. It is NOT encodable under X.697 — §22.2 spells an enumerated value as the
+    identifier of its item, and no identifier can be derived from a number — nor under X.691,
+    whose §14.1 needs the whole root to compute an index. The oracle's `encode_jer` refuses it
+    for exactly that reason.
 
     Version 3 compiled such a type happily and the JER emitter wrote the bare number: a
     document the oracle would not have produced and a JER decoder cannot map back. Refusing
@@ -526,15 +561,19 @@ def _record_enumeration(kind: Primitive, path: str) -> tuple[tuple[str, int], ..
             f"be derived from a number alone. One plan drives all four, so it is refused "
             f"here rather than producing a JER document of the wrong shape"
         )
-    for name, _number in enumeration:
-        if not name or any(character in name for character in "|: \n"):
+    return _record_items(enumeration, path)
+
+
+def _record_items(items, path: str) -> tuple[tuple[str, int], ...]:
+    for name, _number in items:
+        if not name or any(character in name for character in "|+: \n"):
             raise Asn1Error(
                 f"{path}: the enumeration identifier {name!r} contains a character the "
                 f"descriptor's `name:number|...` field uses as a separator; X.680 §12.4 "
                 f"gives an identifier no such character, so this is a malformed schema "
                 f"rather than a format limitation"
             )
-    return tuple((str(name), int(number)) for name, number in enumeration)
+    return tuple((str(name), int(number)) for name, number in items)
 
 
 def _compile_members(kind, path: str, depth: int) -> tuple[EncodeMember, ...]:

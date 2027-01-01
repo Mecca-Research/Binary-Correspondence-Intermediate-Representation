@@ -1,0 +1,201 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_duration:_CC",
+  "bcir.tests.test_asn1_cgen_duration:test_a_duration_is_the_numbers_of_its_elements",
+  "bcir.tests.test_asn1_cgen_duration:test_a_zero_element_is_there_only_where_it_is_the_last",
+  "bcir.tests.test_asn1_cgen_duration:test_weeks_stand_alone_and_something_is_there",
+  "bcir.tests.test_asn1_cgen_duration:test_no_element_is_negative",
+  "bcir.tests.test_asn1_cgen_duration:test_a_fraction_has_as_many_digits_as_it_says",
+  "bcir.tests.test_asn1_cgen_duration:test_the_notation_of_ber_is_that_of_x680",
+  "bcir.tests.test_asn1_cgen_duration:test_what_the_c_has_no_number_for_is_past_the_limit",
+  "bcir.tests.test_asn1_cgen_duration:test_a_duration_stands_wherever_a_type_does",
+  "bcir.tests.test_asn1_cgen_duration:test_a_list_of_the_shortest_is_read"
+ ],
+ "faults": [
+  {
+   "label": "DU1 the C writes a zero element that is not the last",
+   "expects": "test_a_zero_element_is_there_only_where_it_is_the_last",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    d->has_@ = !less || d->@ != 0u;\\n",
+   "new": "    d->has_@ = !less || d->@ != 0u || less;\\n"
+  },
+  {
+   "label": "DU2 the C leaves a zero element out that is the last",
+   "expects": "test_a_duration_is_the_numbers_of_its_elements",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    d->has_@ = !less || d->@ != 0u;\\n",
+   "new": "    d->has_@ = (!less || d->@ != 0u) && d->@ != 0u;\\n"
+  },
+  {
+   "label": "DU3 the C has weeks beside another element",
+   "expects": "test_weeks_stand_alone_and_something_is_there",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (!v->has_weeks == !({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\\n",
+   "new": "  if (!v->has_weeks && !({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\\n"
+  },
+  {
+   "label": "DU4 the C has a DURATION of no element",
+   "expects": "test_weeks_stand_alone_and_something_is_there",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (!v->has_weeks == !({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\\n",
+   "new": "  if (v->has_weeks && ({_elements('v->has_@', ' || ', _BUT_WEEKS)})) return P_E_VALUE;\\n"
+  },
+  {
+   "label": "DU5 the C has a fraction of more digits than it says",
+   "expects": "test_a_fraction_has_as_many_digits_as_it_says",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (v->number_of_digits == 0u ? most != 0u : P_decimals(most) > v->number_of_digits) return P_E_VALUE;\n",
+   "new": "  if (v->number_of_digits == 0u && most != 0u) return P_E_VALUE;\n"
+  },
+  {
+   "label": "DU6 the C forgets the value of a fraction without digits",
+   "expects": "test_a_fraction_has_as_many_digits_as_it_says",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (v->number_of_digits == 0u ? most != 0u : P_decimals(most) > v->number_of_digits) return P_E_VALUE;\n",
+   "new": "  if (v->number_of_digits != 0u && P_decimals(most) > v->number_of_digits) return P_E_VALUE;\n"
+  },
+  {
+   "label": "DU7 the C reads a fraction of no digits as none",
+   "expects": "test_a_fraction_has_as_many_digits_as_it_says",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                code += \"  if (v->number_of_digits == 0u) return P_E_MALFORMED;\\n\"\n",
+   "new": "                pass\n"
+  },
+  {
+   "label": "DU8 the C has a negative number for one that is past what it holds",
+   "expects": "test_no_element_is_negative",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if self.per:\n            numbers = \" | \".join(",
+   "new": "        if False:\n            numbers = \" | \".join("
+  },
+  {
+   "label": "DU9 the C reads a zero element that is not the last",
+   "expects": "test_a_zero_element_is_there_only_where_it_is_the_last",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"  if (!P_duration_is(&held, v)) return P_E_MALFORMED;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "DU10 the C has a number past 63 bits",
+   "expects": "test_what_the_c_has_no_number_for_is_past_the_limit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (most > (uint64_t)INT64_MAX || v->number_of_digits >= @MOST@u) return P_E_LIMIT;\n",
+   "new": "  if (v->number_of_digits >= @MOST@u) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "DU11 the C asks of a fraction's digits only whether they fit in memory",
+   "expects": "test_what_the_c_has_no_number_for_is_past_the_limit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (most > (uint64_t)INT64_MAX || v->number_of_digits >= @MOST@u) return P_E_LIMIT;\n",
+   "new": "  if (most > (uint64_t)INT64_MAX) return P_E_LIMIT;\n"
+  },
+  {
+   "label": "DU12 the C has a notation of any length",
+   "expects": "test_what_the_c_has_no_number_for_is_past_the_limit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return P_duration_size(d) >= @MOST@u ? P_E_LIMIT : P_OK;\n",
+   "new": "  return P_OK;\n"
+  },
+  {
+   "label": "DU13 the C compares a DURATION with its DEFAULT by its notation",
+   "expects": "test_a_duration_stands_wherever_a_type_does",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return f\"P_duration_same(&{a}, &{b})\"\n",
+   "new": "        return f\"P_duration_is(&{a}, &{b})\"\n"
+  },
+  {
+   "label": "DU14 the C has the elements of a day behind no `T`",
+   "expects": "test_a_duration_is_the_numbers_of_its_elements",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            f\"  if ({_elements('d->has_@', ' || ', _OF_A_CLOCK)}) *p++ = 'T';\\n\"\n",
+   "new": "            f\"  if (d->has_hours) *p++ = 'T';\\n\"\n"
+  },
+  {
+   "label": "DU15 the C reads no comma for the stop",
+   "expects": "test_a_zero_element_is_there_only_where_it_is_the_last",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i < n && (p[i] == '.' || p[i] == ',')) {",
+   "new": "    if (i < n && p[i] == '.') {"
+  },
+  {
+   "label": "DU16 the C reads a number with a zero in front",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i == from || (p[from] == '0' && i - from > 1u)) return P_E_MALFORMED;\n",
+   "new": "    if (i == from) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "DU17 the C reads a fraction with nothing in front",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (i == from || (p[from] == '0' && i - from > 1u)) return P_E_MALFORMED;\n",
+   "new": "    if (p[from] == '0' && i - from > 1u) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "DU18 the C reads a fraction of an element that is not the last",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (i == from || i + 1u != n) return P_E_MALFORMED;\n",
+   "new": "      if (i == from) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "DU19 the C reads a stop with nothing behind",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (i == from || i + 1u != n) return P_E_MALFORMED;\n",
+   "new": "      if (i + 1u != n) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "DU20 the C reads the elements in any order",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    while (at < end && (i == n || designator[at] != p[i])) at++;\n",
+   "new": "    at = end == 4u ? 0u : 4u;\n    while (at < end && (i == n || designator[at] != p[i])) at++;\n"
+  },
+  {
+   "label": "DU21 the C reads a `T` in front of each element of a day",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (p[i] == 'T' && end == 4u) {\n",
+   "new": "    if (p[i] == 'T') {\n"
+  },
+  {
+   "label": "DU22 the C reads the elements of a day without a `T`",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    while (at < end && (i == n || designator[at] != p[i])) at++;\n    if (at == end) return P_E_MALFORMED;\n",
+   "new": "    while (at < 7u && (i == n || designator[at] != p[i])) at++;\n    if (at == 7u) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "DU23 the C reads a number past 63 bits as another one",
+   "expects": "test_what_the_c_has_no_number_for_is_past_the_limit",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (st == P_OK && past) st = P_E_LIMIT;\n",
+   "new": ""
+  },
+  {
+   "label": "DU24 the C says of what it reads that the caller's value is none",
+   "expects": "test_weeks_stand_alone_and_something_is_there",
+   "path": "bcir/asn1/cgen.py",
+   "old": "if (st != P_OK) return st == P_E_VALUE ? P_E_MALFORMED : st;\\n\"\n            \"  if (!P_duration_is(",
+   "new": "if (st != P_OK) return st;\\n\"\n            \"  if (!P_duration_is("
+  },
+  {
+   "label": "DU25 the C says of a notation that it reads that the caller's value is none",
+   "expects": "test_the_notation_of_ber_is_that_of_x680",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  return st == P_E_VALUE ? P_E_MALFORMED : st;\n}\n\"\"\"\n).replace(\"@MOST@\"",
+   "new": "  return st;\n}\n\"\"\"\n).replace(\"@MOST@\""
+  },
+  {
+   "label": "DU26 the C has no list of the shortest DURATIONs of PER",
+   "expects": "test_a_list_of_the_shortest_is_read",
+   "path": "bcir/asn1/cgen.py",
+   "old": "some = 13 if self.per else 24",
+   "new": "some = 14 if self.per else 24"
+  }
+ ]
+}

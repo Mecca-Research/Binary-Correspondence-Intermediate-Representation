@@ -1,0 +1,226 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_set_order:test_elements_of_one_field_are_in_the_oracles_order",
+  "bcir.tests.test_asn1_set_order:test_elements_of_several_fields_are_in_the_oracles_order",
+  "bcir.tests.test_asn1_set_order:test_sets_within_sets_are_in_the_oracles_order",
+  "bcir.tests.test_asn1_set_order:test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+  "bcir.tests.test_asn1_set_order:test_a_sort_costs_what_the_size_of_a_set_allows",
+  "bcir.tests.test_asn1_set_order:test_an_encoder_takes_the_room_its_header_names"
+ ],
+ "faults": [
+  {
+   "label": "SO-1 a decoder orders the elements by their bits as they stand in the message",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"      e.first = {'r->mark' if marks else 'SIZE_MAX'};\\n      e.end = r->pos;\\n\"",
+   "new": "\"      e.first = SIZE_MAX;\\n      e.end = r->pos;\\n\""
+  },
+  {
+   "label": "SO-2 an encoder orders the elements by their bits as they stand in the message",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (w->mark != SIZE_MAX) first = w->mark - 8u * (size_t)(s->base - w->start); /* @mark */\n",
+   "new": "  if (w->mark == 0u) first = 0u; /* @mark */\n"
+  },
+  {
+   "label": "SO-3 a decoder forgets where the element around a set was first padded",
+   "expects": "test_sets_within_sets_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (outer != SIZE_MAX) r->mark = outer;\\n",
+   "new": "      r->mark = outer;\\n"
+  },
+  {
+   "label": "SO-4 an encoder forgets where the element around a set was first padded",
+   "expects": "test_sets_within_sets_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (s->mark == SIZE_MAX) s->mark = w->mark; /* @mark */\n",
+   "new": "  (void)s->mark; /* @mark */\n"
+  },
+  {
+   "label": "SO-5 a decoder keeps the last padding of an element, not its first",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (r->mark == SIZE_MAX) r->mark = r->pos; /* @mark */\n",
+   "new": "  r->mark = r->pos; /* @mark */\n"
+  },
+  {
+   "label": "SO-6 an encoder keeps the last padding of an element, not its first",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (w->mark == SIZE_MAX) w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */\n",
+   "new": "  w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */\n"
+  },
+  {
+   "label": "SO-7 a decoder knows of no padding where an element stands on an octet boundary",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (r->mark == SIZE_MAX) r->mark = r->pos; /* @mark */\n",
+   "new": "  if (r->mark == SIZE_MAX && (r->pos & 7u) != 0u) r->mark = r->pos; /* @mark */\n"
+  },
+  {
+   "label": "SO-8 an encoder knows of no padding where an element stands on an octet boundary",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (w->mark == SIZE_MAX) w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */\n",
+   "new": "  if (w->mark == SIZE_MAX && (w->n & 7u) != 0u) w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */\n"
+  },
+  {
+   "label": "SO-9 the elements put in their order keep the padding that they had",
+   "expects": "test_elements_of_several_fields_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (st == P_OK) st = P_put_from(w, copy, e.at, e.first == SIZE_MAX ? e.end : e.first);\n      if (st == P_OK && e.first != SIZE_MAX) {\n",
+   "new": "      if (st == P_OK) st = P_put_from(w, copy, e.at, e.end);\n      if (st == P_OK && e.first == 0u) {\n"
+  },
+  {
+   "label": "SO-10 a set within an element put in its order leaves no trace of its padding",
+   "expects": "test_sets_within_sets_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    s->mark = w->mark; /* @mark */\n",
+   "new": "    s->mark = SIZE_MAX; /* @mark */\n"
+  },
+  {
+   "label": "SO-11 the fragments' lengths are left out of a set put in its order",
+   "expects": "test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      if (s->more && i == s->stop) st = P_per_set_frag(w, s, i);\n",
+   "new": "      if (s->more && i == s->n) st = P_per_set_frag(w, s, i);\n"
+  },
+  {
+   "label": "SO-12 the last length is left out of a set put in its order",
+   "expects": "test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if (s->more) st = P_per_set_frag(w, s, s->n);\n    if (st != P_OK) return st;\n    s->mark",
+   "new": "    s->mark"
+  },
+  {
+   "label": "SO-13 a fragment's length is taken for a part of the element after it",
+   "expects": "test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  w->mark = SIZE_MAX; /* @mark */\n  s->at = 8u * (size_t)(w->p - s->base) + w->n;\n  return st;\n",
+   "new": "  w->mark = SIZE_MAX; /* @mark */\n  return st;\n"
+  },
+  {
+   "label": "SO-14 the padding of a fragment's length is taken for the one of the element after it",
+   "expects": "test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  st = P_per_set_frag(w, s, s->i);\n  w->mark = SIZE_MAX; /* @mark */\n",
+   "new": "  st = P_per_set_frag(w, s, s->i);\n  w->mark = 8u * (size_t)(w->p - w->start) + w->n; /* @mark */\n"
+  },
+  {
+   "label": "SO-15 a set in an open type is not told that the message is written to be sorted",
+   "expects": "test_sets_within_sets_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"{' ' + t + '.sort = w->sort;' if self.sorts else ''}{self._begins(t, False)}\\n\"",
+   "new": "f\"{' ' + t + '.sort = 0;' if self.sorts else ''}{self._begins(t, False)}\\n\""
+  },
+  {
+   "label": "SO-16 a set's elements are merged from the last to the first",
+   "expects": "test_elements_of_one_field_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    const uint32_t next = P_cmp_own(base, &x, &y) <= 0 ? a : b;\n",
+   "new": "    const uint32_t next = P_cmp_own(base, &x, &y) >= 0 ? a : b;\n"
+  },
+  {
+   "label": "SO-17 each element is merged into all of those before it",
+   "expects": "test_a_sort_costs_what_the_size_of_a_set_allows",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    for (k = 0; run[k] != UINT32_MAX; k++) {\n      made = P_set_merge(s->base, s->table, run[k], made);\n      run[k] = UINT32_MAX;\n    }\n    run[k] = made;\n",
+   "new": "    run[0] = run[0] == UINT32_MAX ? made : P_set_merge(s->base, s->table, run[0], made);\n"
+  },
+  {
+   "label": "SO-18 two equal elements are taken to be out of their order",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if (s->i != 0u && s->ordered) s->ordered = P_cmp_own(s->base, &s->last, &e) <= 0;\n",
+   "new": "  if (s->i != 0u && s->ordered) s->ordered = P_cmp_own(s->base, &s->last, &e) < 0;\n"
+  },
+  {
+   "label": "SO-19 a message whose sets are in their order is given tables too",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "f\"  for (w.sort = 0; w.sort < 2; w.sort++) {{\\n{_indent(written)}\"",
+   "new": "f\"  for (w.sort = 1; w.sort < 2; w.sort++) {{\\n{_indent(written)}\""
+  },
+  {
+   "label": "SO-20 the room for a set's table is not asked for",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  if ((size_t)(*end - p) / 16u < n) return P_E_SPACE;\n",
+   "new": ""
+  },
+  {
+   "label": "SO-21 the room for a copy of an OER set is not asked for",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    uint32_t i;\n    if ((size_t)(w->end - w->p) < n) return P_E_SPACE;\n    i = P_set_sort(s);\n",
+   "new": "    uint32_t i;\n    i = P_set_sort(s);\n"
+  },
+  {
+   "label": "SO-22 the room for a copy of a PER set is not asked for",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if ((size_t)(w->end - s->base) - n < n) return P_E_SPACE;\n",
+   "new": ""
+  },
+  {
+   "label": "SO-23 an OER set does not give its room back",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "      w->p += (e.end - e.at) >> 3;\n    }\n  }\n  w->end = s->end;\n",
+   "new": "      w->p += (e.end - e.at) >> 3;\n    }\n  }\n"
+  },
+  {
+   "label": "SO-24 a PER set does not give its room back",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  w->mark = s->mark; /* @mark */\n  w->end = s->end;\n",
+   "new": "  w->mark = s->mark; /* @mark */\n"
+  },
+  {
+   "label": "SO-25 the generated header does not name the room",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if any(e.sorts for e in emitters):\n        statuses += (\n",
+   "new": "    if False:\n        statuses += (\n"
+  },
+  {
+   "label": "SO-26 the generated header names the room where no set is",
+   "expects": "test_an_encoder_takes_the_room_its_header_names",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if any(e.sorts for e in emitters):\n        statuses += (\n",
+   "new": "    if True:\n        statuses += (\n"
+  },
+  {
+   "label": "SO-27 DER sorts a set that is in its order",
+   "expects": "test_a_sort_costs_what_the_size_of_a_set_allows",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "  if (!ordered) (void)P_der_order(base, n, by_tag);\n",
+   "new": "  if (ordered || n) (void)P_der_order(base, n, by_tag);\n"
+  },
+  {
+   "label": "SO-28 DER merges two elements at a time",
+   "expects": "test_a_sort_costs_what_the_size_of_a_set_allows",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "  m = P_der_order(at, n / 2u, by_tag);\n  b = P_der_order(m, n - n / 2u, by_tag);\n  P_der_merge(at, n / 2u, m, n - n / 2u, by_tag);\n",
+   "new": "  m = P_der_order(at, n - 1u, by_tag);\n  b = P_der_order(m, 1u, by_tag);\n  P_der_merge(at, n - 1u, m, 1u, by_tag);\n"
+  },
+  {
+   "label": "SO-29 DER exchanges two runs and leaves each turned around",
+   "expects": "test_a_set_past_16k_elements_is_sorted_over_its_fragments",
+   "path": "bcir/asn1/cgen_der.py",
+   "old": "    P_der_reverse(x, m);\n    P_der_reverse(m, to);\n    P_der_reverse(x, to);\n",
+   "new": "    P_der_reverse(x, to);\n"
+  },
+  {
+   "label": "SO-30 COER's decoder reads the elements in any order",
+   "expects": "test_elements_of_one_field_are_in_the_oracles_order",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"      if ({test}P_cmp_padded(at, here, prev, prev_len) < 0) return P_E_MALFORMED;\\n\"\n",
+   "new": "                \"      (void)P_cmp_padded(at, here, prev, prev_len);\\n\"\n"
+  }
+ ]
+}

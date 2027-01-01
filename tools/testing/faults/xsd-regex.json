@@ -1,0 +1,222 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_xsd_regex:test_each_production_holds_its_strings_and_no_others",
+  "bcir.tests.test_xsd_regex:test_what_appendix_f_gives_no_meaning_is_refused",
+  "bcir.tests.test_xsd_regex:test_it_holds_the_strings_that_pythons_expressions_hold",
+  "bcir.tests.test_xsd_regex:test_a_string_costs_its_length_times_the_parts"
+ ],
+ "faults": [
+  {
+   "label": "XRE-1 an expression that a part of the string satisfies",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        return 0 in now\n",
+   "new": "        return bool(now)\n"
+  },
+  {
+   "label": "XRE-2 ^ and $ taken for anchors",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        return (\"one\", _ANY if c == \".\" else _Set(((c, c),)))\n",
+   "new": "        return (\"then\", []) if c in \"^$\" else (\"one\", _ANY if c == \".\" else _Set(((c, c),)))\n"
+  },
+  {
+   "label": "XRE-3 . takes the end of a line",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "_ANY = _Set(((\"\\n\", \"\\n\"), (\"\\r\", \"\\r\")), others=True)\n",
+   "new": "_ANY = _Set(others=True)\n"
+  },
+  {
+   "label": "XRE-4 + taken for *",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "int(c == \"+\")",
+   "new": "0"
+  },
+  {
+   "label": "XRE-5 ? taken for *",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "1 if c == \"?\" else None)",
+   "new": "None)"
+  },
+  {
+   "label": "XRE-6 {n,} taken for {n}",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "self.number(m[3]) if m[3] else None\n",
+   "new": "self.number(m[3]) if m[3] else least\n"
+  },
+  {
+   "label": "XRE-7 a class's subtraction left out",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        return listed != self.others and c not in self.but\n",
+   "new": "        return listed != self.others\n"
+  },
+  {
+   "label": "XRE-8 a complement taken before what is left out",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        return listed != self.others and c not in self.but\n",
+   "new": "        return (listed and c not in self.but) != self.others\n"
+  },
+  {
+   "label": "XRE-9 \\w taken for the letters, digits and _",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "    \"W\": _Set(categories=frozenset(\"PZC\")),\n",
+   "new": "    \"W\": _Set(categories=frozenset(\"PZCSM\")),\n"
+  },
+  {
+   "label": "XRE-10 \\d taken for 0 to 9",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "    \"d\": _Set(categories=frozenset({\"Nd\"})),\n",
+   "new": "    \"d\": _Set(((\"0\", \"9\"),)),\n"
+  },
+  {
+   "label": "XRE-11 \\s takes every white space of Unicode",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "    \"s\": _Set(((\"\\t\", \"\\n\"), (\"\\r\", \"\\r\"), (\" \", \" \"))),\n",
+   "new": "    \"s\": _Set(((\"\\t\", \"\\r\"), (\" \", \" \")), frozenset(\"Z\")),\n"
+  },
+  {
+   "label": "XRE-12 a general category named by its first letter matches itself alone",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "            or of[0] in self.categories\n",
+   "new": ""
+  },
+  {
+   "label": "XRE-13 \\P taken for \\p",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "others=c == \"P\")",
+   "new": "others=False)"
+  },
+  {
+   "label": "XRE-14 \\C taken for \\c",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "_MANY |= {c.swapcase(): _Set(sets=(s,), others=True) for c, s in _MANY.items()}\n",
+   "new": "_MANY |= {c.swapcase(): _Set(sets=(s,), others=c != \"c\") for c, s in _MANY.items()}\n"
+  },
+  {
+   "label": "XRE-15 a - at the end of a class refused",
+   "expects": "test_each_production_holds_its_strings_and_no_others",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        return self.at(\"-]\") or self.at(\"--[\")\n",
+   "new": "        return self.at(\"--[\")\n"
+  },
+  {
+   "label": "XRE-16 a - in the middle of a class taken for itself",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "            if hyphen and self.i > first and not self.ends():\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "XRE-17 a range that ends with - taken",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "                if self.at(\"-\"):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "XRE-18 a range that runs backwards taken",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "not isinstance(high, str) or high < low:",
+   "new": "not isinstance(high, str):"
+  },
+  {
+   "label": "XRE-19 a brace that stands alone taken for itself",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if c in \"?*+{}]\":\n",
+   "new": "        if c in \"?*+]\":\n"
+  },
+  {
+   "label": "XRE-20 an escape that means nothing taken for its letter",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "            self.fail(f\"the escape \\\\{c} means nothing\")\n",
+   "new": "            self.i += 2\n            return c or \"\\\\\"\n"
+  },
+  {
+   "label": "XRE-21 a count that runs backwards taken",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if most is not None and most < least:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-22 a parenthesis that closes nothing ends the expression",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if self.i < len(self.s):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-23 a block of Unicode told as no general category",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if m[1].startswith(\"Is\"):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-24 an unknown general category matches nothing without a word",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if m[1] not in _CATEGORIES:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-25 groups within one another without a bound",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if depth >= MAX_NESTING:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-26 a count written out past the bound on the parts",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if len(digits) > len(str(MAX_PARTS)):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "XRE-27 a class ends in the middle of the expression where something follows what it leaves out",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "                if not self.at(\"]\"):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "XRE-28 a [ within a class taken for itself",
+   "expects": "test_what_appendix_f_gives_no_meaning_is_refused",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "        if c in (\"\", \"[\"):\n",
+   "new": "        if c == \"\":\n"
+  },
+  {
+   "label": "XRE-29 an alternative left out",
+   "expects": "test_it_holds_the_strings_that_pythons_expressions_hold",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "            return self.add(None, tuple(self.state(part, then) for part in of))\n",
+   "new": "            return self.add(None, tuple(self.state(part, then) for part in of[:2]))\n"
+  },
+  {
+   "label": "XRE-30 the same state followed by each way that leads to it",
+   "expects": "test_a_string_costs_its_length_times_the_parts",
+   "path": "bcir/formats/xsd_regex.py",
+   "old": "            if s not in seen:\n                seen.add(s)\n",
+   "new": "            if s not in seen or len(out) < 2_000:\n                seen.add(s)\n"
+  }
+ ]
+}

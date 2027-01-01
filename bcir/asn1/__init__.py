@@ -9,9 +9,10 @@ artifacts, and BER's sender's options (indefinite lengths, constructed strings,
 non-minimal lengths, `TRUE` as any non-zero octet) make a value's octets non-unique —
 so nothing here ever emits them. Decoding accepts the full BER surface, and `der`
 reports precisely which clauses an incoming encoding broke, so an artifact can be
-accepted from a BER-speaking peer and re-emitted canonically. CER is deliberately not
-implemented: §9.1 makes the indefinite form mandatory for constructed encodings, which
-is irreconcilable with a frozen, digested artifact.
+accepted from a BER-speaking peer and re-emitted canonically. No artifact is in CER: §9.1
+makes the indefinite form mandatory for constructed encodings, which is irreconcilable
+with a frozen, digested one. `cer` has it for the encoding object set of ECN that is named
+after it (X.692 18.2), and for nothing else.
 
 This package is a **cold organ** — it is registered in `tools/perf/import_graph.py`
 and must never be eagerly imported from a hot entry point. Import it directly

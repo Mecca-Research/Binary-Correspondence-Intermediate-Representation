@@ -1,0 +1,85 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_gen_c:_CC",
+  "bcir.tests.test_gen_c:test_a_corrupted_goto_is_internal_not_a_wrong_tree",
+  "bcir.tests.test_gen_c:test_c_and_python_agree_on_every_budget",
+  "bcir.tests.test_gen_c:test_c_and_python_agree_on_every_token_status_offset_and_tree",
+  "bcir.tests.test_gen_c:test_stale_windows_generations_and_sticky_statuses_agree",
+  "bcir.tests.test_gen_c:test_the_emitted_c_is_strict_c11_and_c23_and_freestanding"
+ ],
+ "faults": [
+  {
+   "label": "G-C1 the C token budget admits one more octet",
+   "expects": "test_c_and_python_agree_on_every_budget",
+   "path": "bcir/gen/cemit.py",
+   "old": "            if (cursor - lx->token_begin >= {U}_TOKEN_BYTES) {{\n",
+   "new": "            if (cursor - lx->token_begin > {U}_TOKEN_BYTES) {{\n"
+  },
+  {
+   "label": "G-C2 the C foreign test reads the wrong byte",
+   "expects": "test_c_and_python_agree_on_every_token_status_offset_and_tree",
+   "path": "bcir/gen/cemit.py",
+   "old": "({P}_foreign[dead >> 3] >> (dead & 7u) & 1u)",
+   "new": "({P}_foreign[dead >> 4] >> (dead & 7u) & 1u)"
+  },
+  {
+   "label": "G-C3 the C parser stack one deeper",
+   "expects": "test_c_and_python_agree_on_every_budget",
+   "path": "bcir/gen/cemit.py",
+   "old": "            if (p->depth >= {U}_STACK_DEPTH) return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);\n            e = &p->stack[++p->depth];",
+   "new": "            if (p->depth > {U}_STACK_DEPTH) return {P}_parse_fail(p, BCIR_PARSE_LIMIT, tok->begin);\n            e = &p->stack[++p->depth];"
+  },
+  {
+   "label": "G-C4 C append prepends",
+   "expects": "test_c_and_python_agree_on_every_token_status_offset_and_tree",
+   "path": "bcir/gen/cemit.py",
+   "old": "    if (n->first == 0u)\n        n->first = child + 1u;\n    else\n        p->nodes[n->last - 1u].next = child + 1u;\n    n->last = child + 1u;\n",
+   "new": "    p->nodes[child].next = n->first;\n    n->first = child + 1u;\n    if (n->last == 0u) n->last = child + 1u;\n"
+  },
+  {
+   "label": "G-C5 C accepts any generation (STALE)",
+   "expects": "test_stale_windows_generations_and_sticky_statuses_agree",
+   "path": "bcir/gen/cemit.py",
+   "old": "    if (w->generation != lx->generation) return {P}_lex_fail(lx, BCIR_PARSE_STALE, lx->cursor);\n",
+   "new": "    if (0) return {P}_lex_fail(lx, BCIR_PARSE_STALE, lx->cursor);\n"
+  },
+  {
+   "label": "G-C6 the switch dispatch defaults to the dead state",
+   "expects": "test_c_and_python_agree_on_every_token_status_offset_and_tree",
+   "path": "bcir/gen/cemit.py",
+   "old": "{body}        default: return {common}u;",
+   "new": "{body}        default: return 0u;"
+  },
+  {
+   "label": "G-C7 a writable global in the unit",
+   "expects": "test_the_emitted_c_is_strict_c11_and_c23_and_freestanding",
+   "path": "bcir/gen/cemit.py",
+   "old": "c.append(f\"static const uint8_t {P}_class[256] = {_array(lex.classes)};\\n\\n\")",
+   "new": "c.append(f\"static uint8_t {P}_class[256] = {_array(lex.classes)};\\n\\n\")"
+  },
+  {
+   "label": "G-C8 a library header in the artifact",
+   "expects": "test_the_emitted_c_is_strict_c11_and_c23_and_freestanding",
+   "path": "bcir/gen/cemit.py",
+   "old": "#include <stddef.h>\\n#include <stdint.h>\\n\\n\",\n        _ABI,",
+   "new": "#include <stddef.h>\\n#include <stdint.h>\\n#include <string.h>\\n\\n\",\n        _ABI,"
+  },
+  {
+   "label": "G-C9 no INTERNAL for a GOTO the tables never hold",
+   "expects": "test_a_corrupted_goto_is_internal_not_a_wrong_tree",
+   "path": "bcir/gen/cemit.py",
+   "old": "            if (value.state == 0u) return {P}_parse_fail(p, BCIR_PARSE_INTERNAL, tok->begin);\n",
+   "new": "            if (0) return {P}_parse_fail(p, BCIR_PARSE_INTERNAL, tok->begin);\n"
+  },
+  {
+   "label": "G-C10 a C window may drop the token in progress (GL11)",
+   "expects": "test_c_and_python_agree_on_every_token_status_offset_and_tree",
+   "path": "bcir/gen/cemit.py",
+   "old": "    return lx->state ? lx->token_begin : lx->cursor;\n",
+   "new": "    return lx->cursor;\n"
+  }
+ ]
+}

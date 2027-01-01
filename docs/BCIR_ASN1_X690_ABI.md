@@ -71,6 +71,14 @@ schema layer (`bcir/asn1/schema.py`), because a schema-free walk cannot see a
 component's DEFAULT. Everything else is checked structurally by `der_violations`,
 on both rails.
 
+The schema layer also holds an extensible type to its versions. A SEQUENCE's addition is
+there only with every mandatory one before it, and a version bracket with its mandatory
+members or not at all (X.680 §25.13, §25.15). An element this version does not know is passed
+over at the insertion point of a SEQUENCE and anywhere in a SET, and under DER it must itself
+be DER; anywhere else it is refused as out of place. The generated DER/BER codecs
+(`bcir/asn1/cgen_der.py`) hold the same rules
+([`BCIR_LANGREF.md`](BCIR_LANGREF.md) §17.3).
+
 Out of scope **for this X.690 contract**, not absent from the repository: X.681
 information object classes, X.682 constraints, X.683 parameterization, X.691 PER,
 X.692 ECN, X.693 XER, X.696 OER, and X.697 JER. Their implementations do not expand
@@ -580,8 +588,12 @@ Decoder policy beyond X.690, applied identically on both rails:
   child that overruns its parent is truncated, not accepted against the outer buffer.
 - **Iteration-end and a malformed end-of-contents are distinct statuses.** Sharing one
   lets a stray `00 00` read as "no more children" and silently truncate a value.
+- **A message is read whole or refused.** On the Python rail one that asks for more of the
+  interpreter's stack than is left is refused for that by the functions that read a message, and
+  what a few octets may stand for has limits of its own on every rule
+  ([LangRef](BCIR_LANGREF.md) §17.2, "The bounds that are BCIR's own").
 
-The last two are parser-differential defences: a decoder that stops early where
+The two before it are parser-differential defences: a decoder that stops early where
 another keeps reading is how content gets smuggled past one implementation.
 `runtime/c/fuzz_asn1.c` fuzzes the C rail under ASan/UBSan as part of
 `tools/c/fuzz_streampack.sh`.
@@ -606,8 +618,8 @@ FUZZ_RUNS=500000 bash tools/c/fuzz_streampack.sh   # includes the X.690 harness
 bash tools/wsl/check_passes.sh                     # includes the R24 fixture
 ```
 
-Evidence recorded at the time of writing: X.690's own worked examples reproduce
-byte-identically (§8.9 SEQUENCE, §8.14 tagged types, §8.19.4 `{2 999 3}`, §8.20.5
-`{8571 3 2}`, §8.23.5 "Jones" in all three sender's-option forms, §8.6.4.2 BIT STRING
+Evidence recorded at the time of writing: octets worked out by hand clause by clause are
+byte-identical (§8.9 SEQUENCE, §8.14 tagged types, §8.19.4 an OBJECT IDENTIFIER, §8.20.5 a
+RELATIVE-OID, §8.23.5 a character string in all three sender's-option forms, §8.6.4.2 a BIT STRING
 primitive and constructed); the DER projection round-trips all 12 corpus programs; and
 the Python↔C differential agreed on 12 000 mutants across 3 seeds.

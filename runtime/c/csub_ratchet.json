@@ -83,6 +83,9 @@
     "bcir_ecn.c": {
       "verdict": "clean"
     },
+    "bcir_ecn_codec.c": {
+      "verdict": "clean"
+    },
     "bcir_ed25519.c": {
       "verdict": "clean"
     },

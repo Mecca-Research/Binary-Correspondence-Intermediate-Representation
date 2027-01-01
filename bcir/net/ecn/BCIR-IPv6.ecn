@@ -1,0 +1,22 @@
+-- BCIR-IPv6.ecn: an IPv6 fixed header (RFC 8200 section 3), then what it carries
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers.
+
+BCIR-IPv6 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  version #INT (0..15), trafficClass #INT (0..255), flowLabel #INT (0..1048575),
+  payloadLength #INT (0..65535), nextHeader #INT (0..255), hopLimit #INT (0..255),
+  src #OCTETS (SIZE (16)),
+  dst #OCTETS (SIZE (16)),
+  payload #Rest }
+
+-- Each number has the bits that its bounds need. `payload` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+Layout #ENCODINGS ::= { rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
+END

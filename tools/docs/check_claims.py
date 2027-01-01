@@ -183,8 +183,59 @@ def _claim_learned_provider_unregistrable() -> tuple[bool, str]:
     )
 
 
+_GEN_LL1_GRAMMAR = """grammar Claim version 1;
+encoding ASCII;
+start e;
+lexer { ID = [a-z]+; PLUS = "+"; }
+parser { e : ID tail; tail : PLUS ID tail | empty; }
+"""
+
+
+def _claim_gen_ll1_has_no_c_emitter() -> tuple[bool, str]:
+    """BCIR-GEN admits LL(1) by analysis and runs it in the reference driver, but emits C for the
+    LR strategies only: LL(1) code generation is GEN-8b.
+
+    Pinned because the roadmap's ladder and the LangRef's strategy table both say "not yet", and
+    the day GEN-8b lands that sentence is the first thing nobody rereads."""
+    sys.path.insert(0, ROOT)
+    from bcir.gen import compiler
+    from bcir.gen.gir import GrammarError
+
+    try:
+        compiler.compile_text(_GEN_LL1_GRAMMAR, "ll1")
+    except GrammarError as exc:
+        return "GEN-8b" in exc.message, f"strategy ll1 is refused: {exc.message}"
+    return (
+        False,
+        "strategy ll1 now compiles to emittable tables: GEN-8b landed, update the summaries",
+    )
+
+
+def _claim_gen_unicode_profiles_refused() -> tuple[bool, str]:
+    """BCIR-GEN refuses the UTF8/UTF16/UTF32 encoding profiles (GL13) until the Unicode database
+    supplies the character classes they need."""
+    sys.path.insert(0, ROOT)
+    from bcir.gen import notation
+    from bcir.gen.gir import GrammarError
+
+    admitted = []
+    for profile in ("UTF8", "UTF16", "UTF32"):
+        try:
+            notation.parse(f'grammar U version 1;\nencoding {profile};\nlexer {{ A = "a"; }}\n')
+        except GrammarError as exc:
+            if exc.law != "GL13":
+                admitted.append(f"{profile} refused under {exc.law}, not GL13")
+            continue
+        admitted.append(f"{profile} admitted")
+    if admitted:
+        return False, "; ".join(admitted)
+    return True, "UTF8, UTF16 and UTF32 refused under GL13"
+
+
 _CLAIMS = {
     "ecn-refusal-list-empty": _claim_ecn_refusal_list_empty,
+    "gen-ll1-has-no-c-emitter": _claim_gen_ll1_has_no_c_emitter,
+    "gen-unicode-profiles-refused": _claim_gen_unicode_profiles_refused,
     "ecn-three-parts-built": _claim_ecn_three_parts_built,
     "jer-has-all-three-rails": _claim_jer_has_all_three_rails,
     "r25-covers-parameterization": _claim_r25_covers_parameterization,
@@ -238,7 +289,12 @@ def main(argv: list[str]) -> int:
         )
 
     for name in sorted(set(_CLAIMS) & set(asserted)):
-        ok, detail = _CLAIMS[name]()
+        try:
+            ok, detail = _CLAIMS[name]()
+        except (
+            Exception
+        ) as exc:  # a predicate that cannot answer is a finding, not a traceback (L1)
+            ok, detail = False, f"its predicate could not run: {type(exc).__name__}: {exc}"
         if not ok:
             failures.append(
                 f"{', '.join(asserted[name])}: claim {name!r} is NO LONGER TRUE -- {detail}"

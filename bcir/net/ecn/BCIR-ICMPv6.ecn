@@ -1,0 +1,25 @@
+-- BCIR-ICMPv6.ecn: an ICMPv6 message (RFC 4443 section 2.3) behind its IPv6 pseudo-header, stripped
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIR-ICMPv6 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  src #OCTETS (SIZE (16)),
+  dst #OCTETS (SIZE (16)),
+  upperLength #INT (0..4294967295),
+  zero #INT (0..16777215), nextHeader #INT (0..255),
+  type #INT (0..255), code #INT (0..255), checksum #BCIR-CHECKSUM,
+  rest #Rest }
+
+-- Each number has the bits that its bounds need. `rest` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
+END

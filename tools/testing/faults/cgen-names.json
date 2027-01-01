@@ -1,0 +1,118 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_names:_CC",
+  "--require",
+  "bcir.tests.asn1_c_codecs:BOTH",
+  "bcir.tests.test_asn1_cgen_names:test_a_function_for_a_part_of_a_type_has_a_name_that_no_type_has",
+  "bcir.tests.test_asn1_cgen_names:test_the_decoder_into_an_array_has_a_name_that_no_root_has",
+  "bcir.tests.test_asn1_cgen_names:test_a_member_of_a_struct_has_a_name_that_no_other_has",
+  "bcir.tests.test_asn1_cgen_names:test_a_component_may_have_the_name_of_a_variable",
+  "bcir.tests.test_asn1_cgen_names:test_a_constant_has_a_name_that_no_other_has",
+  "bcir.tests.test_asn1_cgen_names:test_a_name_of_the_module_is_none_of_the_library",
+  "bcir.tests.test_asn1_cgen_names:test_a_file_that_compares_values_of_which_a_type_has_one_has_no_warning",
+  "bcir.tests.test_asn1_cgen_names:test_a_prefix_is_a_name_and_no_type_is_a_constant_by_it"
+ ],
+ "faults": [
+  {
+   "label": "NM1 a function for a part of a type named as a component's type is",
+   "expects": "test_a_function_for_a_part_of_a_type_has_a_name_that_no_type_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(part and f\"__{part}\")",
+   "new": "(part and f\"_{part}\")"
+  },
+  {
+   "label": "NM2 the array's decoder of `T` named as the decoder of a root `T-into` is",
+   "expects": "test_the_decoder_into_an_array_has_a_name_that_no_root_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            public += \"_\"  # the decoder of a root `T-into`\n",
+   "new": "            public += \"\"\n"
+  },
+  {
+   "label": "NM3 a component named as the `has_` of another",
+   "expects": "test_a_member_of_a_struct_has_a_name_that_no_other_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            self._apart(c)\n",
+   "new": ""
+  },
+  {
+   "label": "NM4 the longer of two such names given first",
+   "expects": "test_a_member_of_a_struct_has_a_name_that_no_other_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "sorted(c.members, key=lambda m: len(m.name))",
+   "new": "sorted(c.members, key=lambda m: -len(m.name))"
+  },
+  {
+   "label": "NM5 the `_sel` of an open type named as the `has_` of a component beside it",
+   "expects": "test_a_member_of_a_struct_has_a_name_that_no_other_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "for f in (m.field, f\"has_{m.field}\")}",
+   "new": "for f in (m.field,)}"
+  },
+  {
+   "label": "NM6 two constants of one name",
+   "expects": "test_a_constant_has_a_name_that_no_other_has",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        while name in constants:\n",
+   "new": "        while False:\n"
+  },
+  {
+   "label": "NM7 a member of the module's named as the library's functions are",
+   "expects": "test_a_name_of_the_module_is_none_of_the_library",
+   "path": "bcir/asn1/cgen.py",
+   "old": "_LIBRARY_NAME = re.compile(r\"(?<!\\.)(?<!->)\\bP_",
+   "new": "_LIBRARY_NAME = re.compile(r\"\\bP_"
+  },
+  {
+   "label": "NM8 a name of the module's with one of the library's in it",
+   "expects": "test_a_name_of_the_module_is_none_of_the_library",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    text = _rename_helpers(text, prefix, up)\n",
+   "new": "    text = _rename_helpers(text.replace(\"P_br\", f\"{prefix}br\").replace(\"P_pr\", f\"{prefix}pr\"), prefix, up)\n"
+  },
+  {
+   "label": "NM9 a function of the library kept for a member of the module's",
+   "expects": "test_a_name_of_the_module_is_none_of_the_library",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return set(_LIBRARY_NAME.findall(",
+   "new": "        return set(re.compile(r\"\\bP_[A-Za-z0-9_]+\\b\").findall("
+  },
+  {
+   "label": "NM10 two values that nothing tells apart compared by a function with parameters that nothing uses",
+   "expects": "test_a_file_that_compares_values_of_which_a_type_has_one_has_no_warning",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if not body:  # every value of it is one\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "NM11 a type and a constant of one name, by a prefix in capitals",
+   "expects": "test_a_prefix_is_a_name_and_no_type_is_a_constant_by_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if prefix == up:  # the constants'",
+   "new": "    if False:  # the constants'"
+  },
+  {
+   "label": "NM12 any letter or digit at the start of a prefix",
+   "expects": "test_a_prefix_is_a_name_and_no_type_is_a_constant_by_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    if not re.fullmatch(r\"[A-Za-z_][A-Za-z0-9_]*\", prefix):\n",
+   "new": "    if not prefix or not prefix.replace(\"_\", \"\").isalnum():\n"
+  },
+  {
+   "label": "NM13 a component called `r` taken for the cursor of that name",
+   "expects": "test_a_component_may_have_the_name_of_a_variable",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(?<!->)(?<!\\.)",
+   "new": "(?<!\\.)"
+  },
+  {
+   "label": "NM14 an alternative called `w` taken for the cursor of that name",
+   "expects": "test_a_component_may_have_the_name_of_a_variable",
+   "path": "bcir/asn1/cgen.py",
+   "old": "(?<!->)(?<!\\.)",
+   "new": "(?<!->)"
+  }
+ ]
+}

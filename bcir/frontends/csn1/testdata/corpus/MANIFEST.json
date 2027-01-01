@@ -1,0 +1,22 @@
+{
+ "schema": "bcir.csn1.corpus.manifest/1",
+ "note": "3GPP specifications, fetched by pin and never vendored: 3GPP reserves reproduction of its specifications. The archive is read as text (spec.py); nothing in it is executed.",
+ "sources": [
+  {
+   "id": "44060",
+   "title": "3GPP TS 44.060 V19.0.0 (2025-09): GPRS; MS-BSS interface; RLC/MAC protocol",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/44_series/44.060/44060-j00.zip",
+   "bytes": 1502382,
+   "sha256": "c106a388834eca5e5e136739c1e50f422fee3ef93bbd906325c02118df1ff119",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched, not vendored"
+  },
+  {
+   "id": "24008",
+   "title": "3GPP TS 24.008 V20.2.0 (2026-12): Mobile radio interface Layer 3 specification; Core network protocols; Stage 3",
+   "url": "https://www.3gpp.org/ftp/Specs/archive/24_series/24.008/24008-k20.zip",
+   "bytes": 4168909,
+   "sha256": "10dcb2e9e6a1964c89065c7861e7130718021eea6273102ee8e7a6620bd264b4",
+   "license": "3GPP specification: freely available, reproduction reserved; fetched, not vendored"
+  }
+ ]
+}

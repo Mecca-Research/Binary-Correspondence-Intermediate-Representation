@@ -81,6 +81,28 @@ _CORPUS = (
         _seq(Component("a", _I), Component("b", _S, default="hi")),
         {"a": 1, "b": "hi"},
     ),
+    # A DEFAULT of no stream octets at all. Both emitters took an empty record for "none
+    # recorded" and wrote the component, which is no DER (§11.5).
+    (
+        "a NULL default supplied and equal",
+        _seq(Component("a", _I), Component("b", _N, default=NULL)),
+        {"a": 1, "b": NULL},
+    ),
+    (
+        "an empty SEQUENCE default supplied and equal",
+        _seq(Component("a", _I), Component("b", _seq(name="E"), default={})),
+        {"a": 1, "b": {}},
+    ),
+    (
+        "a SEQUENCE OF default supplied and equal",
+        _seq(Component("a", _I), Component("b", SequenceOf(_I), default=[1, 2])),
+        {"a": 1, "b": [1, 2]},
+    ),
+    (
+        "a CHOICE default supplied and equal",
+        _seq(Component("a", _I), Component("b", _CHOICE, tag=3, explicit=True, default=("num", 7))),
+        {"a": 1, "b": ("num", 7)},
+    ),
     (
         "twelve defaults, every other one equal",
         _seq(*[Component(f"c{i}", _I, default=i) for i in range(12)]),
@@ -520,10 +542,10 @@ def test_an_enumerated_is_not_an_integer_under_oer():
 def test_a_jer_enumerated_is_its_identifier_and_never_its_number():
     """The third defect of the same family: JER shared a branch with INTEGER too.
 
-    X.697 §22.2 spells an enumerated value as "the identifier of the chosen enumeration
-    item", and §22.1 gives it **no numeric spelling at all**. X.690 §8.4 encodes the number,
-    so the two rules disagree by design — and the plan-driven JER emitter wrote the number,
-    producing a document no JER decoder can map back to an enumeration item.
+    X.697 §22.2 spells an enumerated value as the identifier of its item, and §22.1 gives it
+    **no numeric spelling at all**. X.690 §8.4 encodes the number, so the two rules disagree by
+    design — and the plan-driven JER emitter wrote the number, producing a document no JER
+    decoder can map back to an enumeration item.
 
     This is also the reason the plan carries the enumeration: the identifier is not derivable
     from the number, so no amount of care in the emitter could have covered for a plan that
@@ -620,13 +642,13 @@ def test_a_constraint_the_plan_cannot_write_down_is_refused_not_truncated():
     else:
         raise AssertionError("a bound past the format's range compiled")
 
-    # A permitted alphabet one character past the buffer. Built as a union of single
-    # characters so the count is exact rather than an artefact of a range's endpoints.
+    # A permitted alphabet one character past the buffer, of a type that has them all. Built as a
+    # union of single characters so the count is exact rather than an artefact of a range's ends.
     from bcir.asn1.constraints import SingleValue
 
     wide = Union(tuple(SingleValue(chr(0x21 + i)) for i in range(ALPHABET_MAX + 1)))
     too_many = _seq(
-        Component("v", Primitive(Universal.IA5_STRING, "A", constraint=PermittedAlphabet(wide)))
+        Component("v", Primitive(Universal.BMP_STRING, "A", constraint=PermittedAlphabet(wide)))
     )
     try:
         compile_encode_plan(too_many, module="Test", type_name="S")
@@ -709,8 +731,9 @@ def test_a_component_equal_to_its_default_is_omitted_by_the_rules_that_require_i
     """The fourth defect of the same family, and the one that hit every emitter at once.
 
     X.690 §11.5 forbids DER an encoding for a component whose value equals its default;
-    X.696 §31.9 and X.697's CJER say the same. Versions 1–4 emitted it, because the neutral
-    value stream carries only a *presence* flag and presence was taken as the whole answer.
+    X.696 §31.9 has the same for CANONICAL-OER, and BCIR's canonical profile for JER. Versions
+    1–4 emitted it, because the neutral value stream carries only a *presence* flag and presence
+    was taken as the whole answer.
 
     The corpus supplied `{"a": 1, "b": True}` against `DEFAULT FALSE` — a default component
     that *differed* — and never one that matched. One row, four plan versions, three wrong
@@ -736,7 +759,7 @@ def test_a_component_equal_to_its_default_is_omitted_by_the_rules_that_require_i
 def test_ber_keeps_the_freedom_der_gives_up():
     """The rule is per-candidate, and BER is the candidate that does not have it.
 
-    X.690 clause 11 is titled *"Restrictions on BER employed by both CER and DER"*, so
+    X.690 clause 11 restricts what CER and DER take of BER, and not BER itself, so
     §11.5's ban binds DER and leaves plain BER free to send the component. If this emitter
     applied the rule everywhere, that freedom would vanish silently — and the BER row of the
     cost table would stop measuring BER.
@@ -964,16 +987,24 @@ def test_the_four_per_rows_are_four_encodings_and_not_four_names_for_one():
         plan, stream, rules=EmitRules.CANONICAL_PER_UNALIGNED
     )
 
-    # §19.5: CANONICAL-PER omits a DEFAULT component equal to its default; BASIC-PER may
-    # send it, and this is the whole difference between the two profiles for these schemas.
-    defaulted = _seq(Component("a", _I), Component("b", _B, default=False))
-    plan = _plan(defaulted, "d")
-    equal = flatten(plan, {"a": 1, "b": False})
-    for aligned, unaligned in (
-        (EmitRules.CANONICAL_PER_ALIGNED, EmitRules.BASIC_PER_ALIGNED),
-        (EmitRules.CANONICAL_PER_UNALIGNED, EmitRules.BASIC_PER_UNALIGNED),
+    # §19.5: CANONICAL-PER omits a DEFAULT component equal to its default. BASIC-PER may send
+    # one of a composite type, which is the whole difference between the two profiles for these
+    # schemas, and omits one of a simple type as CANONICAL-PER does.
+    for held, default, may_differ in (
+        (SequenceOf(_I), [1], True),
+        (_seq(Component("i", _I), name="Inner"), {"i": 1}, True),
+        (_B, False, False),
+        (_S, "hi", False),
+        (_N, NULL, False),
     ):
-        assert emit(plan, equal, rules=aligned) != emit(plan, equal, rules=unaligned)
+        plan = _plan(_seq(Component("a", _I), Component("b", held, default=default)), "d")
+        equal = flatten(plan, {"a": 1, "b": default})
+        for canonical, basic in (
+            (EmitRules.CANONICAL_PER_ALIGNED, EmitRules.BASIC_PER_ALIGNED),
+            (EmitRules.CANONICAL_PER_UNALIGNED, EmitRules.BASIC_PER_UNALIGNED),
+        ):
+            differ = emit(plan, equal, rules=canonical) != emit(plan, equal, rules=basic)
+            assert differ is may_differ, (held, basic)
 
 
 def test_a_choice_index_follows_the_canonical_tag_order_not_the_source_order():

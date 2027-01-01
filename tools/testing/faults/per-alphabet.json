@@ -1,0 +1,32 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_c_emit:test_the_plan_emitters_hold_a_character_to_the_effective_alphabet"
+ ],
+ "faults": [
+  {
+   "label": "PA1 the C emitter writing a natural code outside the effective alphabet",
+   "expects": "test_the_plan_emitters_hold_a_character_to_the_effective_alphabet",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "        if (k == pay->alphabet_len) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+   "new": "        (void)k;\n"
+  },
+  {
+   "label": "PA2 the C emitter writing a natural code outside the type's range",
+   "expects": "test_the_plan_emitters_hold_a_character_to_the_effective_alphabet",
+   "path": "runtime/c/bcir_emit.c",
+   "old": "      if (value < pay->char_low || value > pay->char_high) return ctx_fail(c, BCIR_EMIT_UNSUPPORTED);\n",
+   "new": ""
+  },
+  {
+   "label": "PA3 the plan emitter looking a character up unguarded",
+   "expects": "test_the_plan_emitters_hold_a_character_to_the_effective_alphabet",
+   "path": "bcir/asn1/emit.py",
+   "old": "                char_code(node.universal, effective, forward, character, \"string\"), bits\n",
+   "new": "                forward[character] if forward else ord(character), bits\n"
+  }
+ ]
+}

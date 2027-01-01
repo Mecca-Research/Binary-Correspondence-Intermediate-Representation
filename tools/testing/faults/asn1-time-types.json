@@ -1,0 +1,505 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen:_CC",
+  "bcir.tests.test_asn1_time_types:test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+  "bcir.tests.test_asn1_time_types:test_contents_octets_are_the_notation_without_its_separators",
+  "bcir.tests.test_asn1_time_types:test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+  "bcir.tests.test_asn1_time_types:test_per_component_values_that_no_time_has_are_refused",
+  "bcir.tests.test_asn1_time_types:test_random_times_and_identifiers_come_back_on_every_rail",
+  "bcir.tests.test_asn1_time_types:test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest",
+  "bcir.tests.test_asn1_time_types:test_a_module_names_a_time_by_any_of_its_texts",
+  "bcir.tests.test_asn1_time_types:test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+  "bcir.tests.test_asn1_time_types:test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+  "bcir.tests.test_asn1_time_types:test_a_component_at_its_default_is_left_out_whatever_text_of_the_time_it_is",
+  "bcir.tests.test_asn1_time_types:test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+  "bcir.tests.test_asn1_time_types:test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read"
+ ],
+ "faults": [
+  {
+   "label": "TT-1 2020 counted a near-future year",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/per_time.py",
+   "old": "(\"immediate\", 2005, 2020), (\"near-future\", 2021, 2276)",
+   "new": "(\"immediate\", 2005, 2019), (\"near-future\", 2020, 2275)"
+  },
+  {
+   "label": "TT-2 a DURATION's years bounded at 63",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/per_time.py",
+   "old": "zip(DURATION_ELEMENTS, (31, 15, 63, 31, 31, 63, 63))",
+   "new": "zip(DURATION_ELEMENTS, (63, 15, 63, 31, 31, 63, 63))"
+  },
+  {
+   "label": "TT-3 no 24th hour",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/per_time.py",
+   "old": "(\"hours\", whole(\"hours\", ValueRange(0, 24)))",
+   "new": "(\"hours\", whole(\"hours\", ValueRange(0, 23)))"
+  },
+  {
+   "label": "TT-4 no 60th second",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/per_time.py",
+   "old": "(\"seconds\", whole(\"seconds\", ValueRange(0, 60)))",
+   "new": "(\"seconds\", whole(\"seconds\", ValueRange(0, 59)))"
+  },
+  {
+   "label": "TT-5 a year read from another year's alternative",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "    if name != _year(year)[0]:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TT-6 a year of five digits read",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "    if not 0 <= year <= 9999:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TT-7 weeks read beside another element",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "    if not written or (\"weeks\" in value and len(written) > 1):\n",
+   "new": "    if not written:\n"
+  },
+  {
+   "label": "TT-8 a zero element read before the last",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "    if len(duration_parts(text) or ()) != len(parts):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TT-9 a fraction of more digits than it says",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "        if len(fraction) != digits:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TT-10 a fraction's length unbounded",
+   "expects": "test_per_component_values_that_no_time_has_are_refused",
+   "path": "bcir/asn1/per_time.py",
+   "old": "        if digits > MAX_DECIMAL_DIGITS:  #",
+   "new": "        if False:  #"
+  },
+  {
+   "label": "TT-11 a DURATION's zero elements kept",
+   "expects": "test_a_time_is_the_sequence_of_small_integers_its_table_row_names",
+   "path": "bcir/asn1/values.py",
+   "old": "    kept = [part for part in parts[:-1] if part[1] != \"0\"] + [parts[-1]]\n",
+   "new": "    kept = list(parts)\n"
+  },
+  {
+   "label": "TT-12 DER reads a DURATION's second spelling",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/values.py",
+   "old": "    if der and canonical != f\"P{text}\":\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TT-13 24:00:01 a time of day",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        return minutes == 0 and seconds == 0\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "TT-14 29 February in a common year",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "TT-15 a fraction before the last element",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "    if not parts or any(fraction for _element, _digits, fraction in parts[:-1]):\n",
+   "new": "    if not parts:\n"
+  },
+  {
+   "label": "TT-16 a DURATION's leading zero",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "            if not is_number_form(digits):\n                return None\n",
+   "new": ""
+  },
+  {
+   "label": "TT-17 an IRI's arc with a leading zero",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "            if not is_number_form(arc):\n                return f\"{text!a:.80}: the arc",
+   "new": "            if False:\n                return f\"{text!a:.80}: the arc"
+  },
+  {
+   "label": "TT-18 an IRI's label of any characters",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif not all(map(_label_character, arc)):\n",
+   "new": "        elif all(map(_label_character, \" \")):\n"
+  },
+  {
+   "label": "TT-19 an IRI's empty arc",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        if not arc:\n            return f\"{text!a:.80}: {name} has an empty arc",
+   "new": "        if False:\n            return f\"{text!a:.80}: {name} has an empty arc"
+  },
+  {
+   "label": "TT-20 an OID-IRI with no leading solidus",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "    if text.startswith(\"/\") is not absolute:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TT-21 a DATE sent constructed",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/codec.py",
+   "old": "    Universal.DATE: \"8.26.2.1\",\n",
+   "new": ""
+  },
+  {
+   "label": "TT-22 an OID-IRI sent constructed",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/codec.py",
+   "old": "    Universal.OID_IRI: \"8.21.1\",\n",
+   "new": ""
+  },
+  {
+   "label": "TT-23 TIME laid out as a string",
+   "expects": "test_time_is_refused_by_name_and_so_is_a_rail_that_has_no_rule_for_the_rest",
+   "path": "bcir/asn1/layout.py",
+   "old": "        if u == Universal.TIME:\n            raise Asn1Error(time_violation(u, \"\"))\n",
+   "new": ""
+  },
+  {
+   "label": "TT-24 an identifier in XER held to no notation",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/xer.py",
+   "old": "    problem = text_violation(kind.universal, text)\n",
+   "new": "    problem = None if kind.universal in _IRIS else text_violation(kind.universal, text)\n"
+  },
+  {
+   "label": "TT-25 a time in JER held to no calendar",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/jer.py",
+   "old": "    problem = text_violation(kind.universal, value)\n",
+   "new": "    problem = None if kind.universal in _TIME_STRINGS else text_violation(kind.universal, value)\n"
+  },
+  {
+   "label": "TT-26 a label that begins with a hyphen",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[-1] == \"-\" or arc[2:4] == \"--\":\n"
+  },
+  {
+   "label": "TT-27 a label that ends with a hyphen",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[2:4] == \"--\":\n"
+  },
+  {
+   "label": "TT-28 a label with hyphens as its third and fourth characters",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[-1] == \"-\":\n"
+  },
+  {
+   "label": "TT-29 two hyphens anywhere in a label refused",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/values.py",
+   "old": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or arc[2:4] == \"--\":\n",
+   "new": "        elif arc[0] == \"-\" or arc[-1] == \"-\" or \"--\" in arc:\n"
+  },
+  {
+   "label": "TT-30 a fourth arc of the root",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "    if is_ascii_digits(arcs[0]) and arcs[0] not in (\"0\", \"1\", \"2\"):\n",
+   "new": "    if is_ascii_digits(arcs[0]) and arcs[0] not in (\"0\", \"1\", \"2\", \"3\"):\n"
+  },
+  {
+   "label": "TT-31 the arcs of the root known by their numbers alone",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "_FORTY_BENEATH = frozenset({\"0\", \"ITU-T\", \"1\", \"ISO\"})\n",
+   "new": "_FORTY_BENEATH = frozenset({\"0\", \"1\"})\n"
+  },
+  {
+   "label": "TT-32 forty arcs beneath a relative one too",
+   "expects": "test_contents_octets_are_the_notation_without_its_separators",
+   "path": "bcir/asn1/values.py",
+   "old": "    if not absolute:\n        return None\n    if is_ascii_digits(arcs[0])",
+   "new": "    if is_ascii_digits(arcs[0])"
+  },
+  {
+   "label": "TT-33 forty-one arcs beneath the first two of the root",
+   "expects": "test_what_names_no_value_is_refused_by_every_encoder_and_every_decoder",
+   "path": "bcir/asn1/values.py",
+   "old": "        if len(arcs[1]) > 2 or int(arcs[1]) > 39:\n",
+   "new": "        if len(arcs[1]) > 2 or int(arcs[1]) > 40:\n"
+  },
+  {
+   "label": "TT-34 a local time taken for one of UTC",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/values.py",
+   "old": "    if zone is None:\n        raise Asn1Error(\n",
+   "new": "    zone = zone or \"Z\"\n    if False:\n        raise Asn1Error(\n"
+  },
+  {
+   "label": "TT-35 a fraction of an hour or a minute taken for one of a second",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "    unit = 1 if clock[5] is not None else 60 if clock[4] is not None else 3600\n",
+   "new": "    unit = 1\n"
+  },
+  {
+   "label": "TT-36 a fraction's trailing zeros kept",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "    fraction = \"\".join(reversed(digits)).rstrip(\"0\")\n",
+   "new": "    fraction = \"\".join(reversed(digits))\n"
+  },
+  {
+   "label": "TT-37 a clock ahead of UTC taken for one behind it",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "        minutes += ahead if zone[0] == \"-\" else -ahead\n",
+   "new": "        minutes += -ahead if zone[0] == \"-\" else ahead\n"
+  },
+  {
+   "label": "TT-38 the minutes of a difference passed over",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "        ahead = int(zone[1:3]) * 60 + int(zone[3:] or 0)\n",
+   "new": "        ahead = int(zone[1:3]) * 60\n"
+  },
+  {
+   "label": "TT-39 an instant of UTC on the local day",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "    step, minutes = divmod(minutes, 1440)  #",
+   "new": "    step, minutes = 0, minutes % 1440  #"
+  },
+  {
+   "label": "TT-40 every month before of 28 days",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "next(last for last in (31, 30, 29, 28) if _day_ok(year, month, last))",
+   "new": "28"
+  },
+  {
+   "label": "TT-41 a year of UTC of more than four digits, or none",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/values.py",
+   "old": "    if not 0 <= year <= 9999:\n        raise Asn1Error(f\"{text!a:.80} is in UTC",
+   "new": "    if False:\n        raise Asn1Error(f\"{text!a:.80} is in UTC"
+  },
+  {
+   "label": "TT-42 the year 00 of a UTCTime without its 29 February",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/values.py",
+   "old": "        year += 2000 if year < 50 else 1900\n    year, month, day = _day_beside",
+   "new": "        year += 1900\n    year, month, day = _day_beside"
+  },
+  {
+   "label": "TT-43 a DEFAULT that is a time compared by its text",
+   "expects": "test_a_component_at_its_default_is_left_out_whatever_text_of_the_time_it_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        if same or not isinstance(value, str) or number not in TIME_TYPES:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "TT-44 a DEFAULT behind a reference to a time compared by its text",
+   "expects": "test_a_component_at_its_default_is_left_out_whatever_text_of_the_time_it_is",
+   "path": "bcir/asn1/schema.py",
+   "old": "        same, number = value == default, getattr(resolve(comp.type), \"universal\", 0)\n",
+   "new": "        same, number = value == default, getattr(comp.type, \"universal\", 0)\n"
+  },
+  {
+   "label": "TT-45 the checker taking two texts of an instant for two values",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/admit.py",
+   "old": "        if kind.universal in TIME_TYPES and isinstance(value, str):\n",
+   "new": "        if kind.universal == Universal.DURATION and isinstance(value, str):\n"
+  },
+  {
+   "label": "TT-46 CANONICAL-JER keeping the text of a time",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "    kept = rules is JerRules.BASIC and number in (",
+   "new": "    kept = number in ("
+  },
+  {
+   "label": "TT-47 BASIC-JER rewriting the text of a time",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/jer.py",
+   "old": "    kept = rules is JerRules.BASIC and number in (Universal.UTC_TIME, Universal.GENERALIZED_TIME)\n",
+   "new": "    kept = False\n"
+  },
+  {
+   "label": "TT-48 CXER keeping the text of a time",
+   "expects": "test_every_text_of_a_time_is_written_as_the_canonical_rules_have_it",
+   "path": "bcir/asn1/xer.py",
+   "old": "        return canonical_time(universal, value)  # \u00a79.10, \u00a79.11, \u00a79.13\n",
+   "new": "        return value\n"
+  },
+  {
+   "label": "TT-49 the generated decoder keeping the sender's text of a time",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        f\"  st = P_time_settle(a, &{lv}.p, &{lv}.n, {year}u);\\n  if (st != P_OK) return st;\\n\"\n",
+   "new": ""
+  },
+  {
+   "label": "TT-50 the generated decoder taking a fraction for one of a second",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    carry += (unsigned)(p[sign + k - 1u] - 48u) * unit;\n",
+   "new": "    carry += (unsigned)(p[sign + k - 1u] - 48u);\n"
+  },
+  {
+   "label": "TT-51 the generated decoder keeping a fraction's trailing zeros",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  while (nf > 1u && out[y + 9u + nf] == 48u) nf--;\n",
+   "new": ""
+  },
+  {
+   "label": "TT-52 the generated decoder taking a clock ahead of UTC for one behind it",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "    m += p[i] == 45u ? ahead : -ahead;\n",
+   "new": "    m += p[i] == 45u ? -ahead : ahead;\n"
+  },
+  {
+   "label": "TT-53 the generated decoder counting from the year before 0000",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if (year == 0u) return P_OK;\n",
+   "new": ""
+  },
+  {
+   "label": "TT-54 the generated decoder writing the year 10000 as 0000",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        if (++year > 9999u) return P_OK;\n",
+   "new": "        if (++year > 9999u) year = 0u;\n"
+  },
+  {
+   "label": "TT-55 the generated decoder refusing a time of no canonical text",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  nf = i - sign;\n  if (i == end) return P_OK;\n",
+   "new": "  nf = i - sign;\n  if (i == end) return P_E_MALFORMED;\n"
+  },
+  {
+   "label": "TT-56 the generated decoder writing where the arena has no room",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);\n  if (out == NULL) return P_E_LIMIT;\n",
+   "new": "  out = (uint8_t *)P_alloc(a, y + 11u + nf, 1u, 1u);\n"
+  },
+  {
+   "label": "TT-57 a DEFAULT in the generated C in the module's text of the time",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        return canonical_time(k.asn1.universal, value).encode(\"ascii\")\n",
+   "new": "        return value.encode(\"ascii\")\n"
+  },
+  {
+   "label": "TT-58 the generated C giving 2100 a 29 February",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "         (mo == 2u && year % 4u == 0u && (year % 100u != 0u || year % 400u == 0u) ? 1u : 0u);\n",
+   "new": "         (mo == 2u && year % 4u == 0u ? 1u : 0u);\n"
+  },
+  {
+   "label": "TT-59 an open type's value that is a time refused in every text but one",
+   "expects": "test_a_module_names_a_time_by_any_of_its_texts",
+   "path": "bcir/asn1/values.py",
+   "old": "    return canonical_time(Universal.GENERALIZED_TIME, value).encode(\"ascii\")\n",
+   "new": "    if canonical_time(Universal.GENERALIZED_TIME, value) != value:\n        raise Asn1Error(\"not as DER has it\")\n    return value.encode(\"ascii\")\n"
+  },
+  {
+   "label": "TT-60 a leap second taken for the first of the next minute",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "    seconds += carry % 60\n",
+   "new": "    seconds += carry % 60\n    minutes, seconds = minutes + seconds // 60, seconds % 60\n"
+  },
+  {
+   "label": "TT-61 a fraction of an hour without its minutes",
+   "expects": "test_each_canonical_rule_reads_what_it_wrote_of_every_kind_of_time",
+   "path": "bcir/asn1/values.py",
+   "old": "    minutes += hours * 60 + carry // 60\n",
+   "new": "    minutes += hours * 60\n"
+  },
+  {
+   "label": "TT-62 the generated C taking a leap second for the first of the next minute",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  s += carry % 60u;\n",
+   "new": "  s += carry % 60u;\n  if (s == 60u) {\n    s = 0u;\n    m++;\n  }\n"
+  },
+  {
+   "label": "TT-63 the generated C without the minutes of a fraction of an hour",
+   "expects": "test_the_generated_ber_decoder_has_a_time_as_der_writes_it",
+   "path": "bcir/asn1/cgen.py",
+   "old": "  m += (long)(carry / 60u);\n",
+   "new": ""
+  },
+  {
+   "label": "TT-64 GSER writing a time that DER has no text of in an open type",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "        _write(*typed, out, depth + 1, True)\n",
+   "new": "        _write(*typed, out, depth + 1, held)\n"
+  },
+  {
+   "label": "TT-65 GSER writing a time that DER has no text of in a string",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_text, kind.contains, inside, depth + 1, True)",
+   "new": "_text, kind.contains, inside, depth + 1)"
+  },
+  {
+   "label": "TT-66 GSER writing such a time in a component of what a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "value[comp.name], inner, depth + 1, held)",
+   "new": "value[comp.name], inner, depth + 1)"
+  },
+  {
+   "label": "TT-67 GSER writing such a time in a list that a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_write(element, item, inner, depth + 1, held)",
+   "new": "_write(element, item, inner, depth + 1)"
+  },
+  {
+   "label": "TT-68 GSER writing such a time in a choice that a string holds",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "_write(alt.type, inner_value, out, depth + 1, held)",
+   "new": "_write(alt.type, inner_value, out, depth + 1)"
+  },
+  {
+   "label": "TT-69 GSER refusing such a time where it stands alone",
+   "expects": "test_a_time_that_der_has_no_text_of_is_written_only_where_it_is_read",
+   "path": "bcir/asn1/gser.py",
+   "old": "        if held and u in TIME_TYPES:\n",
+   "new": "        if u in TIME_TYPES:\n"
+  }
+ ]
+}

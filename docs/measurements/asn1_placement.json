@@ -1,0 +1,1428 @@
+{
+ "exact": {
+  "boundaries": [
+   {
+    "admissible": [],
+    "count": 64,
+    "decided": "no rule",
+    "domain": "kernel and drivers",
+    "fixed_rule": false,
+    "name": "device-layout",
+    "objective": "octets",
+    "placed": "ECN (X.692)",
+    "requires": [
+     "given-layout"
+    ],
+    "root": "Header",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 169,
+       "most": 552
+      },
+      "octets": {
+       "least": 22,
+       "most": 62,
+       "total": 1800
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 166,
+       "most": 486
+      },
+      "octets": {
+       "least": 21,
+       "most": 61,
+       "total": 1736
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 192,
+       "most": 512
+      },
+      "octets": {
+       "least": 24,
+       "most": 64,
+       "total": 1928
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 52,
+       "most": 95,
+       "total": 3870
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 180,
+       "most": 263,
+       "total": 12482
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a header, a register block or a table whose octets a device or a standard has fixed",
+    "values": "IPv4 headers with random fields, 0 to 40 octets of options, and the checksum that RFC 1071 gives",
+    "where": "LangRef 17.4; docs/kernel/BCIR_ACPI_AML_ROADMAP.md 2.2; the packet codecs of IF-24",
+    "writes_the_layout": {
+     "CANONICAL-PER-ALIGNED": 0,
+     "CANONICAL-PER-UNALIGNED": 0,
+     "COER": 0,
+     "DER": 0,
+     "JER-BCIR-CANONICAL": 0
+    }
+   },
+   {
+    "admissible": [
+     "COER"
+    ],
+    "count": 256,
+    "decided": "requirement",
+    "domain": "kernel and drivers",
+    "fixed_rule": true,
+    "name": "ring-record",
+    "objective": "octets",
+    "placed": "COER",
+    "requires": [
+     "canonical",
+     "octet-fields",
+     "fixed-size",
+     "generated-c"
+    ],
+    "root": "RingRecord",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 65,
+       "most": 204
+      },
+      "octets": {
+       "least": 17,
+       "most": 18,
+       "total": 4365
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 162,
+       "most": 162
+      },
+      "octets": {
+       "least": 21,
+       "most": 21,
+       "total": 5376
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 168,
+       "most": 168
+      },
+      "octets": {
+       "least": 21,
+       "most": 21,
+       "total": 5376
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 26,
+       "most": 29,
+       "total": 7057
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 90,
+       "most": 98,
+       "total": 23903
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a record of fixed width on a submission or completion ring",
+    "values": "a sequence that counts up, eight queues, page-aligned addresses of 48 bits, lengths of 1 to 16 pages, a status that is 0 in 15 of 16",
+    "view": {
+     "header": "v_ringrecord_view.h",
+     "octets": 21,
+     "rule": "coer"
+    },
+    "where": "docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md 7.1 and 7.4"
+   },
+   {
+    "admissible": [
+     "COER"
+    ],
+    "count": 256,
+    "decided": "requirement",
+    "domain": "IPC",
+    "fixed_rule": true,
+    "name": "ipc-control",
+    "objective": "octets",
+    "placed": "COER",
+    "requires": [
+     "canonical",
+     "octet-fields",
+     "bounded",
+     "generated-c"
+    ],
+    "root": "Control",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 52,
+       "most": 445
+      },
+      "octets": {
+       "least": 10,
+       "most": 41,
+       "total": 4369
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 141,
+       "most": 403
+      },
+      "octets": {
+       "least": 18,
+       "most": 43,
+       "total": 5650
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 168,
+       "most": 432
+      },
+      "octets": {
+       "least": 21,
+       "most": 46,
+       "total": 6418
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 21,
+       "most": 55,
+       "total": 7494
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 83,
+       "most": 160,
+       "total": 26603
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a small control record between two processes, or between a service and its client",
+    "values": "a sequence that counts up, 64 channels, lengths below 65,536, a deadline in half of them, a name of 8 to 24 octets in a quarter",
+    "where": "docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md 7.4; docs/BCIR_AI_SYSTEM_ROADMAP.md (control records on rings)"
+   },
+   {
+    "admissible": [
+     "CANONICAL-PER-UNALIGNED",
+     "CANONICAL-PER-ALIGNED",
+     "COER"
+    ],
+    "count": 256,
+    "decided": "tape",
+    "domain": "kernel and drivers",
+    "fixed_rule": true,
+    "name": "device-message",
+    "objective": "octets",
+    "placed": "CANONICAL-PER-UNALIGNED",
+    "requires": [
+     "canonical",
+     "bounded",
+     "generated-c"
+    ],
+    "root": "Report",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 44,
+       "most": 191
+      },
+      "octets": {
+       "least": 13,
+       "most": 22,
+       "total": 4666
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 81,
+       "most": 139
+      },
+      "octets": {
+       "least": 11,
+       "most": 18,
+       "total": 3735
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 112,
+       "most": 208
+      },
+      "octets": {
+       "least": 14,
+       "most": 26,
+       "total": 5232
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 22,
+       "most": 55,
+       "total": 10150
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 87,
+       "most": 139,
+       "total": 29084
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a message between devices, over a link on which every bit is sent",
+    "values": "numbers uniform over their ranges, a speed in three quarters, a heading in half, 0 to 8 lanes",
+    "where": "docs/kernel/BCIR_PLATFORM_VM_AND_SENTINEL_ROADMAP.md (bounded types with generated decoders)"
+   },
+   {
+    "admissible": [
+     "DER",
+     "JER-BCIR-CANONICAL"
+    ],
+    "count": 32,
+    "decided": "no budget",
+    "domain": "interchange",
+    "fixed_rule": true,
+    "name": "signed-artifact",
+    "objective": "none",
+    "placed": "DER",
+    "requires": [
+     "canonical",
+     "self-delimiting"
+    ],
+    "root": "Manifest",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 567,
+       "most": null
+      },
+      "octets": {
+       "least": 127,
+       "most": 1140,
+       "total": 19609
+      },
+      "properties": [
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 620,
+       "most": null
+      },
+      "octets": {
+       "least": 130,
+       "most": 1182,
+       "total": 20337
+      },
+      "properties": [
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 632,
+       "most": null
+      },
+      "octets": {
+       "least": 131,
+       "most": 1183,
+       "total": 20369
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 143,
+       "most": 1244,
+       "total": 21543
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 269,
+       "most": 2163,
+       "total": 38361
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "an artifact that is signed or named by its digest: a manifest, a certificate, a knowledge epoch",
+    "values": "names and paths of ASCII letters, random digests, 1 to 16 parts, sizes below 2^32",
+    "where": "LangRef 17.2 (DER out, BER in); bcir/asn1/knowledge_epoch.py; bcir/pkix"
+   },
+   {
+    "admissible": [
+     "JER-BCIR-CANONICAL"
+    ],
+    "count": 32,
+    "decided": "requirement",
+    "domain": "interchange",
+    "fixed_rule": true,
+    "name": "authoring",
+    "objective": "octets",
+    "placed": "JER-BCIR-CANONICAL",
+    "requires": [
+     "text"
+    ],
+    "root": "Manifest",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 567,
+       "most": null
+      },
+      "octets": {
+       "least": 127,
+       "most": 1140,
+       "total": 19609
+      },
+      "properties": [
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 620,
+       "most": null
+      },
+      "octets": {
+       "least": 130,
+       "most": 1182,
+       "total": 20337
+      },
+      "properties": [
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 632,
+       "most": null
+      },
+      "octets": {
+       "least": 131,
+       "most": 1183,
+       "total": 20369
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 143,
+       "most": 1244,
+       "total": 21543
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 269,
+       "most": 2163,
+       "total": 38361
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "what a person writes and reads: a manifest's source, a configuration, a dump for a defect",
+    "values": "the values of signed-artifact",
+    "where": "docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md 3.1 (never in an interrupt, DMA, submission or completion path)"
+   },
+   {
+    "admissible": [],
+    "count": 4,
+    "decided": "no rule",
+    "domain": "language models",
+    "fixed_rule": false,
+    "name": "token-hot",
+    "objective": "octets",
+    "placed": "the native layout (BTKS)",
+    "requires": [
+     "host-words"
+    ],
+    "root": "Shard12",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 65536,
+       "most": 94208
+      },
+      "octets": {
+       "least": 8192,
+       "most": 8192,
+       "total": 32768
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 49152,
+       "most": 49152
+      },
+      "octets": {
+       "least": 6144,
+       "most": 6144,
+       "total": 24576
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 65560,
+       "most": 65560
+      },
+      "octets": {
+       "least": 8195,
+       "most": 8195,
+       "total": 32780
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 16259,
+       "most": 16272,
+       "total": 65057
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 19323,
+       "most": 19416,
+       "total": 77516
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "tokens that a training or inference loop reads where they lie",
+    "values": "4,096 tokens uniform below 4,096",
+    "where": "bcir/frontends/models/token_shards.py (BTKS); runtime/c/bcir_tokload.h"
+   },
+   {
+    "admissible": [
+     "CANONICAL-PER-UNALIGNED",
+     "CANONICAL-PER-ALIGNED",
+     "COER"
+    ],
+    "count": 4,
+    "decided": "every value",
+    "domain": "language models",
+    "fixed_rule": true,
+    "name": "token-store",
+    "objective": "octets",
+    "placed": "CANONICAL-PER-UNALIGNED",
+    "requires": [
+     "canonical",
+     "bounded",
+     "generated-c"
+    ],
+    "root": "Shard12",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 65536,
+       "most": 94208
+      },
+      "octets": {
+       "least": 8192,
+       "most": 8192,
+       "total": 32768
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 49152,
+       "most": 49152
+      },
+      "octets": {
+       "least": 6144,
+       "most": 6144,
+       "total": 24576
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 65560,
+       "most": 65560
+      },
+      "octets": {
+       "least": 8195,
+       "most": 8195,
+       "total": 32780
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 16259,
+       "most": 16272,
+       "total": 65057
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 19323,
+       "most": 19416,
+       "total": 77516
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a shard of tokens that is stored or sent, of a vocabulary of 4,096",
+    "values": "4,096 tokens uniform below 4,096",
+    "view": {
+     "header": "v_shard12_uper_view.h",
+     "octets": 6144,
+     "rule": "uper"
+    },
+    "where": "bcir/frontends/models/token_shards.py (what a shard is today)"
+   },
+   {
+    "admissible": [
+     "CANONICAL-PER-UNALIGNED",
+     "CANONICAL-PER-ALIGNED",
+     "COER"
+    ],
+    "count": 4,
+    "decided": "tape",
+    "domain": "language models",
+    "fixed_rule": true,
+    "name": "token-store-wide",
+    "objective": "octets",
+    "placed": "CANONICAL-PER-UNALIGNED",
+    "requires": [
+     "canonical",
+     "bounded",
+     "generated-c"
+    ],
+    "root": "Shard17",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 40960,
+       "most": 135168
+      },
+      "octets": {
+       "least": 13636,
+       "most": 13716,
+       "total": 54669
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 69632,
+       "most": 69632
+      },
+      "octets": {
+       "least": 8704,
+       "most": 8704,
+       "total": 34816
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 131096,
+       "most": 131096
+      },
+      "octets": {
+       "least": 16387,
+       "most": 16387,
+       "total": 65548
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 19112,
+       "most": 19139,
+       "total": 76501
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 24088,
+       "most": 24141,
+       "total": 96448
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "the same of a vocabulary of 100,000",
+    "values": "4,096 tokens uniform below 100,000",
+    "view": {
+     "header": "v_shard17_uper_view.h",
+     "octets": 8704,
+     "rule": "uper"
+    },
+    "where": "bcir/frontends/models/token_shards.py (what a shard is today)"
+   },
+   {
+    "admissible": [
+     "CANONICAL-PER-UNALIGNED",
+     "CANONICAL-PER-ALIGNED",
+     "COER"
+    ],
+    "count": 64,
+    "decided": "tape",
+    "domain": "language models",
+    "fixed_rule": true,
+    "name": "example-record",
+    "objective": "octets",
+    "placed": "CANONICAL-PER-UNALIGNED",
+    "requires": [
+     "canonical",
+     "bounded",
+     "generated-c"
+    ],
+    "root": "Example",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 76,
+       "most": 11888
+      },
+      "octets": {
+       "least": 77,
+       "most": 1017,
+       "total": 38734
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 85,
+       "most": 8261
+      },
+      "octets": {
+       "least": 77,
+       "most": 1017,
+       "total": 38734
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 104,
+       "most": 8288
+      },
+      "octets": {
+       "least": 79,
+       "most": 1020,
+       "total": 38903
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 169,
+       "most": 2221,
+       "total": 84292
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 261,
+       "most": 2973,
+       "total": 114198
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "one example of a training set, with its tokens",
+    "values": "an id that counts up, 1,024 sources, 32 to 512 tokens uniform below 50,000",
+    "where": "docs/BCIR_AI_SYSTEM_ROADMAP.md (the train service's records)"
+   },
+   {
+    "admissible": [
+     "COER"
+    ],
+    "count": 256,
+    "decided": "requirement",
+    "domain": "language models",
+    "fixed_rule": true,
+    "name": "telemetry-sample",
+    "objective": "octets",
+    "placed": "COER",
+    "requires": [
+     "canonical",
+     "octet-fields",
+     "fixed-size",
+     "generated-c"
+    ],
+    "root": "Sample",
+    "rules": {
+     "CANONICAL-PER-ALIGNED": {
+      "bits": {
+       "least": 39,
+       "most": 171
+      },
+      "octets": {
+       "least": 15,
+       "most": 16,
+       "total": 4094
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "generated-c"
+      ]
+     },
+     "CANONICAL-PER-UNALIGNED": {
+      "bits": {
+       "least": 136,
+       "most": 136
+      },
+      "octets": {
+       "least": 17,
+       "most": 17,
+       "total": 4352
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c"
+      ]
+     },
+     "COER": {
+      "bits": {
+       "least": 136,
+       "most": 136
+      },
+      "octets": {
+       "least": 17,
+       "most": 17,
+       "total": 4352
+      },
+      "properties": [
+       "bounded",
+       "canonical",
+       "fixed-size",
+       "generated-c",
+       "octet-fields"
+      ]
+     },
+     "DER": {
+      "bits": null,
+      "octets": {
+       "least": 23,
+       "most": 24,
+       "total": 6016
+      },
+      "properties": [
+       "canonical",
+       "generated-c",
+       "octet-fields",
+       "self-delimiting"
+      ]
+     },
+     "JER-BCIR-CANONICAL": {
+      "bits": null,
+      "octets": {
+       "least": 67,
+       "most": 72,
+       "total": 18011
+      },
+      "properties": [
+       "canonical",
+       "self-delimiting",
+       "text"
+      ]
+     }
+    },
+    "says": "a sample of a counter, written at a high rate while a run is measured",
+    "values": "a counter that counts up, 64 sources, values uniform over 32 bits, a stamp that rises",
+    "view": {
+     "header": "v_sample_view.h",
+     "octets": 17,
+     "rule": "coer"
+    },
+    "where": "docs/kernel/BCIR_DRIVER_KERNEL_ROADMAP.md 4.3 (telemetry discipline)"
+   }
+  ],
+  "decided": {
+   "every value": "the layout report proves it: the rule's longest encoding is no longer than any other's shortest",
+   "no budget": "the boundary is short of nothing, and DER stays (LangRef 17.6)",
+   "no rule": "no fixed rule has what the boundary requires",
+   "requirement": "one rule has all that the boundary requires",
+   "tape": "by the octets of the tape's values, which another distribution of values may change"
+  },
+  "module": "b50b3ff20a9e0be360c6a60772380d3b064d24c9de08d8a3da441834e21783f7",
+  "properties": {
+   "bounded": "no value of the type is longer than a bound that the layout report gives",
+   "canonical": "one value has one encoding, so the octets can be digested and compared (LangRef 17.2)",
+   "fixed-size": "every value of the type has the same length: the layout report's least and most bits are equal",
+   "generated-c": "the generator compiles the type under the rule to C that encodes and decodes",
+   "given-layout": "the octets are fixed from outside: a device's, a table's or a standard's, with computed checks and fields that size other fields",
+   "host-words": "words in the order of the host, which a consumer reads where they lie",
+   "octet-fields": "every field is whole octets: X.690 and X.696 write octets, X.691 and JSON do not",
+   "self-delimiting": "a reader without the schema finds where a value ends and can pass over it (X.690's lengths, JSON's grammar; X.691 7.2 and X.696 6.2 say that theirs cannot)",
+   "text": "a person reads and writes it"
+  },
+  "rules": [
+   "DER",
+   "CANONICAL-PER-UNALIGNED",
+   "CANONICAL-PER-ALIGNED",
+   "COER",
+   "JER-BCIR-CANONICAL"
+  ],
+  "version": 1
+ },
+ "indicative": {
+  "host": {
+   "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)",
+   "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+   "flags": "-std=c11 -O2",
+   "machine": "x86_64",
+   "rounds": 15,
+   "system": "Linux"
+  },
+  "in_place": {
+   "ring-record": {
+    "read_ns": 1.5,
+    "rule": "COER"
+   },
+   "telemetry-sample": {
+    "read_ns": 1.1,
+    "rule": "COER"
+   },
+   "token-store": {
+    "read_ns": 1210.7,
+    "rule": "CANONICAL-PER-UNALIGNED",
+    "sink_ns": 2171.4
+   },
+   "token-store-wide": {
+    "read_ns": 2294.0,
+    "rule": "CANONICAL-PER-UNALIGNED",
+    "sink_ns": 4040.8
+   }
+  },
+  "rows": {
+   "authoring": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 1055,
+     "read_ns": 234.0,
+     "write_ns": 211.1
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 816,
+     "read_ns": 228.3,
+     "write_ns": 228.7
+    },
+    "COER": {
+     "passes": 1370,
+     "read_ns": 167.1,
+     "write_ns": 167.6
+    },
+    "DER": {
+     "passes": 748,
+     "read_ns": 448.4,
+     "write_ns": 248.2
+    }
+   },
+   "device-layout": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 16460,
+     "read_ns": 10.1,
+     "write_ns": 5.0
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 13089,
+     "read_ns": 8.7,
+     "write_ns": 5.1
+    },
+    "COER": {
+     "passes": 28860,
+     "read_ns": 3.0,
+     "write_ns": 4.1
+    },
+    "DER": {
+     "passes": 1636,
+     "read_ns": 151.0,
+     "write_ns": 27.2
+    }
+   },
+   "device-message": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 1278,
+     "read_ns": 24.7,
+     "write_ns": 14.1
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 1443,
+     "read_ns": 20.4,
+     "write_ns": 11.3
+    },
+    "COER": {
+     "passes": 2152,
+     "read_ns": 7.3,
+     "write_ns": 6.0
+    },
+    "DER": {
+     "passes": 452,
+     "read_ns": 125.7,
+     "write_ns": 27.0
+    }
+   },
+   "example-record": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 423,
+     "read_ns": 446.9,
+     "write_ns": 295.6
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 528,
+     "read_ns": 318.3,
+     "write_ns": 271.8
+    },
+    "COER": {
+     "passes": 1084,
+     "read_ns": 127.2,
+     "write_ns": 160.1
+    },
+    "DER": {
+     "passes": 50,
+     "read_ns": 4286.6,
+     "write_ns": 1566.1
+    }
+   },
+   "ipc-control": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 1823,
+     "read_ns": 32.0,
+     "write_ns": 9.7
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 4645,
+     "read_ns": 7.2,
+     "write_ns": 4.3
+    },
+    "COER": {
+     "passes": 8267,
+     "read_ns": 2.7,
+     "write_ns": 3.4
+    },
+    "DER": {
+     "passes": 755,
+     "read_ns": 71.5,
+     "write_ns": 11.7
+    }
+   },
+   "ring-record": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 2103,
+     "read_ns": 23.4,
+     "write_ns": 10.7
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 8768,
+     "read_ns": 5.2,
+     "write_ns": 3.7
+    },
+    "COER": {
+     "passes": 20639,
+     "read_ns": 1.9,
+     "write_ns": 1.6
+    },
+    "DER": {
+     "passes": 947,
+     "read_ns": 67.5,
+     "write_ns": 13.6
+    }
+   },
+   "signed-artifact": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 1055,
+     "read_ns": 234.0,
+     "write_ns": 211.1
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 816,
+     "read_ns": 228.3,
+     "write_ns": 228.7
+    },
+    "COER": {
+     "passes": 1370,
+     "read_ns": 167.1,
+     "write_ns": 167.6
+    },
+    "DER": {
+     "passes": 748,
+     "read_ns": 448.4,
+     "write_ns": 248.2
+    }
+   },
+   "telemetry-sample": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 3252,
+     "read_ns": 15.2,
+     "write_ns": 7.2
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 13917,
+     "read_ns": 2.9,
+     "write_ns": 2.1
+    },
+    "COER": {
+     "passes": 27739,
+     "read_ns": 1.3,
+     "write_ns": 1.5
+    },
+    "DER": {
+     "passes": 1446,
+     "read_ns": 46.1,
+     "write_ns": 8.5
+    }
+   },
+   "token-hot": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 238,
+     "read_ns": 5727.5,
+     "write_ns": 14754.4
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 836,
+     "read_ns": 2143.3,
+     "write_ns": 3162.4
+    },
+    "COER": {
+     "passes": 1243,
+     "read_ns": 1277.6,
+     "write_ns": 2040.7
+    },
+    "DER": {
+     "passes": 92,
+     "read_ns": 44778.5,
+     "write_ns": 6652.5
+    }
+   },
+   "token-store": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 238,
+     "read_ns": 5727.5,
+     "write_ns": 14754.4
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 836,
+     "read_ns": 2143.3,
+     "write_ns": 3162.4
+    },
+    "COER": {
+     "passes": 1243,
+     "read_ns": 1277.6,
+     "write_ns": 2040.7
+    },
+    "DER": {
+     "passes": 92,
+     "read_ns": 44778.5,
+     "write_ns": 6652.5
+    }
+   },
+   "token-store-wide": {
+    "CANONICAL-PER-ALIGNED": {
+     "passes": 115,
+     "read_ns": 19105.9,
+     "write_ns": 23217.2
+    },
+    "CANONICAL-PER-UNALIGNED": {
+     "passes": 581,
+     "read_ns": 4007.7,
+     "write_ns": 3557.1
+    },
+    "COER": {
+     "passes": 1263,
+     "read_ns": 1022.9,
+     "write_ns": 1596.2
+    },
+    "DER": {
+     "passes": 51,
+     "read_ns": 65411.0,
+     "write_ns": 22812.1
+    }
+   }
+  }
+ }
+}

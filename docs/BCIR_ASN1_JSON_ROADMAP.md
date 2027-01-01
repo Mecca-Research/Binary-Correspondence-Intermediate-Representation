@@ -66,10 +66,10 @@ repository inventories remain generated in [`STATUS.md`](STATUS.md).
 
 | Surface | State | Evidence and exact boundary |
 |---|---|---|
-| X.697 value encoding | **Landed on the Python oracle** | [`jer.py`](../bcir/asn1/jer.py) implements clauses 20–41 over the supported ASN.1 type model |
-| JER encoding instructions | **Landed on the Python oracle** | `ARRAY`, `BASE64`, `NAME`, `OBJECT`, `TEXT`, and `UNWRAPPED`, including clause 13 precedence, are gated in [`test_asn1_jer.py`](../bcir/tests/test_asn1_jer.py) |
+| X.697 value encoding | **Landed on the Python oracle** | [`jer.py`](../bcir/asn1/jer.py) implements clauses 20–41 over the supported ASN.1 type model, held to them clause by clause by [`asn1_x697_rows.py`](../bcir/tests/asn1_x697_rows.py). [LangRef §17.2](BCIR_LANGREF.md#172-transfer-syntaxes) says what X.697 leaves open and what BCIR has there |
+| JER encoding instructions | **Landed on the Python oracle** | `ARRAY`, `BASE64`, `NAME`, `OBJECT`, `TEXT`, and `UNWRAPPED`, including clause 13 precedence and what clauses 14 to 19 let a type's final instructions be, are gated in [`test_asn1_jer.py`](../bcir/tests/test_asn1_jer.py) and [`test_asn1_x697.py`](../bcir/tests/test_asn1_x697.py). They are given through `JerInstructions`; their notation in a module (clauses 10 and 11) is refused by name |
 | JER input rejection | **Landed on the Python oracle (J1)** | [`jer_bounded.py`](../bcir/asn1/jer_bounded.py) enforces every §4.3 limit in a single octet pass *before* any value graph exists, then validates UTF-8, then the schema; gated at each boundary by [`test_asn1_jer_bounded.py`](../bcir/tests/test_asn1_jer_bounded.py). `json.loads` still builds the value graph after the bounding pass approves the input — removing that materialization is J3 streaming work, not an input-rejection gap |
-| Canonical-byte validation | **Landed on the Python oracle (J1)** | §3.2's re-encode-and-compare oracle: a canonical decode reads the input with BASIC (§6.3), then refuses any octet the canonical encoder would not have produced, reporting the first differing offset |
+| Canonical-byte validation | **Landed on the Python oracle (J1)** | §3.2's re-encode-and-compare oracle: a canonical decode reads the input with BASIC (§6.3), then refuses any octet the canonical encoder would not have produced, reporting the first differing offset. What a later version of the type added is read, and held to its spelling |
 | Framed input and diagnostics | **Landed on the Python oracle (J1)** | §3.3's version/sequence/generation/length/CRC-32 frame, verified before any payload is returned; §4.2's stable error code, byte offset and required capacity as a structured `JerDiagnostic` |
 | `bcir-asn1c` JER modes | **Landed** | `--jer`, `--basic`, `--framed` and `--transcode TYPE`; decoding always runs the bounded oracle |
 | Deterministic JER emission | **Landed as a BCIR profile** | `JerRules.CANONICAL` fixes BCIR choices; X.697 defines no standard canonical JER variant, so this profile has no standards OID |
@@ -77,7 +77,7 @@ repository inventories remain generated in [`STATUS.md`](STATUS.md).
 | Other encoding candidates | **Landed on their stated rails** | DER/BER, canonical PER aligned/unaligned, COER/OER, and CXER/XER are recorded in the ASN.1 build-out roadmap; their C coverage differs by format |
 | ECN | **Parts 1, 2 and 3 landed** | [`ecn.py`](../bcir/asn1/ecn.py) models classes, objects, object sets, EDM/ELM, and built-in BER/PER sets. [`ecn_user.py`](../bcir/asn1/ecn_user.py) adds the user-defined half: bit-level encoding spaces, justification, `#PAD`, object-chosen transmission order, `INT-TO-INT`/`INT-TO-BITS` transforms with inverses, and `#OUTER`. The §6 gate's reopening condition is met **and executed** — a scaled-length frame header that none of DER, canonical PER aligned/unaligned, COER or CJER reproduces, with canonical PER landing on the same octet count and different octets, so the gap is expressiveness and not size. A test fails if any candidate ever matches. **Citations are checked against Rec. ITU-T X.692 (02/2021)**: the pass confirmed the clause-level attributions (19 mapping values, 20–23 defined syntax, 24 `#TRANSFORM`, 25 `#OUTER`) and found two semantic divergences, both corrected — §24.3.5 allows an object *precisely one* arithmetic operation with composition via an `ORDERED` list (§22.4.1.1), where the first version fused offset and scale into one; and Table 6 makes reversibility per-operation, with `modulo:n` **Never reversible** yet legal, where the first version refused every non-invertible value. §24.3.7's `divide:n` truncates toward zero, which Python's `//` does not. **The surface syntax is now parsed.** [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py) reads clause 20's defined syntax — the bracket-optional keyword grammar clause 23's `WITH SYNTAX` statements spell out — from an `ENCODING-DEFINITIONS` module, and [`BCIR-FrameHeader.ecn`](../bcir/asn1/BCIR-FrameHeader.ecn) is the gate's own workload written in it, producing `AA 00` byte-for-byte against the Python-assembled objects. Reading the `WITH SYNTAX` text found three more divergences: §22.2/§22.8's property *groups* were booleans (an `align_before` flag is `ALIGNED TO NEXT octet PADDING zero` with the unit, padding and pattern all frozen); §21.8.1's `Justification` is `CHOICE {left INTEGER(0..MAX), right INTEGER(0..MAX)}` and the **offset** was dropped, so a field two bits in from the top of its space was unreachable; and §22.10.1.1 gives a concatenation object only `{textual, tag, random}`, so the free transmission-order tuple is really the §16.5 `ConcatenationStructure`'s textual order (§22.10.3.1), which the module now states. Every unbuilt property group — `REPLACE`, `START-POINTER`, `IF`/`IF-ALL`, `DETERMINED BY`, `USING`, `UNUSED BITS`, `EXHIBITS HANDLE`, `BIT-REVERSAL` — is recognized and refused with its clause rather than skipped. **The plan-v6 question is answered, and answered no**: an ECN encoding is not a sixth column in [`encode_plan`](../bcir/asn1/encode_plan.py), because that plan describes an ASN.1 *type* and the frame header's wire order and its `reserved` bits are properties of an encoding structure — `EncodeNode` has a slot for neither, and adding them would make a node's meaning depend on which candidate read it. It is a third compilation with its own version counter and its own digest, which is the thing an ECN specification lacked. **The remaining property groups are built**: §21.3/§22.3/§22.8's determinants over one back-patching mechanism (§22.8.3.7's NOTE describes the suspension exactly), §21.11's `IF`/`IF-ALL` range conditions with §21.12's `Comparison` — which is what makes an ECN integer encoding schema-directed, since §23.6.3.1 selects on the *bounds of the type* rather than on any value — §22.12's four reversals, and §22.1's replacement semantics with §22.1.3.6's head-end insertions hoisted as a block in component order. A seventh divergence turned up and it is in the text: §21.14.6 describes `ReversalSpecification` "in the order of enumerations listed above" and gives a different order than §21.14.1, where §22.12.3.2 and the names both agree with §21.14.1 — recorded on both rails rather than silently resolved. **ECN is now on the MLIR law rail as R25**: `bcir.ecn.module`/`.class`/`.structure`/`.field`/`.object`/`.condition` with the statically decidable rules catalogued in [`BCIR_ASN1_BUILDOUT_ROADMAP.md`](BCIR_ASN1_BUILDOUT_ROADMAP.md) §4 (27 of them pinned to a tripping fixture by the parity test), one negative fixture each plus two positive modules, and a parity gate that reads the ODS directly. <!-- claim: ecn-refusal-list-empty --><!-- claim: r25-covers-parameterization -->**Both of the refusals this row used to end on are now built**: §22.1's replacement *notation* reads from module text (§22.1.2.2/§22.1.2.4's X.683 parameterization applied to ECN arrived with `ecn_param.py`), and §21.3.6's `container` determination is implemented with its §21.5.6/§21.7.8 siblings — an element determined that way must be the last encoding in its container, which is checked rather than trusted, for both presence states. `_UNSUPPORTED_KEYWORDS` now holds no unbuilt group at all, and R25 covers Annex C parameterization via `bcir.ecn.parameterized` |
 | JER bounded reader in C (J3) | **Landed on the C rail** | [`bcir_jer.c`](../runtime/c/bcir_jer.c) runs the same three stages in the same order — §4.3's limits in one octet pass, §7.6.2's encoding, then the grammar — with **no allocation, no recursion and no floating point**: the container stack and decode scratch are the caller's, and a number event hands back the raw token rather than a parsed double. Canonical-byte validation (§3.2) and schema legality stay on the Python rail and are deliberately *not* reimplemented, because a second definition of canonicality is free to drift from the encoder that is the actual definition. Building it found three defects in J1's rail; see §7.2 |
-| JER schema plan (J2) | **Landed on the Python oracle** | [`jer_plan.py`](../bcir/asn1/jer_plan.py) compiles a root type into the §5.1 descriptor — identity and source hash, family/profile/instruction hash, sorted member dispatch, required/default/extension metadata, recursion bounds and static capacity. A recursive type compiles with a `ref` back-edge to its ancestor's node (plan version 2), so its descriptor stays finite; a plan with no recursion is version 1, unchanged. **Static capacity is `None` almost everywhere**, and that is a property of JER rather than of the compiler: §7.2.2 l) and h) hide integer and string constraints from a JER encoder, so only BOOLEAN, NULL, ENUMERATED and a single-size BIT STRING (§7.2.1 a) are derivable. J3's C interface must therefore take its capacity from the caller |
+| JER schema plan (J2) | **Landed on the Python oracle** | [`jer_plan.py`](../bcir/asn1/jer_plan.py) compiles a root type into the §5.1 descriptor — identity and source hash, family/profile/instruction hash, sorted member dispatch, required/default/extension metadata, recursion bounds and static capacity. The descriptor (plan version 3) says all that a decode or a canonical encode needs: a peer that has its octets and nothing else answers as the oracle does ([`test_asn1_jer_peer.py`](../bcir/tests/test_asn1_jer_peer.py)). What no table can say is refused by name: an open type (§41), and with it EXTERNAL and INSTANCE OF. A recursive type compiles with a `ref` back-edge to its ancestor's node, so its descriptor stays finite. **Static capacity is `None` almost everywhere**, and that is a property of JER rather than of the compiler: §7.2.2 l) and h) hide integer and string constraints from a JER encoder, so only BOOLEAN, NULL, ENUMERATED and a single-size BIT STRING (§7.2.1 a) are derivable. J3's C interface must therefore take its capacity from the caller |
 | Encoding selection harness | **Landed as measurement evidence** | [`selection.py`](../bcir/asn1/selection.py) measures exact wire size and Python-oracle timing for a fixed candidate set; it is not a native K_BCIR table or selection certificate |
 | Existing bounded C JSON precedent | **Shape-specific only** | [`bcir_channel.c`](../runtime/c/bcir_channel.c) bounds bytes and depth and decodes `channel.json`; it is not a JER engine or generated ASN.1 parser |
 | MLIR family/profile and R24 (J4 part 1) | **Landed on the law rail** | `BCIR_Asn1Rules` names every transfer syntax the repository speaks; family, canonicality and PER alignment are **derived** from it rather than stored beside it, so no two attributes can disagree about one syntax. R24's emission law generalizes from "emits DER" to "emits a syntax whose octets are a function of the abstract value", which closed two holes the X.690-shaped test had left open. `bcir.asn1.transcode` and `strict_canonical` are added. See §5.3 for why this is one enum and not the (family, profile) pair originally planned |
@@ -85,8 +85,8 @@ repository inventories remain generated in [`STATUS.md`](STATUS.md).
 | Native calibration and certificates (J6) | **Landed for the encoding-selection surface** | [`certified.py`](../bcir/asn1/certified.py) gives distribution-free intervals, frozen generation-tagged tables and §6.2's certificate; [`native_bench.py`](../bcir/asn1/native_bench.py) produces a genuinely `measured` table from a native C harness and refuses every candidate the C rail does not implement; `select_budgeted` adds RCSP — a timing minimized across stages under a total octet budget, with the union-bound coverage decay reported rather than hidden. **Now claimed**: the native encode column measures nine of ten candidates (`run_native_encode_bench`), including all four PER rows once E2's bit-oriented writer landed — the only absences are the ones a *law* keeps out. Target calibration is gated by [`calibration.py`](../bcir/asn1/calibration.py): a record carries the host's own steal and throttle counters, the CPUs its rounds ran on, and a digest of the fixed corpus, and `refusals()` decides whether it may be frozen into a table — so `measured_table(target=...)` no longer takes the target on trust. **One target is admitted**: a Samsung S24+ / Snapdragon 8 Gen 3, pinned to cpu 7 under Termux, 41 rounds x 64 iterations across nine candidates on both axes ([`asn1_calibration.json`](../docs/measurements/asn1_calibration.json)). Taking it found a measurement defect worth more than the numbers: **every distinct value in the record is a multiple of 52.083 ns**, the 19.2 MHz ARM architectural timer period, so forty-one identical samples reflect the clock rather than certainty. A degenerate `[104, 104]` would have made two candidates one tick apart "significantly different" under `Interval.overlaps`; `table()` now widens every interval to the quantum it estimates from the samples, which leaves a genuine four-tick gap disjoint and makes a one-tick pair correctly indistinguishable. **Two targets are admitted**, and they are the same phone on different core clusters — a Cortex-X4 and a Cortex-A520, which is the point rather than a duplicate. The A520 is **4.0–5.1× slower** on every candidate, so averaging them would describe no core that exists, which is what the multi-CPU refusal prevents. The candidate *ranking* survives the core change (BER < DER < JER on both) but the *spacing* does not — 4.04× on BER against 5.08× on JER — so one table cannot serve both cores, which is what per-target calibration is for. A second measurement effect showed up too: on the X4, BER and DER decode become indistinguishable after clock widening, while on the slower A520 they separate cleanly (182 against 221 ns). The slow core resolves a difference the fast core cannot, because the same work spans more timer ticks. A `#targetabi` gate now compiles the freestanding core for **aarch64-linux-android**, armv7a, i686, riscv64 and wasm32, and refuses any source that hand-declares a libc function — the two things that were checkable after a bench shipped broken under Termux, because the existing cross-compile gates target `aarch64-linux-gnu`, the right architecture and the wrong libc. The **hosted** tools are still unchecked against bionic: there is no sysroot here and the network policy denies the NDK, so that half closes only by running on a device. **Target hardware counters are built but never exercised**, and the reason is access rather than code: Android answers `perf_event_open` with `Permission denied` (`perf_event_paranoid=3`), and this container exposes **no `cpu` event source at all**, so the syscall returns `ENOENT` even though it runs as root with `CAP_PERFMON` and `perf_event_paranoid=2`. Privilege is not the constraint and cannot be made into one — see [`BCIR_TARGET_ACCESS.md`](BCIR_TARGET_ACCESS.md), which states the capability floor for every remaining phase and the bare-metal targets that would clear it |
 | Driver/kernel use | **Missing** | No resident driver, Linux module, native-kernel parser, or physical-device comparison uses JER |
 
-The current PersonnelRecord experiment proves a useful but narrow point. Exact encoded
-sizes span 84 bytes for canonical unaligned PER through 385 bytes for BCIR-canonical JER,
+The record that `bcir/tests/test_asn1_selection.py` measures proves a useful but narrow point.
+Exact encoded sizes span 71 bytes for canonical unaligned PER through 318 bytes for BCIR-canonical JER,
 and a bandwidth objective selects unaligned PER without user-defined ECN. Decode timings
 are Python implementation measurements: `json.loads` is native code while COER decode is
 currently Python, so those timings cannot establish a target-independent ordering.
@@ -96,15 +96,20 @@ The native harness ([`bcir_asn1_bench.c`](../runtime/c/bcir_asn1_bench.c),
 [`native_bench.py`](../bcir/asn1/native_bench.py)) times two C decoders against each other
 on the same abstract value:
 
-| Rail | DER | BCIR-canonical JER | Verdict |
+| Rail | DER | JER | Verdict |
 |---|---|---|---|
-| Python oracle | ~30.8 µs | ~13.7 µs | JER **2.2× faster** |
-| Native C | ~51 ns | ~209 ns | DER **4.1× faster** |
+| Python oracle | ~31.2 µs | ~11.6 µs | JER **2.7× faster** |
+| Native C | ~98 ns | ~560 ns | DER **5.7× faster** |
 
 Same values, same encodings, opposite answer. The oracle was ranking `json.loads` against a
 Python DER decoder and reporting the result as a property of the *encodings*. This is
 exactly what J6's refusal to decide a timing objective from an oracle table exists to
 prevent, and it is now pinned by a test rather than argued from first principles.
+
+Measured again on one x86-64 host on 2026-12-22, with JER read as BASIC-JER on both rails. The
+first record of this table timed the oracle's decode of the BCIR-canonical profile. That decode
+now re-encodes the value to prove the document canonical (~33.1 µs here), a proof the C reader
+leaves to the oracle, so it no longer does the work the C reader is timed on.
 
 ## 3. Standards and terminology
 
@@ -141,7 +146,7 @@ decode them to the same abstract value. Re-encoding and byte comparison is the i
 oracle; a later streaming implementation may enforce the same rules directly.
 
 **Implementation note (J1).** A canonical decode reads the input with the BASIC profile
-first — §6.3 makes BASIC the decoder that "shall support all JER encoding alternatives" — and
+first — §6.3 has a decoder read every alternative that a sender may write — and
 only then compares octets against a re-encode. Splitting it that way leaves exactly one
 mechanism responsible for canonicality. Asking the schema layer to *also* judge it, as an
 earlier draft did for member order, creates a second definition that can drift from the
@@ -233,11 +238,13 @@ closed. Descriptors are data; they contain no process pointers or executable cal
 when serialized.
 
 **Bounds, as built.** The plan's `bounded_octets` is the bound the ENCODING fixes, which X.697
-§7.2.2 leaves to four leaf kinds (`jer_plan._bounded`). The bound a VALID value fixes is
-derived beside it, for the canonical profile, by `bcir.asn1.jer_bounds` (ASN1-B):
-`max_octets(kind)` is the longest canonical encoding of any value the type's constraints admit
--- `INTEGER (0..255)` 3 octets, `OCTET STRING (SIZE (4))` 10 -- taken where a parameterized
-type is applied, after substitution, and `witness(kind)` a valid value that attains it. That
+§7.2.2 leaves to four leaf types: BOOLEAN, NULL, ENUMERATED and a BIT STRING of one size. The
+bound a VALID value fixes is derived beside it, for the canonical profile, by
+`bcir.asn1.jer_bounds` (ASN1-B): the canonical encoding of no value the type's constraints admit is
+longer than `max_octets(kind)` -- `INTEGER (0..255)` 3 octets, `OCTET STRING (SIZE (4))` 10 -- taken
+where a parameterized type is applied, after substitution, and `witness(kind)` is a valid value that
+attains it. Where a constraint that the derivation does not follow, an exception or an inner type
+constraint, leaves that value out, the bound still holds and `witness` refuses to name one. That
 is the "a valid document of this schema needs at most N octets" guarantee; a decoder still
 takes its capacity from the caller, since a document that breaks a constraint must be read to
 be refused.
@@ -316,8 +323,10 @@ is emitted, so it falls under the same canonicality law; `preserve_value` additi
 requires a **canonical source**, because a syntax admitting several encodings of one value
 gives the sender a choice a replay cannot reproduce.
 
-JER *instruction* legality and descriptor identity remain future work — they need the
-descriptor on the law rail, which is J5's `#5.1` promotion, not this one.
+On the law rail, JER *instruction* legality and descriptor identity remain future work — they
+need the descriptor there, which is J5's `#5.1` promotion, not this one. The Python rail has both:
+`JerInstructions.hold` refuses what X.697 does not let a type's final instructions be, and
+[`jer_plan.py`](../bcir/asn1/jer_plan.py) hashes the descriptor.
 
 ### 5.4 Direct lowering
 
@@ -353,7 +362,7 @@ generated fixed-schema consumer exist at all (§5.2). A sink keyed on arrival or
 right for canonical input and wrong for a BASIC document that wrote its members differently.
 
 Building it produced one finding, and it is a general hazard rather than a one-off. **A
-DEFAULT in an ASN.1 schema is not free**: X.690 §11.5, via X.697 §21.2, makes the canonical
+DEFAULT in an ASN.1 schema is not free**: the canonical profile, as X.690 §11.5 does DER, has the
 encoder *omit* a component equal to its default, while `channel_plugin`'s validator requires
 every declared key to be present. `MemoryTier.capacity` defaults to 0 in the dataclass and is
 read with `.get("capacity", 0)`, so `DEFAULT 0` looked faithful — but `profile_to_schema`
@@ -452,11 +461,11 @@ different decisions:
   call the difference an encoding cost.
 - **OER cannot either**, and this entry was **wrong when first written**. It read "no C OER
   decoder exists yet", which called a law an ordinary gap. X.696 §6.2 states the same rule
-  as X.691 §7.2: *"without knowledge of the type of the value encoded, it is not possible to
-  determine the structure of the encoding"*. [`bcir_oer.c`](../runtime/c/bcir_oer.c) now
-  decodes OER natively — and writing it is exactly what exposed the mislabel, because the
-  decoder is schema-**directed** while every row in this table is a schema-free structural
-  scan. The decoder exists *and* the row is still absent, for a stated reason.
+  as X.691 §7.2: who does not know the type cannot tell the parts of the encoding.
+  [`bcir_oer.c`](../runtime/c/bcir_oer.c) now decodes OER natively — and writing it is exactly
+  what exposed the mislabel, because the decoder is schema-**directed** while every row in this
+  table is a schema-free structural scan. The decoder exists *and* the row is still absent, for
+  a stated reason.
 
 **RCSP integration landed** as
 [`select_budgeted`](../bcir/asn1/certified.py): minimize a timing across a chain of stages
@@ -478,7 +487,7 @@ encoders says otherwise, and the partition is *recorded and derived-checked* in
 | | schema-free decode (a structural scan) | schema-free encode |
 |---|---|---|
 | BER, DER | yes | **yes** — a TLV tree carries its own tags and lengths |
-| JER, JER-BCIR-CANONICAL | yes | **no** — X.697 §22.2 puts member *identifiers* in the document, and an identifier exists only in the type |
+| JER, JER-BCIR-CANONICAL | yes | **no** — X.697 §27.3.2 puts member *identifiers* in the document, and an identifier exists only in the type |
 | PER (4 rows), OER (2 rows) | no, by §7.2 / §6.2 | no — the type fixes field widths, presence bits and the preamble |
 
 So the two absences do not overlap: **JER is measurable one way and not the other**, and PER
@@ -615,11 +624,11 @@ back and the differential compares it against the compiler that wrote it.
 #### 6.2.2 Plan version 4 — and a third bug of the same family
 
 Writing the test for the ENUMERATED defect turned up a **third**, in the same place and for
-the same reason. X.697 §22.2 spells an enumerated value as *"the identifier of the chosen
-enumeration item"*, and §22.1 gives it **no numeric spelling at all**. X.690 §8.4 encodes the
-number. The two rules disagree by design, and the plan-driven JER emitter shared a branch
-with INTEGER — so it wrote `4` where the standard requires `"red"`, a document no JER decoder
-can map back to an enumeration item.
+the same reason. X.697 §22.2 spells an enumerated value as the identifier of its item, and
+§22.1 gives it **no numeric spelling at all**. X.690 §8.4 encodes the number. The two rules
+disagree by design, and the plan-driven JER emitter shared a branch with INTEGER — so it wrote
+`4` where the standard requires `"red"`, a document no JER decoder can map back to an
+enumeration item.
 
 This one could not be fixed in the emitter. The identifier is **not derivable** from the
 number, so a plan that dropped the enumeration made the correct output unreachable however
@@ -645,8 +654,9 @@ that needs the split exists. Everything else X.691 reads is now in the descripto
 #### 6.2.3 Plan version 5 — the DEFAULT a sender must not send
 
 A **fourth** defect, and the only one that hit every emitter at once. X.690 §11.5 forbids
-DER an encoding for a component whose value equals its default; X.696 §31.9 and X.697's
-CJER say the same; X.691 §19.5 says it for CANONICAL-PER. Versions 1–4 emitted it:
+DER an encoding for a component whose value equals its default; X.696 §31.9 has the same for
+CANONICAL-OER, X.691 §19.5 for CANONICAL-PER, and BCIR's canonical profile for JER, where X.697
+has no rule. Versions 1–4 emitted it:
 
 ```
 SEQUENCE { a INTEGER, b BOOLEAN DEFAULT FALSE }, value { a 1, b FALSE }
@@ -659,9 +669,9 @@ that *differed* — and never one that matched.
 
 **This one could not go in the value stream**, which is what makes it interesting. The
 stream is format-neutral by design, and the rule is not: plain BER keeps the freedom, since
-X.690 clause 11 is titled *"Restrictions on BER employed by both CER and DER"*. Deciding
-presence once, neutrally, would have taken that freedom away silently and the BER row of the
-cost table would have stopped measuring BER.
+X.690 clause 11 restricts CER and DER and not BER. Deciding presence once, neutrally, would have
+taken that freedom away silently and the BER row of the cost table would have stopped measuring
+BER.
 
 So version 5 records the DEFAULT **in neutral-stream octets** and each candidate applies its
 own law. The comparison is a memcmp against a constant the plan carries, which is sound
@@ -1168,6 +1178,13 @@ The differential corpus covers every supported ASN.1 kind and JER instruction, p
   elision, and UNWRAPPED ambiguity;
 - late semantic failure after an otherwise valid prefix; and
 - repeated cleanup/retry with the prior output and active generation unchanged.
+
+[`asn1_x697_rows.py`](../bcir/tests/asn1_x697_rows.py) has the fixed part of it, by the clause that
+decides each text, and [`asn1_jer_random.py`](../bcir/tests/asn1_jer_random.py) draws the rest:
+schemas in two versions with instructions, their values, every spelling a sender may choose, and
+texts near to one. [`test_asn1_jer_peer.py`](../bcir/tests/test_asn1_jer_peer.py) holds the oracle,
+the bounded decoder and a peer that has the plan's descriptor alone to one answer, and the C reader
+to the events of each text that they read.
 
 Fuzzers are bounded in pull-request CI and extended in scheduled cloud jobs. Every defect
 receives a deterministic regression.

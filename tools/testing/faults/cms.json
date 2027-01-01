@@ -1,0 +1,702 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_cms:_PYCA",
+  "bcir.tests.test_cms:test_a_request_proves_possession_of_its_key",
+  "bcir.tests.test_cms:test_a_signed_message_verifies_attached_and_detached_and_names_its_provider",
+  "bcir.tests.test_cms:test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused",
+  "bcir.tests.test_cms:test_ci_runs_the_interop_gate_with_openssl_required",
+  "bcir.tests.test_cms:test_envelopes_open_for_each_recipient_and_fail_uniformly",
+  "bcir.tests.test_cms:test_every_change_to_content_attributes_or_parameters_is_detected",
+  "bcir.tests.test_cms:test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
+  "bcir.tests.test_cms:test_syntax_only_and_verified_results_are_reported_apart",
+  "bcir.tests.test_cms:test_a_signer_is_found_by_either_identifier_among_many_certificates",
+  "bcir.tests.test_cms:test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+  "bcir.tests.test_cms:test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+  "bcir.tests.test_cms:test_every_certificate_that_a_signer_may_mean_is_tried",
+  "bcir.tests.test_cms:test_a_signing_certificate_attribute_says_which_certificate_it_is",
+  "bcir.tests.test_cms:test_a_certificate_signs_where_its_key_is_for_signatures",
+  "bcir.tests.test_cms:test_a_signing_time_is_written_in_its_century",
+  "bcir.tests.test_cms:test_the_attributes_that_have_one_value_are_signed_and_have_one",
+  "bcir.tests.test_cms:test_a_message_brings_the_revocation_lists_of_its_signers",
+  "bcir.tests.test_cms:test_a_message_may_hold_certificates_and_lists_alone",
+  "bcir.tests.test_cms:test_what_a_message_has_beside_its_signers_certificate_harms_nobody",
+  "bcir.tests.test_cms:test_the_versions_of_the_syntax_are_held",
+  "bcir.tests.test_cms:test_only_cms_errors_leave_the_readers",
+  "bcir.tests.test_cms:test_compressed_content_is_one_stream_within_the_bound",
+  "bcir.tests.test_cms:test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once",
+  "bcir.tests.test_cms:test_content_of_another_type_than_data_has_its_type_signed",
+  "bcir.tests.test_cms:test_a_signer_of_each_family_is_named_with_its_parameters",
+  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+  "bcir.tests.test_cms:test_a_signer_names_its_algorithms_and_is_held_to_them"
+ ],
+ "faults": [
+  {
+   "label": "CM-1 signed attributes read though not DER",
+   "old": "    if not _is_der(modules.CMS, \"SignedAttributes\", values, der):\n",
+   "new": "    if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-2 a signed attribute read twice",
+   "old": "        if key in out:\n            raise CmsError(\"attributes\", f\"the attribute",
+   "new": "        if False:\n            raise CmsError(\"attributes\", f\"the attribute",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-3 the messageDigest unchecked",
+   "old": "if bytes(_value(\"MessageDigest\", digest[0])) != self.digest(signer.digest):",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-4 the contentType attribute unchecked",
+   "old": "if oid(_value(\"ContentType\", kind[0])) != self.message.content_type:",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-5 a digest outside digestAlgorithms used",
+   "old": "if DIGEST_OIDS[signer.digest] not in self.message.digest_algorithms:",
+   "new": "if False:",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-6 the provider's verdict skipped",
+   "old": "        record = provider.verify(name, cert.key.key, signed, signer.signature, salt_length=salt)\n",
+   "new": "        record = None\n",
+   "expects": "test_syntax_only_and_verified_results_are_reported_apart",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-7 any certificate taken for the signer",
+   "old": "found = self.known.get(_identifier(signer), [])",
+   "new": "found = next(iter(self.known.values()), [])",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-8 the signer's path unchecked",
+   "old": "        if not chain.valid:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-9 a SignerInfo's version unchecked",
+   "old": "        if known.get(kind, version) != version:\n",
+   "new": "        if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-10 content offered twice accepted",
+   "old": "    if message.content is not None and content is not None:\n",
+   "new": "    if False:\n",
+   "expects": "test_every_change_to_content_attributes_or_parameters_is_detected",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-11 a detached signature without content read",
+   "old": "    if data is None and message.signers:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_signed_message_verifies_attached_and_detached_and_names_its_provider",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CK-1 an RSA key whose CRT values are not its primes' read",
+   "old": "    if (\n        p * q != n\n        or int(v[\"exponent1\"]) != d % (p - 1)\n        or int(v[\"exponent2\"]) != d % (q - 1)\n        or int(v[\"coefficient\"]) != pow(q, -1, p)\n    ):\n",
+   "new": "    if False:\n",
+   "expects": "test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
+   "path": "bcir/cms/keys.py"
+  },
+  {
+   "label": "CK-2 a request whose signature fails read",
+   "old": "    except CryptoError as exc:\n        return Request(subject, key, None, attributes, \"signature\"",
+   "new": "    except KeyError as exc:\n        return Request(subject, key, None, attributes, \"signature\"",
+   "expects": "test_a_request_proves_possession_of_its_key",
+   "path": "bcir/cms/keys.py"
+  },
+  {
+   "label": "CM-12 a subject key identifier read as the signed attributes",
+   "old": "attributes_of(node.children[3], \"signed\")",
+   "new": "attributes_of(field(node, 0), \"signed\")",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-13 a certificate filed by its subject and not by its issuer",
+   "old": "(\"issuerAndSerialNumber\", cert.issuer.key, cert.serial)",
+   "new": "(\"issuerAndSerialNumber\", cert.subject.key, cert.serial)",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-14 a certificate not found by its key identifier",
+   "old": "        if cert.subject_key_id is not None:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-15 the content digested for every signer again",
+   "old": "self.digest = functools.cache(\n",
+   "new": "self.digest = (\n",
+   "expects": "test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-16 a message of any number of signers",
+   "old": "if len(infos.children) > MAX_SIGNERS:",
+   "new": "if len(infos.children) > MAX_MESSAGE:",
+   "expects": "test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-17 a signer named in the way of a later version taken for a key identifier",
+   "old": "    return (kind, value[0].key, value[1]) if kind == \"issuerAndSerialNumber\" else (kind, value)\n",
+   "new": "    ski = \"subjectKeyIdentifier\"\n    return (kind, value[0].key, value[1]) if kind == \"issuerAndSerialNumber\" else (ski, value)\n",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-18 a signer named in the way of a later version held to this one's number",
+   "old": "if known.get(kind, version) != version:",
+   "new": "if known.get(kind, 3) != version:",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CE-4 a recipient named in the way of a later version taken for a key identifier",
+   "old": "return kind == \"subjectKeyIdentifier\" and bytes(value) == cert.subject_key_id",
+   "new": "return bytes(value) == cert.subject_key_id",
+   "expects": "test_who_is_named_in_the_way_of_a_later_version_is_nobody_whom_this_one_knows",
+   "path": "bcir/cms/recipients.py"
+  },
+  {
+   "label": "CM-19 a signed attribute of one value read with several",
+   "old": "        if len(out.get(key, (None,))) != 1:\n",
+   "new": "        if False:\n",
+   "expects": "test_the_attributes_that_have_one_value_are_signed_and_have_one",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-20 a countersignature among the signed attributes read",
+   "old": "    if COUNTERSIGNATURE in out:\n",
+   "new": "    if False:\n",
+   "expects": "test_the_attributes_that_have_one_value_are_signed_and_have_one",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-21 an unsigned attribute read that has to be signed",
+   "old": "        if key in out:\n            raise CmsError(\"attributes\", f\"{name} as an",
+   "new": "        if False:\n            raise CmsError(\"attributes\", f\"{name} as an",
+   "expects": "test_the_attributes_that_have_one_value_are_signed_and_have_one",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-22 a signing time that is none passed over",
+   "old": "        raise CmsError(\"attributes\", f\"{exc.detail} (§11.3)\") from None\n",
+   "new": "        return None\n",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-23 what the signer says of the time is not told",
+   "old": "            signer.signing_time = _signing_time(signer.attributes)\n",
+   "new": "            _signing_time(signer.attributes)\n",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-24 a certificate that cannot be read ends the message",
+   "old": "            problems.append(f\"{exc.code}: {exc.detail}\")\n",
+   "new": "            raise CmsError(\"syntax\", exc.detail) from None\n",
+   "expects": "test_what_a_message_has_beside_its_signers_certificate_harms_nobody",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-25 a certificate of another form read as X.509's",
+   "old": "return [c for c in node.children if c.tag == plain] if node is not None else []",
+   "new": "return list(node.children) if node is not None else []",
+   "expects": "test_what_a_message_has_beside_its_signers_certificate_harms_nobody",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-26 a SignerInfo of a later version read as this one's",
+   "old": "    if version not in (None, 1, 3):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-27 a SignerInfo without a version is of a later one",
+   "old": "    if version not in (None, 1, 3):\n",
+   "new": "    if version not in (1, 3):\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-28 each certificate as often as it is given",
+   "old": "for cert in {c.der: c for c in certs}.values():",
+   "new": "for cert in certs:",
+   "expects": "test_every_certificate_that_a_signer_may_mean_is_tried",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-29 the first certificate of an identifier tried alone",
+   "old": "candidates[:MAX_CANDIDATES]",
+   "new": "candidates[:1]",
+   "expects": "test_every_certificate_that_a_signer_may_mean_is_tried",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-30 any number of certificates tried for a signer",
+   "old": "candidates[:MAX_CANDIDATES]",
+   "new": "candidates",
+   "expects": "test_every_certificate_that_a_signer_may_mean_is_tried",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-31 the last certificate tried says why",
+   "old": "            if _FARTHEST.index(result.code) > _FARTHEST.index(best.code):\n",
+   "new": "            if True:\n",
+   "expects": "test_every_certificate_that_a_signer_may_mean_is_tried",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-32 the signing certificate attribute passed over",
+   "old": "for h, value in named)",
+   "new": "for h, value in ())",
+   "expects": "test_a_signing_certificate_attribute_says_which_certificate_it_is",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-33 the second signing certificate attribute passed over",
+   "old": "for h, value in named)",
+   "new": "for h, value in named[:1])",
+   "expects": "test_a_signing_certificate_attribute_says_which_certificate_it_is",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-34 a signing certificate attribute of no certificate passed over",
+   "old": "            raise CmsError(\"attributes\", f\"a {name} that names no certificate (RFC 5035 §3)\")\n",
+   "new": "            continue\n",
+   "expects": "test_a_signing_certificate_attribute_says_which_certificate_it_is",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-35 the hash of a signing certificate attribute that is not known passed over",
+   "old": "                raise CmsError(\"unsupported\", \"the hash of a SigningCertificateV2\")\n",
+   "new": "                continue\n",
+   "expects": "test_a_signing_certificate_attribute_says_which_certificate_it_is",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-36 a signature by a certificate that is not for signatures",
+   "old": "if cert.key_usage is not None and not cert.key_usage & {\"digitalSignature\", \"nonRepudiation\"}:",
+   "new": "if False:",
+   "expects": "test_a_certificate_signs_where_its_key_is_for_signatures",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-37 a certificate for non-repudiation alone is not for signatures",
+   "old": "& {\"digitalSignature\", \"nonRepudiation\"}",
+   "new": "& {\"digitalSignature\"}",
+   "expects": "test_a_certificate_signs_where_its_key_is_for_signatures",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-38 a signer's extended key usage not looked at",
+   "old": "if purpose is not None and extended is not None and not extended & {purpose, pkix_path.ANY_EKU}:",
+   "new": "if False:",
+   "expects": "test_a_certificate_signs_where_its_key_is_for_signatures",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-39 a certificate for any purpose is not for this one",
+   "old": "not extended & {purpose, pkix_path.ANY_EKU}",
+   "new": "not extended & {purpose}",
+   "expects": "test_a_certificate_signs_where_its_key_is_for_signatures",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-40 the path of a signer without the purpose",
+   "old": "pkix_path.Role(purpose=purpose)",
+   "new": "pkix_path.Role(purpose=None)",
+   "expects": "test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-41 the CRLs of a message not looked at",
+   "old": "crls=(*crls, *_current(message.crls, when))",
+   "new": "crls=crls",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-42 the CRLs given with a message not looked at",
+   "old": "crls=(*crls, *_current(message.crls, when))",
+   "new": "crls=_current(message.crls, when)",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-43 a CRL of a message taken after its time",
+   "old": "if crl.this_update <= when and (crl.next_update is None or when <= crl.next_update):",
+   "new": "if crl.this_update <= when:",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-44 a CRL of a message taken before its time",
+   "old": "if crl.this_update <= when and (crl.next_update is None or when <= crl.next_update):",
+   "new": "if crl.next_update is None or when <= crl.next_update:",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-45 a CRL that cannot be read ends the message",
+   "old": "            crl = pkix_path.read_crl(der)\n        except x509.PkixError:\n",
+   "new": "            crl = pkix_path.read_crl(der)\n        except KeyError:\n",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-46 revocation not asked for as said",
+   "old": "revocation=revocation, crls=",
+   "new": "revocation=\"none\", crls=",
+   "expects": "test_a_message_brings_the_revocation_lists_of_its_signers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-47 the path of a certificate looked for again for each signer",
+   "old": "            if cert.der not in paths:\n",
+   "new": "            if True:\n",
+   "expects": "test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-48 an Ed25519 signer of any digest",
+   "old": "if sig.family == \"ed25519\" and signer.digest != \"sha512\":",
+   "new": "if False:",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-49 a signature over another digest than the signer's",
+   "old": "if sig.digest is not None and sig.digest != signer.digest:",
+   "new": "if False:",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-50 a signing time past 2049 in two digits",
+   "old": "    if 1950 <= when.year <= 2049:\n",
+   "new": "    if 1950 <= when.year:\n",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-51 a signing time before 1950 in two digits",
+   "old": "    if 1950 <= when.year <= 2049:\n",
+   "new": "    if when.year <= 2049:\n",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-52 a signing time in the zone of the caller",
+   "old": "    when = when.astimezone(datetime.UTC)\n",
+   "new": "",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-53 the salt of RSASSA-PSS not said",
+   "old": "            \"saltLength\": DIGEST_SIZE[alg.digest],\n",
+   "new": "",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-54 the mask of RSASSA-PSS over another digest",
+   "old": "mask = encode(modules.PSS_OAEP, \"HashAlgorithm\", hashed)",
+   "new": "mask = encode(modules.PSS_OAEP, \"HashAlgorithm\", {\"algorithm\": oid_of(DIGEST_OIDS[\"sha256\"])})",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-55 signing with a certificate that is not for signatures",
+   "old": "    why = _not_for(certificate, None)\n    if why is not None:\n",
+   "new": "    why = _not_for(certificate, None)\n    if False:\n",
+   "expects": "test_a_certificate_signs_where_its_key_is_for_signatures",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-56 content without a signer read",
+   "old": "    if not infos.children and (content is not None or content_type != ID_DATA):\n",
+   "new": "    if False:\n",
+   "expects": "test_a_message_may_hold_certificates_and_lists_alone",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-57 a SignedData of a later version read",
+   "old": "    if int(sd[\"version\"]) not in (1, 3, 4, 5):\n",
+   "new": "    if False:\n",
+   "expects": "test_the_versions_of_the_syntax_are_held",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-58 content of another type without signed attributes",
+   "old": "            if self.message.content_type != ID_DATA:\n",
+   "new": "            if False:\n",
+   "expects": "test_content_of_another_type_than_data_has_its_type_signed",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-59 signed attributes without the two that are always there",
+   "old": "        if kind is None or digest is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_only_cms_errors_leave_the_readers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-60 a name that cannot be read leaves as the certificate reader's error",
+   "old": "        raise CmsError(\"syntax\", f\"an issuer's name: {exc.detail}\") from None\n",
+   "new": "        raise\n",
+   "expects": "test_only_cms_errors_leave_the_readers",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-61 an attribute that is no encoding leaves as ASN.1's error",
+   "old": "    try:\n        return encode(module, name, value) == bytes(der)\n    except Asn1Error:\n",
+   "new": "    try:\n        return encode(module, name, value) == bytes(der)\n    except KeyError:\n",
+   "expects": "test_a_signing_time_is_written_in_its_century",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-62 rsaEncryption with any parameters in a signer",
+   "old": "        if alg.parameters not in (None, x509.NULL):\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-63 a message of other content than id-data has the version 1",
+   "old": "\"version\": 1 if content_type == ID_DATA else 3,",
+   "new": "\"version\": 1,",
+   "expects": "test_content_of_another_type_than_data_has_its_type_signed",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-64 a message of certificates alone that has none",
+   "old": "    if not certificates and not crls:\n",
+   "new": "    if False:\n",
+   "expects": "test_a_message_may_hold_certificates_and_lists_alone",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-65 the lists given left out of a message of certificates",
+   "old": "    if crls:\n        sd[\"crls\"]",
+   "new": "    if False:\n        sd[\"crls\"]",
+   "expects": "test_a_message_may_hold_certificates_and_lists_alone",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-66 the signer's other certificates left out",
+   "old": "for c in (certificate, *extra_certificates)]",
+   "new": "for c in (certificate,)]",
+   "expects": "test_a_signer_is_found_by_either_identifier_among_many_certificates",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-67 rsaEncryption without its NULL",
+   "old": "        return {\"algorithm\": oid_of(_RSA_SIGN[alg.digest]), \"parameters\": x509.NULL}\n",
+   "new": "        return {\"algorithm\": oid_of(_RSA_SIGN[alg.digest])}\n",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-68 a certificate without a key taken for a signer's",
+   "old": "        if cert.key is None:\n",
+   "new": "        if False:\n",
+   "expects": "test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-69 a CompressedData of a later version read",
+   "old": "    if int(data[\"version\"]) != 0:\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-70 content compressed in another way read",
+   "old": "    if alg.oid != ZLIB:\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-71 zlib with any parameters",
+   "old": "    if alg.parameters not in (None, x509.NULL):\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-72 zlib with NULL for its parameters refused",
+   "old": "    if alg.parameters not in (None, x509.NULL):\n",
+   "new": "    if alg.parameters is not None:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-73 a CompressedData without its content",
+   "old": "    if \"eContent\" not in encap:\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-74 zlib's error leaves the reader",
+   "old": "    except zlib.error as exc:\n",
+   "new": "    except KeyError as exc:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-75 content inflated to any length",
+   "old": "inflater.decompress(bytes(encap[\"eContent\"]), MAX_MESSAGE + 1)",
+   "new": "inflater.decompress(bytes(encap[\"eContent\"]))",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-76 a zlib stream without its end read",
+   "old": "    if not inflater.eof or inflater.unused_data:\n",
+   "new": "    if inflater.unused_data:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-77 octets after a zlib stream passed over",
+   "old": "    if not inflater.eof or inflater.unused_data:\n",
+   "new": "    if not inflater.eof:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-78 another content type read as a CompressedData",
+   "old": "    if oid(info[\"contentType\"]) != ID_COMPRESSED_DATA:\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-79 content that inflates past the bound told as a broken stream",
+   "old": "    if len(content) > MAX_MESSAGE:\n",
+   "new": "    if False:\n",
+   "expects": "test_compressed_content_is_one_stream_within_the_bound",
+   "path": "bcir/cms/compressed.py"
+  },
+  {
+   "label": "CM-80 an EC key whose curve is not its algorithm's",
+   "old": "if \"parameters\" in ec and oid(ec[\"parameters\"]) != x509.CURVE_OIDS[curve]:",
+   "new": "if False:",
+   "expects": "test_key_packages_round_trip_octet_for_octet_and_refuse_what_they_cannot_hold",
+   "path": "bcir/cms/keys.py"
+  },
+  {
+   "label": "CM-81 a mask's hash identifier read without its type",
+   "old": "            oid(_der((PSS_MODULE, \"HashAlgorithm\"), inner, what)[1][\"algorithm\"])\n",
+   "new": "            oid(inner)\n",
+   "expects": "test_a_signer_of_each_family_is_named_with_its_parameters",
+   "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "CM-82 a signer under rsaEncryption whose key is for RSASSA-PSS alone",
+   "old": "            sig = x509.Signature(\"rsa-pkcs1\", signer.digest)\n",
+   "new": "            return f\"rsa-pkcs1-{signer.digest}\", None\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-83 a message signed as its signer's certificate does not allow",
+   "old": "            raise CmsError(\"usage\", exc.detail) from None\n",
+   "new": "            pass\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-84 the salt of a message's signature not held to its signer's key",
+   "old": "        salt = DIGEST_SIZE[alg.digest] if alg.padding == \"pss\" else None\n",
+   "new": "        salt = 1 << 16 if alg.padding == \"pss\" else None\n",
+   "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+   "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-85 the algorithms that a signer names not held to",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if ALGORITHM_PROTECTION in signer.attributes:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CM-86 the signature algorithm that a signer names not compared",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if not _one_algorithm(said, used):\n",
+   "new": "        if what == \"digest\" and not _one_algorithm(said, used):\n"
+  },
+  {
+   "label": "CM-87 the digest algorithm that a signer names not compared",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if not _one_algorithm(said, used):\n",
+   "new": "        if what == \"signature\" and not _one_algorithm(said, used):\n"
+  },
+  {
+   "label": "CM-88 a NULL and no parameters are two algorithms",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    return a.parameters == b.parameters or (a.parameters in absent and b.parameters in absent)\n",
+   "new": "    return a.parameters == b.parameters\n"
+  },
+  {
+   "label": "CM-89 a MAC algorithm for a signer's",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if node.tag != _SEQUENCE or second.tag != _SECOND:\n",
+   "new": "        if node.tag != _SEQUENCE:\n"
+  },
+  {
+   "label": "CM-90 a signer's algorithms not written",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    attrs.append({\"attrType\": oid_of(ALGORITHM_PROTECTION), \"attrValues\": [protection]})\n",
+   "new": ""
+  },
+  {
+   "label": "CM-91 the attribute of a signer's algorithms with two values, or unsigned",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    ALGORITHM_PROTECTION: \"CMSAlgorithmProtection\",\n",
+   "new": ""
+  },
+  {
+   "label": "CM-92 the signature algorithm under another tag",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "Tag(TagClass.CONTEXT, 1, True)",
+   "new": "Tag(TagClass.CONTEXT, 2, True)"
+  }
+ ]
+}

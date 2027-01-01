@@ -1,0 +1,511 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "bcir.tests.test_asn1_3gpp:test_an_archive_is_refused_by_what_is_wrong_with_it",
+  "bcir.tests.test_asn1_3gpp:test_an_archives_bounds_hold_before_anything_is_unpacked",
+  "bcir.tests.test_asn1_3gpp:test_a_document_whose_elements_do_not_close_is_refused",
+  "bcir.tests.test_asn1_3gpp:test_a_paragraph_is_the_text_that_it_shows",
+  "bcir.tests.test_asn1_3gpp:test_each_way_of_marking_gives_the_same_modules",
+  "bcir.tests.test_asn1_3gpp:test_an_example_is_no_module_and_a_mark_that_is_not_known_is_refused",
+  "bcir.tests.test_asn1_3gpp:test_a_part_ends_at_its_stop_or_with_its_module",
+  "bcir.tests.test_asn1_3gpp:test_marked_text_is_modules_and_nothing_else",
+  "bcir.tests.test_asn1_3gpp:test_a_hidden_mark_stands_only_where_it_marks_something",
+  "bcir.tests.test_asn1_3gpp:test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
+  "bcir.tests.test_asn1_3gpp:test_each_file_that_is_named_is_there_and_holds_modules",
+  "bcir.tests.test_asn1_3gpp:test_a_header_far_below_its_name_has_none",
+  "bcir.tests.test_asn1_3gpp:test_every_specification_is_pinned_and_says_how_it_is_read",
+  "bcir.tests.test_asn1_3gpp:test_nothing_of_a_specification_is_in_the_tree",
+  "bcir.tests.test_asn1_3gpp:test_a_specification_is_held_to_its_pins",
+  "bcir.tests.test_asn1_3gpp:test_the_census_has_each_pinned_module_and_no_other",
+  "bcir.tests.test_asn1_3gpp:test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there",
+  "bcir.tests.test_asn1_3gpp:test_a_source_is_asked_for_again_only_where_the_connection_failed",
+  "bcir.tests.test_asn1_3gpp:test_ci_fetches_the_pinned_sources_and_requires_them",
+  "bcir.tests.test_asn1_corpus:test_each_construct_rule_names_its_own_witness"
+ ],
+ "faults": [
+  {
+   "label": "TG1 an archive of any length opened",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if len(archive) > ARCHIVE_LIMIT:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG2 the first of two documents read",
+   "expects": "test_an_archive_is_refused_by_what_is_wrong_with_it",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if len(docs) != 1:\n",
+   "new": "    if not docs:\n"
+  },
+  {
+   "label": "TG3 two files of one name passed",
+   "expects": "test_an_archive_is_refused_by_what_is_wrong_with_it",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if len({i.filename for i in listed}) != len(listed):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG4 any number of files listed",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if len(listed) > FILES_LIMIT:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG5 a file unpacked whatever it is packed by",
+   "expects": "test_an_archive_is_refused_by_what_is_wrong_with_it",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG6 document.xml held to the archive's bound alone",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "_member(inner, info, XML_LIMIT)",
+   "new": "_member(inner, info, ARCHIVE_LIMIT)"
+  },
+  {
+   "label": "TG7 a declaration in document.xml read past",
+   "expects": "test_an_archive_is_refused_by_what_is_wrong_with_it",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if \"<!\" in xml:",
+   "new": "    if False:"
+  },
+  {
+   "label": "TG8 each file beside the document held to the bound alone",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "        room -= sum(map(len, found.values()))\n",
+   "new": ""
+  },
+  {
+   "label": "TG9 each file of an archive beside it held to the bound alone",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "_member(inner, part, room - sum(map(len, found.values())))",
+   "new": "_member(inner, part, room)"
+  },
+  {
+   "label": "TG10 the files of the archives beside it uncounted",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "        if count > FILES_LIMIT:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TG11 an archive two deep passed over",
+   "expects": "test_an_archives_bounds_hold_before_anything_is_unpacked",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "                if part.filename.lower().endswith(\".zip\"):\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "TG12 what closes and was not open passed",
+   "expects": "test_a_document_whose_elements_do_not_close_is_refused",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "            if within[tag] < 0:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TG13 a document that ends inside an element passed",
+   "expects": "test_a_document_whose_elements_do_not_close_is_refused",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "    if left:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG14 moved text read",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "skip = within[\"moveFrom\"] + within[\"del\"]",
+   "new": "skip = within[\"del\"]"
+  },
+  {
+   "label": "TG15 deleted text read",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "skip = within[\"moveFrom\"] + within[\"del\"]",
+   "new": "skip = within[\"moveFrom\"]"
+  },
+  {
+   "label": "TG16 what stands between two runs read as text",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "if text and open_ and not (close or empty or skip):",
+   "new": "if text and open_ and not (empty or skip):"
+  },
+  {
+   "label": "TG17 a paragraph within another takes its place",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "                open_.append([\"\", []])\n",
+   "new": "                open_[:] = [[\"\", []]]\n"
+  },
+  {
+   "label": "TG18 a character reference to a surrogate read",
+   "expects": "test_a_document_whose_elements_do_not_close_is_refused",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "        if code > 0x10FFFF or 0xD800 <= code < 0xE000:\n",
+   "new": "        if code > 0x10FFFF:\n"
+  },
+  {
+   "label": "TG19 a symbol that is not known dropped",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "_SYMBOL.get(shown, \" \")",
+   "new": "_SYMBOL.get(shown, \"\")"
+  },
+  {
+   "label": "TG20 a non-breaking hyphen dropped",
+   "expects": "test_a_paragraph_is_the_text_that_it_shows",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "            open_[-1][1].append(\"-\")\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "TG21 a cell's span of any spelling believed",
+   "expects": "test_a_document_whose_elements_do_not_close_is_refused",
+   "path": "bcir/frontends/threegpp.py",
+   "old": "            if value and not re.fullmatch(r\"[0-9]{1,4}\", value, re.ASCII):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TG22 an example read as the protocol's",
+   "expects": "test_an_example_is_no_module_and_a_mark_that_is_not_known_is_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "part, example = [], mark.group(2) is not None",
+   "new": "part, example = [], False"
+  },
+  {
+   "label": "TG23 a mark that is not known passed over",
+   "expects": "test_an_example_is_no_module_and_a_mark_that_is_not_known_is_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            if text.lstrip().startswith(\"--\") and (_START in text or _STOP in text):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TG24 the document's last part dropped where it has no ASN1STOP",
+   "expects": "test_a_part_ends_at_its_stop_or_with_its_module",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if part is not None and not example:\n        unclosed()\n    yield",
+   "new": "    yield"
+  },
+  {
+   "label": "TG25 a part dropped where the next one opens before its ASN1STOP",
+   "expects": "test_a_part_ends_at_its_stop_or_with_its_module",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            if part is not None and not example:\n                unclosed()\n            part, example",
+   "new": "            part, example"
+  },
+  {
+   "label": "TG26 an unclosed part read to the next one",
+   "expects": "test_a_part_ends_at_its_stop_or_with_its_module",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        out.append(text[: end.end()])\n",
+   "new": "        out.append(text)\n"
+  },
+  {
+   "label": "TG27 an ASN1STOP that closes nothing passed",
+   "expects": "test_a_part_ends_at_its_stop_or_with_its_module",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        elif part is None:\n            raise SpecError(f\"{_STOP} closes a part that no {_START} opens\")\n",
+   "new": "        elif part is None:\n            continue\n"
+  },
+  {
+   "label": "TG28 text before a module dropped",
+   "expects": "test_marked_text_is_modules_and_nothing_else",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        if code[at:start].strip():\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TG29 text after the last module dropped",
+   "expects": "test_marked_text_is_modules_and_nothing_else",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if code[at:].strip():\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG30 a module without a name read",
+   "expects": "test_marked_text_is_modules_and_nothing_else",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        if not name:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TG31 a comment read as ASN.1",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    return _COMMENT.sub(lambda m: \" \" * len(m.group(0)), text)\n",
+   "new": "    return text\n"
+  },
+  {
+   "label": "TG32 END read out of a longer word",
+   "expects": "test_marked_text_is_modules_and_nothing_else",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "_END = re.compile(_WORD.format(\"END\"))",
+   "new": "_END = re.compile(r\"\\bEND\\b\")"
+  },
+  {
+   "label": "TG33 a module's line in another style dropped",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            if inside:\n                lines.append(text)\n            else:\n                lines = []\n",
+   "new": "            if not inside:\n                lines = []\n"
+  },
+  {
+   "label": "TG34 a table's cell taken for a module's header",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            else:\n                lines = []\n",
+   "new": ""
+  },
+  {
+   "label": "TG35 what follows END in its line read",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        lines.append(text[: end.end()] if end else text)\n",
+   "new": "        lines.append(text)\n"
+  },
+  {
+   "label": "TG36 a hidden mark inside a module restarts it",
+   "expects": "test_a_hidden_mark_stands_only_where_it_marks_something",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            if lines is not None:\n                raise SpecError(f\"{_line(text)} opens a module inside another\")\n",
+   "new": ""
+  },
+  {
+   "label": "TG37 a hidden mark that marks nothing passed",
+   "expects": "test_a_hidden_mark_stands_only_where_it_marks_something",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        elif mark in (\".$\", \".#\") and (lines is None or paused is (mark == \".#\")):\n",
+   "new": "        elif mark in (\".$\", \".#\") and lines is None:\n"
+  },
+  {
+   "label": "TG38 what an interruption holds read as the module's",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        elif lines is not None and not paused:\n",
+   "new": "        elif lines is not None:\n"
+  },
+  {
+   "label": "TG39 a module that no hidden mark closes dropped",
+   "expects": "test_a_hidden_mark_stands_only_where_it_marks_something",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if lines is not None:\n        raise SpecError(\"the document ends inside a module\")\n",
+   "new": ""
+  },
+  {
+   "label": "TG40 a module that no END closes dropped",
+   "expects": "test_a_hidden_mark_stands_only_where_it_marks_something",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if inside:\n        raise SpecError(\"the document ends inside a module\")\n",
+   "new": ""
+  },
+  {
+   "label": "TG41 a header that is not read passed over",
+   "expects": "test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        if unread:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TG42 a file beside the document not looked into",
+   "expects": "test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        if name not in files and headers(data.decode(\"latin-1\"))\n",
+   "new": "        if False\n"
+  },
+  {
+   "label": "TG43 a module printed twice counted once",
+   "expects": "test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        others -= names  # each printed once, where it is read\n",
+   "new": "        others = Counter({n: k for n, k in others.items() if n not in names})\n"
+  },
+  {
+   "label": "TG44 two modules of one name read",
+   "expects": "test_each_file_that_is_named_is_there_and_holds_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "for name, count in names.items() if count > 1)",
+   "new": "for name, count in names.items() if count > 9)"
+  },
+  {
+   "label": "TG45 a file that is not there passed over",
+   "expects": "test_each_file_that_is_named_is_there_and_holds_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "            raise SpecError(f\"the archive has no file {name}\")\n",
+   "new": "            continue\n"
+  },
+  {
+   "label": "TG46 a file without a module passed",
+   "expects": "test_each_file_that_is_named_is_there_and_holds_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "        if not held:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "TG47 a heading's last word taken for a module's name",
+   "expects": "test_a_module_header_that_is_not_read_is_named_with_a_reason_or_refused",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "r\"^\\s*(?:\\.\\$)?([A-Za-z]",
+   "new": "r\"(?:\\.\\$)?([A-Za-z]"
+  },
+  {
+   "label": "TG48 a hidden mark hides its module's name",
+   "expects": "test_each_way_of_marking_gives_the_same_modules",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "r\"^\\s*(?:\\.\\$)?([A-Za-z]",
+   "new": "r\"^\\s*([A-Za-z]"
+  },
+  {
+   "label": "TG49 a name looked for all the way up",
+   "expects": "test_a_header_far_below_its_name_has_none",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "max(0, header.start() - _REACH)",
+   "new": "0"
+  },
+  {
+   "label": "TG50 a way of marking that is not known",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/spec.py",
+   "old": "    if marks is not None and marks not in MARKS:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG51 what is left out not told to the reader",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "    left_out = [entry.get(\"file\", entry.get(\"name\")) for entry in source.get(\"left_out\", ())]\n",
+   "new": "    left_out = []\n"
+  },
+  {
+   "label": "TG52 the files that hold the modules not told to the reader",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "source.get(\"files\", ())",
+   "new": "()"
+  },
+  {
+   "label": "TG53 a reader's refusal of no source",
+   "expects": "test_a_specification_is_held_to_its_pins",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "        raise CorpusError(f\"{source['id']}: {exc}\") from exc\n",
+   "new": "        raise\n"
+  },
+  {
+   "label": "TG54 a misprinted hyphen not named",
+   "expects": "test_each_construct_rule_names_its_own_witness",
+   "path": "bcir/frontends/asn1/corpus.py",
+   "old": "'\\\\u201[34]'$",
+   "new": "'\\\\u201[56]'$"
+  },
+  {
+   "label": "TG55 an archive of another version than the title's",
+   "expects": "test_every_specification_is_pinned_and_says_how_it_is_read",
+   "path": "bcir/frontends/asn1/testdata/corpus/MANIFEST.json",
+   "old": "38.331/38331-j50.zip",
+   "new": "38.331/38331-j40.zip"
+  },
+  {
+   "label": "TG56 a module's text beside its pin",
+   "expects": "test_nothing_of_a_specification_is_in_the_tree",
+   "path": "bcir/frontends/asn1/testdata/corpus/MANIFEST.json",
+   "old": "     \"name\": \"SLMAP-IEs\",\n",
+   "new": "     \"name\": \"SLMAP-IEs\",\n     \"text\": \"SLMAP-IEs DEFINITIONS\",\n"
+  },
+  {
+   "label": "TG57 a module without its census row",
+   "expects": "test_the_census_has_each_pinned_module_and_no_other",
+   "path": "bcir/frontends/asn1/testdata/corpus/CENSUS.json",
+   "old": "  \"ts36459/SLMAP-IEs\": {\n",
+   "new": "  \"ts36459/SLMAP-IEx\": {\n"
+  },
+  {
+   "label": "TG58 a protocol's module that no longer compiles",
+   "expects": "test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there",
+   "path": "bcir/frontends/asn1/testdata/corpus/CENSUS.json",
+   "old": "  \"ts36459/SLMAP-IEs\": {\n   \"status\": \"compiled\",\n",
+   "new": "  \"ts36459/SLMAP-IEs\": {\n   \"status\": \"refused\",\n   \"stage\": \"import\",\n"
+  },
+  {
+   "label": "TG59 a page that is not there asked for again",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if exc.code < 500 and exc.code != 429:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "TG60 a server's own error taken for its answer",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if exc.code < 500 and exc.code != 429:\n",
+   "new": "            if exc.code != 429:\n"
+  },
+  {
+   "label": "TG61 an answer cut short taken whole",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "            if len(data) >= limit:\n",
+   "new": "            if data:\n"
+  },
+  {
+   "label": "TG62 each failure waited for as long as the first",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "        time.sleep(_PAUSE * attempt)\n",
+   "new": "        time.sleep(_PAUSE)\n"
+  },
+  {
+   "label": "TG63 a source of any length read",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "                data = response.read(limit + 1)\n",
+   "new": "                data = response.read(1 << 30)\n"
+  },
+  {
+   "label": "TG64 a longer source not said to be longer",
+   "expects": "test_a_source_is_asked_for_again_only_where_the_connection_failed",
+   "path": "tools/asn1/corpus.py",
+   "old": "    if len(data) != limit:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "TG65 the job's tests run without their sources required",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "python3 tools/testing/check_tests.py --require bcir.tests.test_asn1_3gpp:_SOURCES\n",
+   "new": "python3 tools/testing/check_tests.py\n"
+  },
+  {
+   "label": "TG66 the job's tests run without a C++ compiler required",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "          --require bcir.tests.test_cpp_asn1_front:_CXX --require bcir.tests.test_cpp_asn1_lower:_CXX\n",
+   "new": ""
+  },
+  {
+   "label": "TG67 the job without the parity of the census",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "          bcir.tests.test_asn1_3gpp:test_both_front_ends_say_the_same_of_every_fetched_module\n",
+   "new": ""
+  },
+  {
+   "label": "TG68 the sources cached under a key that is not the pins'",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "key: asn1-sources-${{ hashFiles('bcir/frontends/asn1/testdata/corpus/MANIFEST.json') }}-v1",
+   "new": "key: asn1-sources-v1"
+  },
+  {
+   "label": "TG69 the sources fetched and their census not held",
+   "expects": "test_ci_fetches_the_pinned_sources_and_requires_them",
+   "path": ".github/workflows/ci.yml",
+   "old": "--sources build/asn1-sources --fetch --check",
+   "new": "--sources build/asn1-sources --fetch"
+  }
+ ]
+}

@@ -21,7 +21,7 @@
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
    "status": "compiled",
    "types": 9,
-   "digest": "ea73e37a8fc05c70cb61791d0b991c3d59bf495d469810789d1a8b8df99cfd44"
+   "digest": "ed05ee77dda2ca1a0e3c192b04944e68b60adcfd84661616bcca8bfaf489b0fc"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
    "status": "compiled",
@@ -31,22 +31,22 @@
   "rfc5911/SecureMimeMessageV3dot1-2009": {
    "status": "compiled",
    "types": 2,
-   "digest": "0b67f70bc04a49835e0a35b7d24907f3e54f74660678646c980991f11e2705f0"
+   "digest": "c081b0ae5f40f1fdd48c558522d0124a57053f634cca72fe4ae6a9ff953baf99"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
    "status": "compiled",
    "types": 61,
-   "digest": "1d8799aefb5d793de620f3a6d95ee79f2b512d7f9a824f76c89fda6ace498276"
+   "digest": "8b2dd292e46df7f38b73223234859b1da26599da0edb89d08a70ad727c55e82e"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "579d6b9a53f718e09d72a64b1621f42488993304e9be9a00091d463f7214d48f"
+   "digest": "866a9da24b799c06ec6f4a49e33f2d5f2bb530e9d3289f96d71bfdeb6e77d321"
   },
   "rfc5911/ERS": {
    "status": "compiled",
    "types": 8,
-   "digest": "5c847e47b426a0e9b2cbd80c5bd2f6462b00eaaa36dbf86cdb91fe49ad570819",
+   "digest": "ef6cc6d87915f9b547376685e88b28b0774d7c6a6291e666866423300454d02f",
    "resolved_by_oid": [
     "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
     "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
@@ -55,12 +55,12 @@
   "rfc5911/ExtendedSecurityServices-2009": {
    "status": "compiled",
    "types": 26,
-   "digest": "459889bd8d07158c7604a5960db25d71edcefc20da46c039de8d0e5bca65fdf5"
+   "digest": "6f8b77ca0494c2614b8784a0c0c6aca9b5a203059a621bacbcd6d44eff9777d9"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
    "status": "compiled",
    "types": 1,
-   "digest": "45058baa722a9c21252cc3849870b32b681d7bf8770da6f74a7df9dc83d6c99b"
+   "digest": "481360315d62e243823029d776d7b420dd0430080f07e2a5687ec9bf95274e5d"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
    "status": "compiled",
@@ -70,7 +70,7 @@
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "02f5500e8a4c97764a673c6a78b1f342c32f0b52c9574b46ec2532b0698e3d3c",
+   "digest": "86fed4093b9d7d8693e3a0aafedb2fb2596249e3922dba0a443306ee655e0311",
    "resolved_by_oid": [
     "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
     "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
@@ -89,82 +89,82 @@
   "rfc5912/OCSP-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "b2db1d23e500957ab06c9ec3ef3df84e3be8afb1f3d5ee89aa9116065e87769d"
+   "digest": "470967fabd707c44468109448686dfca2d1d6dc610939a44ed2004b38f45e0fc"
   },
   "rfc5912/PKCS-10": {
    "status": "compiled",
    "types": 2,
-   "digest": "b22388f9433f05c0cb9aa7be1fc4b4c4db6befdabd41040616ffd3f9aae4e440"
+   "digest": "5e58d36c751197996ea5ca4101cc8448e88ac74a3c47cc3691a7d0a72aed3605"
   },
   "rfc5912/PKIXAlgs-2009": {
    "status": "compiled",
    "types": 11,
-   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
+   "digest": "f3fef518a23820a3cf82c329bdb3f861e36e08305790f5749d317a370c8806fb"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
    "status": "compiled",
    "types": 3,
-   "digest": "da697402dfb3985c8298c0899731adbc304c35bbd75fd648d0fdc2dfdad27f92"
+   "digest": "a3d4fd3bf2144d8b1316a90c1f0bbbd61db2a397b7f7c5afe74198733e07f998"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
    "status": "compiled",
    "types": 6,
-   "digest": "63358dc08a0928daa34350c3b883b9742c3f8c6877a21524510bb4c7baaba5b5"
+   "digest": "de52cd30fd4c3a81259181b8024c74be6969ca246e088cc305e3ec0f2ecb6dd0"
   },
   "rfc5912/PKIXCMP-2009": {
    "status": "compiled",
    "types": 40,
-   "digest": "016a122d05afd26ad27f2aae583301fd68fe44afd224c0daef4fd864ca106a21"
+   "digest": "44c46886aa3c640e67a6cbb3ec7fb15a82b132a20167af024fdc4a49efe1e95d"
   },
   "rfc5912/PKIXCRMF-2009": {
    "status": "compiled",
    "types": 29,
-   "digest": "7542ff252e50a4862f395f89f93798d321492971a531d5dbd3984f6e2d4fb08e"
+   "digest": "7b52dd30fc3995879719f628a4f195fea253f94210d3fe7f84f5643cc1976edc"
   },
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "62360975232c497141097e07ecaeb66f934e7545a2704de9ce86a76915b193f1"
+   "digest": "01180b0051f393630a68b8879896aa9cf714b3cbb62562a493ac97b06888b943"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "381ebbe3c4b5996179079714d98cd2bbb9d32e046c27821f73dd70c812affc8b"
+   "digest": "1627eba4c50fd95438da9e56819e5808a8258a5332025d926563033549346221"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "d4654d1d55a72d5260fb28b4d9ba06757b04a15e0b4beb04b4efa86b33106be1"
+   "digest": "74036f7e8b2320fd71aac0f5b0c2fb739430749106e42d4db8ed2036582e1845"
   },
   "rfc5912/PKIX1Explicit-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "ef4ebe93f11efd891d51cd77ff579dc2fdf8d9f3e53a6a05b28131d7380fb1f7"
+   "digest": "b9e165ea003b640193c4772d1733fef09136520eed9f6830d5559103ce799d06"
   },
   "rfc5912/PKIX1Implicit-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "108fb9ecb5a10b325f713984644167feb06bd32f813569791ccccd46d8e4bb05"
+   "digest": "c90c80681d69e6402134e19fcde054d6235158225831c12e50f2da88f4249287"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "6e388da715ebafa7ac4ebe20602f685142c46dd1705e466698ece0edd6ec9ee7"
+   "digest": "cc4cff434c86e46a5ea1f755e69c68d62e3e04ac0707d2a0d550c93d6d55d0c8"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
    "status": "compiled",
    "types": 11,
-   "digest": "532c42c0551178b6a2f35f32a7f4748cb42d68fbf201130cd2d4c20e519bc7ee"
+   "digest": "4c94a414e1254f894dd98067a5cb6048c433a686438aa04f3a0a13c13812b8ce"
   },
   "rfc6268/CompressedDataContent-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
+   "digest": "9bd8e45c3f1abe43144dec4b779eb47df0a9baa23fae06f8ea6f56a5c07833bd"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
    "status": "compiled",
    "types": 11,
-   "digest": "184c32e2dc7df049a5b6345f48a41e05944cbc9b26b0394a403d51ccb00df815"
+   "digest": "86e14d4bcc08f9385168d9d36e9796b72b800206776cf8dd3b3bfacf54736f2d"
   },
   "rfc6268/BinarySigningTimeModule-2010": {
    "status": "compiled",
@@ -174,7 +174,7 @@
   "rfc6268/ContentCollectionModule-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "d525053fbfdcbeb8a6c46d9f9fbf9ccef37d22d4cba24e222fc14d171c34b50c"
+   "digest": "bf3c8cee802ade82d94fc4c3af814c1c4def61e32ab5cb861011e35bf89077cd"
   },
   "rfc6268/HMAC-2010": {
    "status": "compiled",
@@ -184,22 +184,22 @@
   "rfc6268/WLANCertExtn-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "1ff88d64a2ca882ec388ff73fd68ef23f1328b85951f6bb7dbce273ff55f1047"
+   "digest": "1fbf329253c7ff07aefa60cd1ab3cdf6d6299a4cdd3fbae27ba05df2b5c1963c"
   },
   "rfc6268/CMS-AuthEnvelopedData-2010": {
    "status": "compiled",
    "types": 5,
-   "digest": "bfe0754a85ce588156065a03c828748bdf11561ade55c7390749f26ecae37429"
+   "digest": "5d97d5b5febb2dc99599fb18fb39f65e909bc825efc9ce06eda00a051f72221e"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
    "status": "compiled",
    "types": 61,
-   "digest": "3e492ea571412ab898d2f1dcb228893d05064dfa47fd0a58bdb0c6dae9c45983"
+   "digest": "10b4a11e3cdccf39abb35293ca3907b314146c33dcc10687ca7fe3fe29e45f8d"
   },
   "rfc6268/MultipleSignatures-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "b339101e2fbd0aba055d6446f92efb6d59d761eff8d07071f5b165b569f439ac"
+   "digest": "aca4d72a19667b207efd9753ccfbbacfe690982e1931696ae04e432a4b82f9e5"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -216,7 +216,7 @@
   "rfc6960/OCSP-2013-08": {
    "status": "compiled",
    "types": 23,
-   "digest": "894f29e73e0d09e79fd53264614935995d3a8cbd97fc4a8a7ae785ee18112d08"
+   "digest": "f294597aaf2a9dbbe4b82b6c1b178f422598837e72b2aaa404e7f6a23bfd278c"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
@@ -227,27 +227,25 @@
   "rfc8017/PKCS-1": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc8017/PKCS-1:420:1: unterminated {",
+   "message": "rfc8017/PKCS-1:322:5: expected a type, found 'be'",
    "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc8018/PKCS5v2-1": {
    "status": "compiled",
    "types": 6,
-   "digest": "57f832e387a8f2c8b2ee213f6145663ed23ba25c64af5a093e70a9511aeb4141"
+   "digest": "7c7259c9ca50417d745c4f2f193d46807d0abcf6afe21f08f75835698f329b2e"
   }
  },
  "all": {
   "rfc5652/CryptographicMessageSyntax2004": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 67,
+   "digest": "f04ddc889db712d1184e0325473fe182d7644f87394846642acf208505e883a0"
   },
   "rfc5652/AttributeCertificateVersion1": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports PKIXAttributeCertificate (rfc3281/PKIXAttributeCertificate), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 3,
+   "digest": "8b0416834322a56d0e99d7d3c56904e2247b31a5f6a9eb271738f337688e17dd"
   },
   "rfc5911/AlgorithmInformation-2009": {
    "status": "compiled",
@@ -257,7 +255,7 @@
   "rfc5911/CryptographicMessageSyntaxAlgorithms-2009": {
    "status": "compiled",
    "types": 9,
-   "digest": "ea73e37a8fc05c70cb61791d0b991c3d59bf495d469810789d1a8b8df99cfd44"
+   "digest": "ed05ee77dda2ca1a0e3c192b04944e68b60adcfd84661616bcca8bfaf489b0fc"
   },
   "rfc5911/CMSAesRsaesOaep-2009": {
    "status": "compiled",
@@ -267,22 +265,22 @@
   "rfc5911/SecureMimeMessageV3dot1-2009": {
    "status": "compiled",
    "types": 2,
-   "digest": "0b67f70bc04a49835e0a35b7d24907f3e54f74660678646c980991f11e2705f0"
+   "digest": "c081b0ae5f40f1fdd48c558522d0124a57053f634cca72fe4ae6a9ff953baf99"
   },
   "rfc5911/CryptographicMessageSyntax-2009": {
    "status": "compiled",
    "types": 61,
-   "digest": "1d8799aefb5d793de620f3a6d95ee79f2b512d7f9a824f76c89fda6ace498276"
+   "digest": "8b2dd292e46df7f38b73223234859b1da26599da0edb89d08a70ad727c55e82e"
   },
   "rfc5911/CMSFirmwareWrapper-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "579d6b9a53f718e09d72a64b1621f42488993304e9be9a00091d463f7214d48f"
+   "digest": "866a9da24b799c06ec6f4a49e33f2d5f2bb530e9d3289f96d71bfdeb6e77d321"
   },
   "rfc5911/ERS": {
    "status": "compiled",
    "types": 8,
-   "digest": "5c847e47b426a0e9b2cbd80c5bd2f6462b00eaaa36dbf86cdb91fe49ad570819",
+   "digest": "ef6cc6d87915f9b547376685e88b28b0774d7c6a6291e666866423300454d02f",
    "resolved_by_oid": [
     "CryptographicMessageSyntax2004 -> rfc5911/CryptographicMessageSyntax-2009",
     "PKIX-CommonTypes -> rfc5912/PKIX-CommonTypes-2009"
@@ -291,12 +289,12 @@
   "rfc5911/ExtendedSecurityServices-2009": {
    "status": "compiled",
    "types": 26,
-   "digest": "459889bd8d07158c7604a5960db25d71edcefc20da46c039de8d0e5bca65fdf5"
+   "digest": "6f8b77ca0494c2614b8784a0c0c6aca9b5a203059a621bacbcd6d44eff9777d9"
   },
   "rfc5911/CMS-AuthEnvelopedData-2009": {
    "status": "compiled",
    "types": 1,
-   "digest": "45058baa722a9c21252cc3849870b32b681d7bf8770da6f74a7df9dc83d6c99b"
+   "digest": "481360315d62e243823029d776d7b420dd0430080f07e2a5687ec9bf95274e5d"
   },
   "rfc5911/CMS-AES-CCM-and-AES-GCM-2009": {
    "status": "compiled",
@@ -306,7 +304,7 @@
   "rfc5911/SMIMESymmetricKeyDistribution-2009": {
    "status": "compiled",
    "types": 23,
-   "digest": "02f5500e8a4c97764a673c6a78b1f342c32f0b52c9574b46ec2532b0698e3d3c",
+   "digest": "86fed4093b9d7d8693e3a0aafedb2fb2596249e3922dba0a443306ee655e0311",
    "resolved_by_oid": [
     "CryptographicMessageSyntaxAlgorithms -> rfc5911/CryptographicMessageSyntaxAlgorithms-2009",
     "EnrollmentMessageSyntax -> rfc5912/EnrollmentMessageSyntax-2009"
@@ -325,82 +323,82 @@
   "rfc5912/OCSP-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "b2db1d23e500957ab06c9ec3ef3df84e3be8afb1f3d5ee89aa9116065e87769d"
+   "digest": "470967fabd707c44468109448686dfca2d1d6dc610939a44ed2004b38f45e0fc"
   },
   "rfc5912/PKCS-10": {
    "status": "compiled",
    "types": 2,
-   "digest": "b22388f9433f05c0cb9aa7be1fc4b4c4db6befdabd41040616ffd3f9aae4e440"
+   "digest": "5e58d36c751197996ea5ca4101cc8448e88ac74a3c47cc3691a7d0a72aed3605"
   },
   "rfc5912/PKIXAlgs-2009": {
    "status": "compiled",
    "types": 11,
-   "digest": "c18672b895f6bc5fffbdcc564181f5cd14ef3c3937cdf750cb666819574aab7f"
+   "digest": "f3fef518a23820a3cf82c329bdb3f861e36e08305790f5749d317a370c8806fb"
   },
   "rfc5912/AttributeCertificateVersion1-2009": {
    "status": "compiled",
    "types": 3,
-   "digest": "da697402dfb3985c8298c0899731adbc304c35bbd75fd648d0fdc2dfdad27f92"
+   "digest": "a3d4fd3bf2144d8b1316a90c1f0bbbd61db2a397b7f7c5afe74198733e07f998"
   },
   "rfc5912/PKIX1-PSS-OAEP-Algorithms-2009": {
    "status": "compiled",
    "types": 6,
-   "digest": "63358dc08a0928daa34350c3b883b9742c3f8c6877a21524510bb4c7baaba5b5"
+   "digest": "de52cd30fd4c3a81259181b8024c74be6969ca246e088cc305e3ec0f2ecb6dd0"
   },
   "rfc5912/PKIXCMP-2009": {
    "status": "compiled",
    "types": 40,
-   "digest": "016a122d05afd26ad27f2aae583301fd68fe44afd224c0daef4fd864ca106a21"
+   "digest": "44c46886aa3c640e67a6cbb3ec7fb15a82b132a20167af024fdc4a49efe1e95d"
   },
   "rfc5912/PKIXCRMF-2009": {
    "status": "compiled",
    "types": 29,
-   "digest": "7542ff252e50a4862f395f89f93798d321492971a531d5dbd3984f6e2d4fb08e"
+   "digest": "7b52dd30fc3995879719f628a4f195fea253f94210d3fe7f84f5643cc1976edc"
   },
   "rfc5912/SCVP-2009": {
    "status": "compiled",
    "types": 49,
-   "digest": "62360975232c497141097e07ecaeb66f934e7545a2704de9ce86a76915b193f1"
+   "digest": "01180b0051f393630a68b8879896aa9cf714b3cbb62562a493ac97b06888b943"
   },
   "rfc5912/EnrollmentMessageSyntax-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "381ebbe3c4b5996179079714d98cd2bbb9d32e046c27821f73dd70c812affc8b"
+   "digest": "1627eba4c50fd95438da9e56819e5808a8258a5332025d926563033549346221"
   },
   "rfc5912/PKIXAttributeCertificate-2009": {
    "status": "compiled",
    "types": 22,
-   "digest": "d4654d1d55a72d5260fb28b4d9ba06757b04a15e0b4beb04b4efa86b33106be1"
+   "digest": "74036f7e8b2320fd71aac0f5b0c2fb739430749106e42d4db8ed2036582e1845"
   },
   "rfc5912/PKIX1Explicit-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "ef4ebe93f11efd891d51cd77ff579dc2fdf8d9f3e53a6a05b28131d7380fb1f7"
+   "digest": "b9e165ea003b640193c4772d1733fef09136520eed9f6830d5559103ce799d06"
   },
   "rfc5912/PKIX1Implicit-2009": {
    "status": "compiled",
    "types": 36,
-   "digest": "108fb9ecb5a10b325f713984644167feb06bd32f813569791ccccd46d8e4bb05"
+   "digest": "c90c80681d69e6402134e19fcde054d6235158225831c12e50f2da88f4249287"
   },
   "rfc5912/PKIX-X400Address-2009": {
    "status": "compiled",
    "types": 21,
-   "digest": "6e388da715ebafa7ac4ebe20602f685142c46dd1705e466698ece0edd6ec9ee7"
+   "digest": "cc4cff434c86e46a5ea1f755e69c68d62e3e04ac0707d2a0d550c93d6d55d0c8"
   },
   "rfc5958/AsymmetricKeyPackageModuleV1": {
    "status": "compiled",
    "types": 11,
-   "digest": "532c42c0551178b6a2f35f32a7f4748cb42d68fbf201130cd2d4c20e519bc7ee"
+   "digest": "4c94a414e1254f894dd98067a5cb6048c433a686438aa04f3a0a13c13812b8ce"
   },
   "rfc6268/CompressedDataContent-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "71db101ed4d9cde5c5d8f067efd7c8de49c04944d9dc4ce19f8474b6bd071a43"
+   "digest": "9bd8e45c3f1abe43144dec4b779eb47df0a9baa23fae06f8ea6f56a5c07833bd"
   },
   "rfc6268/IPAddrAndASCertExtn-2010": {
    "status": "compiled",
    "types": 11,
-   "digest": "184c32e2dc7df049a5b6345f48a41e05944cbc9b26b0394a403d51ccb00df815"
+   "digest": "86e14d4bcc08f9385168d9d36e9796b72b800206776cf8dd3b3bfacf54736f2d"
   },
   "rfc6268/BinarySigningTimeModule-2010": {
    "status": "compiled",
@@ -410,7 +408,7 @@
   "rfc6268/ContentCollectionModule-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "d525053fbfdcbeb8a6c46d9f9fbf9ccef37d22d4cba24e222fc14d171c34b50c"
+   "digest": "bf3c8cee802ade82d94fc4c3af814c1c4def61e32ab5cb861011e35bf89077cd"
   },
   "rfc6268/HMAC-2010": {
    "status": "compiled",
@@ -420,22 +418,22 @@
   "rfc6268/WLANCertExtn-2010": {
    "status": "compiled",
    "types": 3,
-   "digest": "1ff88d64a2ca882ec388ff73fd68ef23f1328b85951f6bb7dbce273ff55f1047"
+   "digest": "1fbf329253c7ff07aefa60cd1ab3cdf6d6299a4cdd3fbae27ba05df2b5c1963c"
   },
   "rfc6268/CMS-AuthEnvelopedData-2010": {
    "status": "compiled",
    "types": 5,
-   "digest": "bfe0754a85ce588156065a03c828748bdf11561ade55c7390749f26ecae37429"
+   "digest": "5d97d5b5febb2dc99599fb18fb39f65e909bc825efc9ce06eda00a051f72221e"
   },
   "rfc6268/CryptographicMessageSyntax-2010": {
    "status": "compiled",
    "types": 61,
-   "digest": "3e492ea571412ab898d2f1dcb228893d05064dfa47fd0a58bdb0c6dae9c45983"
+   "digest": "10b4a11e3cdccf39abb35293ca3907b314146c33dcc10687ca7fe3fe29e45f8d"
   },
   "rfc6268/MultipleSignatures-2010": {
    "status": "compiled",
    "types": 2,
-   "digest": "b339101e2fbd0aba055d6446f92efb6d59d761eff8d07071f5b165b569f439ac"
+   "digest": "aca4d72a19667b207efd9753ccfbbacfe690982e1931696ae04e432a4b82f9e5"
   },
   "rfc6268/ModuleNumbers": {
    "status": "refused",
@@ -446,12 +444,12 @@
   "rfc6960/OCSP-2013-88": {
    "status": "compiled",
    "types": 23,
-   "digest": "fcaf4bcf30fc917dde3e2a47ecbdb19cfe13d464bded71f72aac5b695d4b222a"
+   "digest": "207ef8cb0cd8e5ea9674401510fbe21b5f0f27c4418fd843ae2760fa6b7d3168"
   },
   "rfc6960/OCSP-2013-08": {
    "status": "compiled",
    "types": 23,
-   "digest": "894f29e73e0d09e79fd53264614935995d3a8cbd97fc4a8a7ae785ee18112d08"
+   "digest": "f294597aaf2a9dbbe4b82b6c1b178f422598837e72b2aaa404e7f6a23bfd278c"
   },
   "rfc7292/PKCS-12": {
    "status": "refused",
@@ -462,18 +460,18 @@
   "rfc8017/PKCS-1": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc8017/PKCS-1:420:1: unterminated {",
+   "message": "rfc8017/PKCS-1:322:5: expected a type, found 'be'",
    "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc8018/PKCS5v2-1": {
    "status": "compiled",
    "types": 6,
-   "digest": "57f832e387a8f2c8b2ee213f6145663ed23ba25c64af5a093e70a9511aeb4141"
+   "digest": "7c7259c9ca50417d745c4f2f193d46807d0abcf6afe21f08f75835698f329b2e"
   },
   "rfc1155/RFC1155-SMI": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc1155/RFC1155-SMI:28:49: expected a type, found '('",
+   "message": "rfc1155/RFC1155-SMI:27:13: expected '{', found 'BEGIN'",
    "construct": "X.208 MACRO definition (withdrawn from X.680)"
   },
   "rfc1157/RFC1157-SNMP": {
@@ -485,7 +483,7 @@
   "rfc2578/SNMPv2-SMI": {
    "status": "refused",
    "stage": "parse",
-   "message": "rfc2578/SNMPv2-SMI:66:39: expected a type, found '('",
+   "message": "rfc2578/SNMPv2-SMI:64:1: expected '{', found 'BEGIN'",
    "construct": "X.208 MACRO definition (withdrawn from X.680)"
   },
   "rfc2578/FIZBIN-MIB": {
@@ -513,15 +511,14 @@
    "construct": "a comment wrapped onto a line without its -- (a source defect)"
   },
   "rfc3281/PKIXAttributeCertificate": {
-   "status": "refused",
-   "stage": "parse",
-   "message": "rfc3281/PKIXAttributeCertificate:62:17: expected '}', found 'holder'",
-   "construct": "a component's comma inside its comment (a source defect)"
+   "status": "compiled",
+   "types": 22,
+   "digest": "84edec040d8231f8014e0e629d60dbb5d14d35871af5ef04b618ce711256f101"
   },
   "rfc3370/CryptographicMessageSyntaxAlgorithms": {
    "status": "compiled",
    "types": 14,
-   "digest": "275a6fd8740e4c46d26cd5aa917cbab94b65ac631f5a53e58c05ee91adec7756"
+   "digest": "0a68489d12d6b6a945af3923bf9e1491090be691c6f0bbd619d02c5c86b0584c"
   },
   "rfc3412/SNMP-MPD-MIB": {
    "status": "refused",
@@ -543,34 +540,1007 @@
   "rfc4120/KerberosV5Spec2": {
    "status": "compiled",
    "types": 56,
-   "digest": "97ffe26756dbf032d5d86cfe209b273e1f4acbf8fed311fa3c4292cbc54a969d"
+   "digest": "cdfec66216e3f0c66c51080e8b2a84558a457c037401f8b6910c6584d929e47b"
   },
   "rfc4210/PKIXCMP": {
    "status": "refused",
    "stage": "import",
-   "message": "imports PKIXCRMF-2005 (rfc4211/PKIXCRMF-2005), which is refused",
+   "message": "imports PKCS-10 (rfc2986/PKCS-10), which is refused",
    "construct": "import: the imported module is refused"
   },
   "rfc4211/PKIXCRMF-2005": {
-   "status": "refused",
-   "stage": "import",
-   "message": "imports CryptographicMessageSyntax2004 (rfc5652/CryptographicMessageSyntax2004), which is refused",
-   "construct": "import: the imported module is refused"
+   "status": "compiled",
+   "types": 30,
+   "digest": "080a53a80882ce65de9697f8d2e47ab621ac1f1e97036c510747a1a2da729afe"
   },
   "rfc4511/Lightweight-Directory-Access-Protocol-V3": {
    "status": "compiled",
    "types": 47,
-   "digest": "972a3f8ff7488aff88569d396cc66ac0f53a0d29586ab4cd97ac863f6883e2be"
+   "digest": "7ebf17d74c5a035f5e84d2574b3324817611deddd5764f56fd43ffb2baba5564"
   },
   "rfc5280/PKIX1Explicit88": {
    "status": "compiled",
    "types": 82,
-   "digest": "3d4a50620762a6885111562ac150fda5a008a7449ba86826ee75923b9864f0e4"
+   "digest": "4e42a750ae5f3b5306db0600acc47b1cdffb3a01602dfff8eb62e7f6ed14a003"
   },
   "rfc5280/PKIX1Implicit88": {
    "status": "compiled",
    "types": 47,
-   "digest": "db9e09d19e57c3774be80ff325ac83234f4392ddc432ba911db225b125ad8b98"
+   "digest": "8cac4047bfaf528941960e43818d3d4e0a9086c4f076ec57a5661fc40b8a8dc6"
+  },
+  "ts24080/SS-Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts24080/SS-Errors": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts24080/SS-DataTypes": {
+   "status": "compiled",
+   "types": 139,
+   "digest": "95d18ae30e9859da0cca4966749e4284dfc2044878ea37515cbfe9863c652dce"
+  },
+  "ts24080/SS-Protocol": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts25413/RANAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 5,
+   "digest": "5fa8963a6b4113b6b7fa970143345bef11707fc766f5c1e9152c26ead0ac50f2"
+  },
+  "ts25413/RANAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 156,
+   "digest": "48ca535a49b00fad227e9912b49162f111abf0c7550f756822f203b117ab4d44"
+  },
+  "ts25413/RANAP-IEs": {
+   "status": "compiled",
+   "types": 423,
+   "digest": "ca5015843f8be529425e4f14649aec2f60d0d01909ef3e49c469b918401b9c03"
+  },
+  "ts25413/RANAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "51a0c652a8179adfad1f568c595360ae51d815b51882195c2e83543bdccc84ba"
+  },
+  "ts25413/RANAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25413/RANAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25423/RNSAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 5,
+   "digest": "696f8d89f66797ee34152facaddcbff17468df6a1f78eaa637e8aa142f3e90f3"
+  },
+  "ts25423/RNSAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 628,
+   "digest": "8d788e8d2c61cc1fba3228f7c7ea8698d8db55a18324aa61fd7e34eb7417acad"
+  },
+  "ts25423/RNSAP-IEs": {
+   "status": "compiled",
+   "types": 1462,
+   "digest": "4aa58b2b59c32b90fdcfd1fd6d6679432df58b28350929818c57571c90996dcf"
+  },
+  "ts25423/RNSAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 8,
+   "digest": "fbad2059844cc9ff27c6ca30401b681bf3cebdc9fed1e651b9616daf3ec0ea63"
+  },
+  "ts25423/RNSAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25423/RNSAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25433/NBAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 5,
+   "digest": "2fb4b41b1065adb33d64be05a95e4d9cc0b44a03d148bba9814640c004aafd04"
+  },
+  "ts25433/NBAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 937,
+   "digest": "2dc2c146c9e4a99a8db3fa7e03c27afe5e76f9daaf402cf1a6eb45fdb7e4b1df"
+  },
+  "ts25433/NBAP-IEs": {
+   "status": "compiled",
+   "types": 1530,
+   "digest": "d01c2144db4101c7b1daf22eb94348e3c5c31a679e0fd69b3e23baf32b4be9cf"
+  },
+  "ts25433/NBAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 9,
+   "digest": "257c4b116a9ae9a7d3eba6124ff67d3ac3fd41afd54bda9226c411cc393f0090"
+  },
+  "ts25433/NBAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25433/NBAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25453/PCAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 5,
+   "digest": "3f29c0e237b4c372cde0af32e875ae3826926595034cdecfedf493d078e3a97a"
+  },
+  "ts25453/PCAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 30,
+   "digest": "3dfca6491631d48d8c3a7de63eaf6c8fcca2fee75904ecb5e3d2c4797e7bf092"
+  },
+  "ts25453/PCAP-IEs": {
+   "status": "compiled",
+   "types": 498,
+   "digest": "a93f337a26e62957f19f5812e81a6f38418c497b1193e34539096592786155a5"
+  },
+  "ts25453/PCAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "3f998a79e061b749dae5cb5c050efa99edf816b3f52a3cc6d579b324e15e8af0"
+  },
+  "ts25453/PCAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25453/PCAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25469/HNBAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "a2738633527273f8d2d93a56b06155c4b64dc57dd6cbb971d794c35ae8ded0c7"
+  },
+  "ts25469/HNBAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 19,
+   "digest": "595f118542da453920636b6026e7f80cb95f3a1e4641b0cb0ef1ded74fd26173"
+  },
+  "ts25469/HNBAP-IEs": {
+   "status": "compiled",
+   "types": 84,
+   "digest": "94ee53fa1348dbed77b873ec1a50fe70b763b7cb5dcbbdceb109d5c8c536bd14"
+  },
+  "ts25469/HNBAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5832476e94c53b7ec7d0139e4d3ed2612acaef5ed380c51bc0972d0d3033df4b"
+  },
+  "ts25469/HNBAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts25469/HNBAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts29002/MAP-Frame": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports TCAPMessages, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-ApplicationContexts": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports MobileDomainDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-DialogueInformation": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports MobileDomainDefinitions, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-Protocol": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-MobileServiceOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-OperationAndMaintenanceOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-CallHandlingOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-SupplementaryServiceOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-ShortMessageServiceOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-Errors": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-Group-Call-Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-LocationServiceOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29002/MAP-MS-DataTypes": {
+   "status": "compiled",
+   "types": 394,
+   "digest": "f484a3eba2fffcefda922064e231abf6b85df3470f7b9bb0986469baff66629f"
+  },
+  "ts29002/MAP-OM-DataTypes": {
+   "status": "compiled",
+   "types": 56,
+   "digest": "7e2e967ecf9da22e2d33e435b1586b8d0aca15744d0b72075b9f0db222d52d3b"
+  },
+  "ts29002/MAP-CH-DataTypes": {
+   "status": "compiled",
+   "types": 48,
+   "digest": "99645aa9aa933e6162bda4f7949549107e1522c0f739bf0c4dc985e766a7a3d1"
+  },
+  "ts29002/MAP-SS-DataTypes": {
+   "status": "compiled",
+   "types": 40,
+   "digest": "ab638e22999b90cbe5b0dc8a2bd94ed420b874a845f584ec0100d3025de42e5c"
+  },
+  "ts29002/MAP-SS-Code": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "8596c078414ffa8996bfeeecd5ce7694102acdbafb8ebd359976170ccbcbfe2f"
+  },
+  "ts29002/MAP-SM-DataTypes": {
+   "status": "compiled",
+   "types": 33,
+   "digest": "27982435c9fee8db947577cdd23ed8d93a6794abd1018a7d21244b4bda0612dd"
+  },
+  "ts29002/MAP-ER-DataTypes": {
+   "status": "compiled",
+   "types": 60,
+   "digest": "d61340cc94e761ed4722df7fbcd685de52cf17f3592d90845858600166e79109"
+  },
+  "ts29002/MAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 55,
+   "digest": "702947649c49fb94c90cbf062d17c0cc64da5cc4b0f6a2f9239671627adb57d4"
+  },
+  "ts29002/MAP-TS-Code": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "f524b51bd66516aec4aed735e3cefaed701c6d772993b8353f2c7fd5823a7b51"
+  },
+  "ts29002/MAP-BS-Code": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "a7becb53b085aef18efe676524ee1fce0867ccbf76991c177dd729973240070e"
+  },
+  "ts29002/MAP-ExtensionDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "3ef68fff9ec65aba105f81844037baa3382c3dd717a82f14a2b198a0c63ba6be"
+  },
+  "ts29002/MAP-GR-DataTypes": {
+   "status": "compiled",
+   "types": 16,
+   "digest": "cddf03eaccebe3b64dff54b6a8198899d720b8095a129fcfb1ca85cd9a1a1cdf"
+  },
+  "ts29002/MAP-LCS-DataTypes": {
+   "status": "compiled",
+   "types": 64,
+   "digest": "2412d5a4fd0ccd8c43f72fcf7f12addbff7066439ef9ab5de1eeb16b01ccbf5e"
+  },
+  "ts29078/CAP-datatypes": {
+   "status": "refused",
+   "stage": "parse",
+   "message": "ts29078/CAP-datatypes:1175:2: unexpected character '\\u2013'",
+   "construct": "a comment whose hyphen is printed as a dash (a source defect)"
+  },
+  "ts29078/CAP-errortypes": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-operationcodes": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-errorcodes": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-classes": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-object-identifiers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts29078/CAP-U-ABORT-Data": {
+   "status": "compiled",
+   "types": 1,
+   "digest": "d9f908bb8e66b954194d8f6612a6b6cd4643086678b6899988e6418c3f89be80"
+  },
+  "ts29078/CAP-gsmSSF-gsmSCF-ops-args": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-gsmSSF-gsmSCF-pkgs-contracts-acs": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-gsmSCF-gsmSRF-ops-args": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-gsmSCF-gsmSRF-pkgs-contracts-acs": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-SMS-ops-args": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-smsSSF-gsmSCF-pkgs-contracts-acs": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-gprsSSF-gsmSCF-ops-args": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-GPRS-ReferenceNumber": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports CS1-DataTypes, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts29078/CAP-gprsSSF-gsmSCF-pkgs-contracts-acs": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports Remote-Operations-Information-Objects, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/CONF-HI3-IMS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/CONFHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/CSvoice-HI3-IP": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/Eps-HI3-PS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports EpsHI2Operations (ts33108/EpsHI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "ts33108/EpsHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/GCSE-HI3": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/GCSEHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/HI3CCLinkData": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/IWLANUmtsHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/MBMSUmtsHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/Mms-HI3-PS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports MmsHI2Operations (ts33108/MmsHI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "ts33108/MmsHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/ProSeHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/ThreeGPP-HI1NotificationOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/Umts-HI3-PS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports UmtsHI2Operations (ts33108/UmtsHI2Operations), which is refused",
+   "construct": "import: the imported module is refused"
+  },
+  "ts33108/UMTS-HI3CircuitLIOperations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/UmtsCS-HI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/UmtsHI2Operations": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33108/VoIP-HI3-IMS": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports HI2Operations, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts33128/TS33128IdentityAssociation": {
+   "status": "compiled",
+   "types": 24,
+   "digest": "2c1008604a148c5dce961a43a1c707c5cc9035263cfee0960a9491c5c2652ca6"
+  },
+  "ts33128/TS33128Payloads": {
+   "status": "refused",
+   "stage": "import",
+   "message": "imports IPAccessPDU, which no corpus source carries",
+   "construct": "import: no corpus source carries the module"
+  },
+  "ts36331/EUTRA-RRC-Definitions": {
+   "status": "compiled",
+   "types": 2411,
+   "digest": "aecea4b0cd5f6c1558e6111cc095bf1f7e8a3e170e07148f634cf6f3855e66fc"
+  },
+  "ts36331/PC5-RRC-Definitions": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5e1b566345d162da1c30f338cf59b22242ac5629a3ebf062811f6582d139429d"
+  },
+  "ts36331/NBIOT-RRC-Definitions": {
+   "status": "compiled",
+   "types": 431,
+   "digest": "38e0ebbfe3c4864aba81f4e6ec5b92fc772a69da4d92f287db6458cb204e6381"
+  },
+  "ts36331/EUTRA-UE-Variables": {
+   "status": "compiled",
+   "types": 30,
+   "digest": "23b9810c75262339d798c3303dc6b152ee6300e9f7e68e1e395d2c7aa2ef3318"
+  },
+  "ts36331/NBIOT-UE-Variables": {
+   "status": "compiled",
+   "types": 5,
+   "digest": "cb8656164ed84e3c0b537b1bd46f77d14579061244d8b22fceb0a5324c9e6c2e"
+  },
+  "ts36331/EUTRA-Sidelink-Preconf": {
+   "status": "compiled",
+   "types": 27,
+   "digest": "4cc456ce5b3a822839e9faed93e214f0f1bf6e38ee63d86df8ebdf2b29c1bd86"
+  },
+  "ts36331/EUTRA-InterNodeDefinitions": {
+   "status": "compiled",
+   "types": 79,
+   "digest": "cecd0d311393e35fdd9e122e1a4f4b715d2d2ad98ab4e5db7b94a401d2004af7"
+  },
+  "ts36331/NBIOT-InterNodeDefinitions": {
+   "status": "compiled",
+   "types": 17,
+   "digest": "5b286bacf213fd595fa2698d0db002be359e378b3242c3741ab59f8c712c0486"
+  },
+  "ts36413/S1AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "a7e496afbdf6581f049d3ffc93d5cf97e3b77b959557eb8f3de236372da1aa59"
+  },
+  "ts36413/S1AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 147,
+   "digest": "17b3cbe59f6cf2c1e099e3564554907b1d78d20eaaae6874f56c793093c756ae"
+  },
+  "ts36413/S1AP-IEs": {
+   "status": "compiled",
+   "types": 512,
+   "digest": "f5435dc2b8b2c931dbb0c1d3c8e97474fdaf65e3b695d8ae0f3589bd534f57c6"
+  },
+  "ts36413/S1AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "68832a27ae5481dc9c95ad9404f4260d47d0329aa653557dc9a9e325d782e148"
+  },
+  "ts36413/S1AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36413/S1AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36413/SonTransfer-IEs": {
+   "status": "compiled",
+   "types": 49,
+   "digest": "c4a65b39d634b8fa71f441171c56d807ba0c8d9cebc6804481f1d1cd83d71e2d"
+  },
+  "ts36423/X2AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "507e7fc81aa310b4fc6905f5c0456c93ece1b97213308198af004176eb0185ee"
+  },
+  "ts36423/X2AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 306,
+   "digest": "9a37b3b2ee0b0f0c218c19c3f1251481a2d9acc5e6fa7b9c599f8c366f81038a"
+  },
+  "ts36423/X2AP-IEs": {
+   "status": "compiled",
+   "types": 572,
+   "digest": "cd4d7861834786c70bd82129e96aee343452103e4b3cd74d98189b85b71caae6"
+  },
+  "ts36423/X2AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5832476e94c53b7ec7d0139e4d3ed2612acaef5ed380c51bc0972d0d3033df4b"
+  },
+  "ts36423/X2AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36423/X2AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36443/M2AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "d4e9d48bbe42c8c4ad0f5b0e334daf92a1a0af6b2e741e34bb64d686decda931"
+  },
+  "ts36443/M2AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 50,
+   "digest": "945e63518dbc93bfd3c3edbf63e1a41581cfb0544fa639a3818c23a395e9c76e"
+  },
+  "ts36443/M2AP-Ies": {
+   "status": "compiled",
+   "types": 71,
+   "digest": "2965bc6f79ca8f935d80e506288c14603494e93008af8e74c9f7fd250a3bd5be"
+  },
+  "ts36443/M2AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5832476e94c53b7ec7d0139e4d3ed2612acaef5ed380c51bc0972d0d3033df4b"
+  },
+  "ts36443/M2AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36443/M2AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36444/M3AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "d44319e8c01719183d9625d94fab23a713bf2b2ff0ca28d344325fa7a2efbc6e"
+  },
+  "ts36444/M3AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 23,
+   "digest": "c7a5ba693164c8fefb6da9915551b7c3ba9ebdc58d0c41aecdb53d987e2308c1"
+  },
+  "ts36444/M3AP-IEs": {
+   "status": "compiled",
+   "types": 40,
+   "digest": "b0729812e9da1f587e37e7d300958a3b43f256ca4f13471051b580078916e146"
+  },
+  "ts36444/M3AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5832476e94c53b7ec7d0139e4d3ed2612acaef5ed380c51bc0972d0d3033df4b"
+  },
+  "ts36444/M3AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36444/M3AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36455/LPPA-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "7a03e43005a5847123f6e20831af8054c08862f4fc11f86a68eb79cadf2f4eb4"
+  },
+  "ts36455/LPPA-PDU-Contents": {
+   "status": "compiled",
+   "types": 19,
+   "digest": "98cbc11f423ed5f49c7dd4e123bdd37eda21a16a675828bd089c51134c86f43d"
+  },
+  "ts36455/LPPA-IEs": {
+   "status": "compiled",
+   "types": 121,
+   "digest": "21becdab200a88e6522051165349ef2ea7f2eae1677c340ba971f263f16e2ace"
+  },
+  "ts36455/LPPA-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "ff63a22b2f9214dc55f02dfaf8bff6690666a8409190ecadd1044a8ed64e2de3"
+  },
+  "ts36455/LPPA-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36455/LPPA-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36459/SLMAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "fab1326d4379485bc2255e46313ce2f2fb042730a47bbe80b3d97935331a98c4"
+  },
+  "ts36459/SLMAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 12,
+   "digest": "542a6127281076655f9234b898aaebc177ca1ca240fb76c3f0fd90feaac2f4df"
+  },
+  "ts36459/SLMAP-IEs": {
+   "status": "compiled",
+   "types": 32,
+   "digest": "eae974090e5100b72682865658145d4b9c098f742c256cf95c37389d28797e30"
+  },
+  "ts36459/SLMAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "4dbc5409e4b54755f8ab2114ed40dbbda7159a7c7fe57ea26daadfdf75bd0237"
+  },
+  "ts36459/SLMAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts36459/SLMAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts37355/LPP-PDU-Definitions": {
+   "status": "compiled",
+   "types": 822,
+   "digest": "3a893699babc68930ba17a659e2ab3549d29ccc56454aa5bbe0f7ace8d6cafc4"
+  },
+  "ts37355/LPP-Broadcast-Definitions": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "888c539eac49eb04cbaaf4c500e5c5eebc5ac0f5e9defa70233e94fa789baee9"
+  },
+  "ts37473/W1AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "3f3515f64695fccd89a27d5afbc055d50181fc5e7fc35a58d097ff0b8bf94210"
+  },
+  "ts37473/W1AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 90,
+   "digest": "91e8da7e3d49d3ef258adb0ca2e257f584c61f12b1636074c406697dec82fd13"
+  },
+  "ts37473/W1AP-IEs": {
+   "status": "compiled",
+   "types": 216,
+   "digest": "3aede895e74e6849d8621487fb9dd2223fe61ee21d538587b289a16a49c1ca62"
+  },
+  "ts37473/W1AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "68832a27ae5481dc9c95ad9404f4260d47d0329aa653557dc9a9e325d782e148"
+  },
+  "ts37473/W1AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts37473/W1AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts37483/E1AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "400ac456757458b28da3693bcd037435f76908e474a388df8927aa9ea3641d65"
+  },
+  "ts37483/E1AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 99,
+   "digest": "c36077f539f00cbb82dcb13e27e3c70b9dd9f353c7b29dfbfd586c9418a26b4f"
+  },
+  "ts37483/E1AP-IEs": {
+   "status": "compiled",
+   "types": 533,
+   "digest": "1ddfa4d341731eafc829a20c14ee727bf5b9f633b0f45a25a8c76b034365d743"
+  },
+  "ts37483/E1AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "7a99cecb3acb809ba02b1847d5761c205f3690fa997955888314c1d733fa2bdd"
+  },
+  "ts37483/E1AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts37483/E1AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38331/NR-RRC-Definitions": {
+   "status": "compiled",
+   "types": 2629,
+   "digest": "2b79bdd0f7f014351c3c37f16206e5e7ebd2684130280618549961879475337d"
+  },
+  "ts38331/PC5-RRC-Definitions": {
+   "status": "compiled",
+   "types": 78,
+   "digest": "187de7ed97fa77a544fc8241926850fc6afe00072be8fb16f5a2987b4d22868d"
+  },
+  "ts38331/NR-UE-Variables": {
+   "status": "compiled",
+   "types": 41,
+   "digest": "74f91da4be4a466ea94931501b981bce36cbeaf78779a55a18658c7c769bc6cc"
+  },
+  "ts38331/NR-Sidelink-Preconf": {
+   "status": "compiled",
+   "types": 10,
+   "digest": "5e989e2c64d38b8b2c4302102a90532879d8a38120759119191325faf56b0f9e"
+  },
+  "ts38331/NR-Sidelink-DiscoveryMessage": {
+   "status": "compiled",
+   "types": 2,
+   "digest": "c08a1637e894c6829f4f4b85ee8847a2fe1952a003eca76594159571c136090a"
+  },
+  "ts38331/NR-InterNodeDefinitions": {
+   "status": "compiled",
+   "types": 111,
+   "digest": "085e52266a4ee0af7fed8c894f6ec467fed45bbb56bae296ec68cbe4c4e5a5d4"
+  },
+  "ts38413/NGAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "b64aff94fa77930fe569c32999a3952368de19f7a0a9f5f4067de4d4e5ab9c62"
+  },
+  "ts38413/NGAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 145,
+   "digest": "1e7b97b33a46d99064d32be9f0f19fb399bc9f5d8b536149ff52b31b3d6d9708"
+  },
+  "ts38413/NGAP-IEs": {
+   "status": "compiled",
+   "types": 1141,
+   "digest": "6a69428dbcf135927e8be94f07f0c8a84dfe331022a6f51ca24be180b9042fbc"
+  },
+  "ts38413/NGAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "7a99cecb3acb809ba02b1847d5761c205f3690fa997955888314c1d733fa2bdd"
+  },
+  "ts38413/NGAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38413/NGAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38423/XnAP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "8687851a5cdbd8bacf30d3b16623c2ac8a3a5f9699e45637316289ffc5bffd3d"
+  },
+  "ts38423/XnAP-PDU-Contents": {
+   "status": "compiled",
+   "types": 207,
+   "digest": "2e53ccbd7b5039cf4706fda9ce422485931e358044642eb35d34013d28a1b33c"
+  },
+  "ts38423/XnAP-IEs": {
+   "status": "compiled",
+   "types": 1318,
+   "digest": "4492c50e76a06341e9e562df1bc55aefbbd80c8fe183f2745cf8e4513956649e"
+  },
+  "ts38423/XnAP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 6,
+   "digest": "5832476e94c53b7ec7d0139e4d3ed2612acaef5ed380c51bc0972d0d3033df4b"
+  },
+  "ts38423/XnAP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38423/XnAP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38455/NRPPA-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "67f8d88afd895c675ffedc5430f7961d6529ffc627e51d4c9e6cdf4588adc0d2"
+  },
+  "ts38455/NRPPA-PDU-Contents": {
+   "status": "compiled",
+   "types": 45,
+   "digest": "a27c7e7800b3d475d2b0a43b771433584be70064d78dc19aab6e8b50e8020f85"
+  },
+  "ts38455/NRPPA-IEs": {
+   "status": "compiled",
+   "types": 459,
+   "digest": "57e12f266bbe500e24a744af590658420c121bf9a1572acad166d78c5917e500"
+  },
+  "ts38455/NRPPA-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "cbb02550f7715d843720071cad8b0da68eea1c8852516b8888a709e701ce9332"
+  },
+  "ts38455/NRPPA-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38455/NRPPA-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38473/F1AP-PDU-Descriptions": {
+   "status": "compiled",
+   "types": 4,
+   "digest": "554c7ae003bd54cec239fcf057ecab1c6e06584d550622436bbbb4281197a716"
+  },
+  "ts38473/F1AP-PDU-Contents": {
+   "status": "compiled",
+   "types": 301,
+   "digest": "0fc1288e94fb1b9ab26622abda152a12c66f15730a452d1ac4b76ec6e61879cc"
+  },
+  "ts38473/F1AP-IEs": {
+   "status": "compiled",
+   "types": 1534,
+   "digest": "fd9daf078b65496c0dbf665f8e2d4246f32ab79dd96dc209c732f6f821379d39"
+  },
+  "ts38473/F1AP-CommonDataTypes": {
+   "status": "compiled",
+   "types": 7,
+   "digest": "7a99cecb3acb809ba02b1847d5761c205f3690fa997955888314c1d733fa2bdd"
+  },
+  "ts38473/F1AP-Constants": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "ts38473/F1AP-Containers": {
+   "status": "compiled",
+   "types": 0,
+   "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   }
  }
 }

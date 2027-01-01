@@ -1,0 +1,569 @@
+/*===- bcir_ecn_codec.h - encoders and decoders by X.692, from tables that a generator writes ------------------===
+ *
+ * What `bcir/asn1/ecn_codec.py` does with the plan of a specification (Rec. ITU-T X.692 (02/2021)), for the plans that
+ * `bcir/asn1/cgen_ecn_codec.py` can write as tables: one `bcir_ecn_codec` for a structure and the objects that encode
+ * it. The tables hold all that the specification alone decides; the two functions below go through them with a value or
+ * with the bits of a message, by the same rules as the Python one, clause by clause.
+ *
+ * Freestanding: <stddef.h> and <stdint.h> only. Nothing is allocated, and nothing calls itself: what is at work stands
+ * in the caller's scratch memory, what lasts at its lower end and what passes at its upper one, and the two ends never
+ * cross (BCIR_ECN_SCRATCH). A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is
+ * believed beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves
+ * only as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
+ * more than 2^24 bits (BCIR_ECN_BOUND for all three).
+ *
+ * Two boundaries are the runtime's own. Integers have 64 bits here, and those of the clauses have no end: a number
+ * beyond them is BCIR_ECN_RANGE, never a wrong one, and so is a value of more than 64 bits, octets or characters that a
+ * list of transforms is to work on. And what a string contains (X.682 11) is given and told as its own value, where the
+ * Python rail has the octets of its encoding.
+ *===----------------------------------------------------------------------===*/
+#ifndef BCIR_ECN_CODEC_H
+#define BCIR_ECN_CODEC_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum bcir_ecn_status {
+  BCIR_ECN_OK = 0,
+  BCIR_ECN_REFUSED = 1,  /* the value has no encoding, or the bits are none: `where` and `what` say why */
+  BCIR_ECN_CAPACITY = 2, /* the encoding is longer than the octets that there is room for; how long, `bits` says */
+  BCIR_ECN_SCRATCH = 3,  /* the scratch memory is too small */
+  BCIR_ECN_BOUND = 4,    /* a bound of BCIR's own on what one message may cost */
+  BCIR_ECN_RANGE = 5,    /* a number of more than 64 bits, or more than 64 elements for a transform */
+  BCIR_ECN_ARG = 6       /* no codec, no value, or no memory where there has to be some */
+} bcir_ecn_status;
+
+/* --- values ------------------------------------------------------------------------------------------------------- */
+
+enum {
+  BCIR_ECN_NOTHING = 0, /* no value: of a component that is absent, or that the encoder has to set */
+  BCIR_ECN_NULL = 1,
+  BCIR_ECN_INTEGER = 2, /* `number`; the number of an item of an enumeration as well */
+  BCIR_ECN_BOOLEAN = 3, /* `number`, 0 or 1 */
+  BCIR_ECN_BITS = 4,    /* `count` bits, the first one the most significant of the first of `octets` */
+  BCIR_ECN_OCTETS = 5,  /* `count` octets */
+  BCIR_ECN_TEXT = 6,    /* `count` characters by their numbers in ISO/IEC 10646 */
+  BCIR_ECN_LIST = 7,    /* `count` elements from `first` on, each leading to the `next` one */
+  BCIR_ECN_PARTS = 8,   /* the components of a structure, one value for each in the order of the text, NOTHING too */
+  BCIR_ECN_CHOSEN = 9   /* the alternative number `count` in the order of the text, whose value is `first` */
+};
+
+/* What a decoder says of a component beside its value: that the encoding did not have it, whose DEFAULT it is, or that
+ * nobody has to give it one, as an encoder of the same message sets it. */
+enum { BCIR_ECN_BY_DEFAULT = 1, BCIR_ECN_SET_BY_ENCODER = 2 };
+
+typedef struct bcir_ecn_value bcir_ecn_value;
+struct bcir_ecn_value {
+  uint8_t form;
+  uint8_t mark;
+  size_t count;
+  union {
+    int64_t number;
+    const uint8_t *octets;
+    const uint32_t *text;
+    const bcir_ecn_value *first;
+  } of;
+  const bcir_ecn_value *next; /* the next one of `count` in its list or structure; that of the last is not looked at */
+};
+
+/* --- the tables -------------------------------------------------------------------------------------------------- *
+ *
+ * A generator writes them, and nobody else needs to know them. What stands for nothing is NULL, or 0 of a number. */
+
+typedef struct bcir_ecn_bits { /* bits, the first one the most significant of the first octet */
+  const uint8_t *octets;
+  uint32_t size;
+} bcir_ecn_bits;
+
+typedef struct bcir_ecn_range {
+  int64_t low, high;
+} bcir_ecn_range;
+
+typedef struct bcir_ecn_span {
+  uint64_t low, high;
+} bcir_ecn_span;
+
+/* Transforms (24). A pair is what a mapping has: the number, the character or the bits that it is from, `size` of them,
+ * and what it is to. For TRUE-IS and FALSE-IS, `to` is 1 or 0. */
+typedef struct bcir_ecn_pair {
+  int64_t low, high;
+  uint64_t to;
+  uint8_t size, to_size;
+} bcir_ecn_pair;
+
+enum {
+  BCIR_ECN_T_ADD = 0,
+  BCIR_ECN_T_MULTIPLY,
+  BCIR_ECN_T_DIVIDE, /* towards zero */
+  BCIR_ECN_T_NEGATE,
+  BCIR_ECN_T_MODULO,
+  BCIR_ECN_T_MAP,          /* a number by the first pair that has it */
+  BCIR_ECN_T_NOT,
+  BCIR_ECN_T_TRUTH_TO_INT, /* TRUE is `number`, 0 or 1, and FALSE is the other one of these */
+  BCIR_ECN_T_INT_TO_TRUTH,
+  BCIR_ECN_T_INT_TO_TEXT,  /* decimal digits, `size` characters at least by the character `pad` before them */
+  BCIR_ECN_T_INT_TO_BITS,  /* `size` bits, the fewest for 0; `flag` for two's complement */
+  BCIR_ECN_T_BITS_TO_INT,
+  BCIR_ECN_T_LISTED,       /* a character, a bit or some bits by the pair that has them */
+  BCIR_ECN_T_CHAR_TO_BITS, /* the number of a character that is no more than `number` */
+  BCIR_ECN_T_BITS_TO_CHAR,
+  BCIR_ECN_T_SPLIT,        /* bits into elements of `size` of them */
+  BCIR_ECN_T_JOIN          /* and elements into the bits of all */
+};
+
+typedef struct bcir_ecn_step {
+  uint8_t op;
+  uint8_t flag; /* two's complement; "+" before a number; which of TRUE (1) and FALSE (2) have pairs; for a list,
+                 * whether it is one of characters, */
+  uint8_t text; /* and whether what they are mapped to are characters */
+  uint32_t pad, size, count;
+  int64_t number;
+  const bcir_ecn_pair *pair;
+} bcir_ecn_step;
+
+typedef struct bcir_ecn_chain {
+  const bcir_ecn_step *step;
+  uint8_t count;
+  uint8_t reversible;
+} bcir_ecn_chain;
+
+/* What tells an end, a presence, an alternative or a number of unused bits (21.3 to 21.7), and where: `key` is the
+ * number of the structure whose component it is, `slot` the one of that component among those that something asks for;
+ * `key` 0 is the whole encoding. */
+enum {
+  BCIR_ECN_BY_FIELD_SET = 1,
+  BCIR_ECN_BY_FIELD_USED,
+  BCIR_ECN_BY_CONTAINER,
+  BCIR_ECN_BY_HANDLE,
+  BCIR_ECN_BY_POINTER
+};
+
+typedef struct bcir_ecn_told {
+  uint8_t by;
+  uint8_t form; /* that of the field's values: INTEGER, BOOLEAN, BITS or TEXT */
+  uint8_t sets; /* whether an encoder gives the field its value for this */
+  uint16_t key, slot;
+  const bcir_ecn_chain *chain;
+} bcir_ecn_told;
+
+/* The components of a structure that something asks for, as the numbers of the parts lead to them. Those beneath one,
+ * itself among them, have the slots from `first` on, `slots` of them. */
+typedef struct bcir_ecn_want bcir_ecn_want;
+typedef struct bcir_ecn_way {
+  uint32_t part;
+  const bcir_ecn_want *want;
+} bcir_ecn_way;
+struct bcir_ecn_want {
+  uint16_t first, slots;
+  uint8_t used; /* whether the slot `first` is its own */
+  uint16_t ways;
+  const bcir_ecn_way *way;
+};
+
+/* A structure that is there while a constructor is at work: `want` is NULL where it does not begin with that. */
+typedef struct bcir_ecn_frame {
+  uint16_t key, slots;
+  const bcir_ecn_want *want;
+} bcir_ecn_frame;
+
+typedef struct bcir_ecn_align { /* 22.2 */
+  uint32_t unit;
+  uint8_t any;
+  bcir_ecn_bits fill;
+} bcir_ecn_align;
+
+typedef struct bcir_ecn_pointer { /* 22.3 */
+  bcir_ecn_told told;
+  uint32_t unit;
+} bcir_ecn_pointer;
+
+/* 22.9: the positions of a handle's bits, and the numbers that they make; without spans any (`tag:any`). Where
+ * something is told by it, the element that shows it stands behind an alignment to `unit`, or where the pointer `start`
+ * leads; `own` is where an encoder has it that reads what it wrote, if a decoder is to look for it elsewhere (17.6). */
+typedef struct bcir_ecn_handle bcir_ecn_handle;
+struct bcir_ecn_handle {
+  const uint32_t *position;
+  const bcir_ecn_span *span;
+  uint32_t positions, spans, unit;
+  const bcir_ecn_pointer *start;
+  const bcir_ecn_handle *own;
+};
+
+typedef struct bcir_ecn_place {
+  const bcir_ecn_align *align;
+  const bcir_ecn_pointer *start;
+  const bcir_ecn_handle *handle;
+} bcir_ecn_place;
+
+typedef struct bcir_ecn_pads { /* 22.8 */
+  uint8_t left;
+  uint32_t aside;
+  bcir_ecn_bits before, behind;
+  const bcir_ecn_told *unused;
+} bcir_ecn_pads;
+
+enum { /* 22.12 */
+  BCIR_ECN_NO_REVERSAL = 0,
+  BCIR_ECN_BITS_IN_UNITS,
+  BCIR_ECN_HALF_UNITS,
+  BCIR_ECN_BITS_IN_HALF_UNITS
+};
+
+/* 22.4: a space of `size` bits where that is `fixed`, else of as many units as the value takes or as is `told`. The
+ * unit 0 counts the elements of a repetition. */
+typedef struct bcir_ecn_box {
+  uint8_t fixed;
+  uint8_t option; /* whether an encoder may take more units than the fewest */
+  uint8_t reversal;
+  uint8_t sure; /* whether what is made of elements always has so many `bits`, or each of a list or a string (21.4.6) */
+  uint32_t unit;
+  uint64_t size, bits;
+  const bcir_ecn_told *told;
+  const bcir_ecn_pads *pads;
+} bcir_ecn_box;
+
+/* Characters by their numbers, as ranges that rise. */
+typedef struct bcir_ecn_letters {
+  const bcir_ecn_range *range;
+  uint32_t ranges;
+} bcir_ecn_letters;
+
+/* What a value has to be: of a `form`, a number or a size within bounds, a number among some, characters of a type. */
+typedef struct bcir_ecn_limits {
+  uint8_t form;
+  uint8_t least, most; /* whether there is a `low` and a `high` */
+  int64_t low, high;
+  const int64_t *number;
+  uint32_t numbers;
+  const bcir_ecn_letters *letters;
+} bcir_ecn_limits;
+
+typedef struct bcir_ecn_number { /* 23.7, and 23.15 where it is the number of a `tag` */
+  uint8_t is_signed, backwards, tag;
+  int64_t number;
+  bcir_ecn_limits limits;
+  const bcir_ecn_chain *chain;
+} bcir_ecn_number;
+
+typedef struct bcir_ecn_blank { /* 23.8; 23.12, whose pattern fills the space */
+  uint8_t filled;
+  bcir_ecn_bits pattern;
+} bcir_ecn_blank;
+
+/* 21.10: what an encoder writes, for a decoder `any` bits, or `other` ones than the pattern beside it has */
+typedef struct bcir_ecn_pattern {
+  uint8_t any, other;
+  bcir_ecn_bits bits;
+} bcir_ecn_pattern;
+
+typedef struct bcir_ecn_truth { /* 23.3 */
+  bcir_ecn_pattern yes, no;
+} bcir_ecn_truth;
+
+enum { /* BCIR's own: #BCIR-CHECKSUM */
+  BCIR_ECN_SUM_INTERNET = 1, /* 16 bits, RFC 1071 */
+  BCIR_ECN_SUM_CRC32 = 2,    /* 32 bits, ISO-HDLC */
+  BCIR_ECN_SUM_ZERO = 3      /* 8 bits that make the sum of all octets zero */
+};
+
+typedef struct bcir_ecn_checksum {
+  uint8_t how, whole, octets;
+} bcir_ecn_checksum;
+
+enum { /* 21.7: what tells the last element of a repetition, or of a string */
+  BCIR_ECN_ENDS_BY_COUNT = 1,
+  BCIR_ECN_ENDS_BY_SPACE,
+  BCIR_ECN_ENDS_BY_FLAG,
+  BCIR_ECN_ENDS_BY_PATTERN,
+  BCIR_ECN_ENDS_BY_HANDLE,
+  BCIR_ECN_ENDS_BY_VALUE, /* 23.2.3.9 */
+  BCIR_ECN_ENDS_BY_PER    /* X.691 11.9 */
+};
+
+typedef struct bcir_ecn_list { /* 23.14 */
+  uint8_t ends;
+  uint8_t known; /* whether there are always `count` */
+  uint8_t most;  /* whether there is a `high` */
+  uint64_t low, high, count;
+  const bcir_ecn_align *each;
+  const bcir_ecn_told *flag;
+  bcir_ecn_bits pattern;
+  const bcir_ecn_handle *shown;
+} bcir_ecn_list;
+
+/* The `size` bits that stand for an element of a string, by its number, or for the whole string: that of `count`
+ * elements whose bits, one behind another, are `value`. */
+typedef struct bcir_ecn_code {
+  uint64_t bits, value;
+  uint8_t size, count;
+} bcir_ecn_code;
+
+/* 23.2, 23.4, 23.9: `turned` has the elements in the opposite order. Each of them has `width` bits, 0 where they
+ * differ. These are its number, or what `code` says, in the order of the elements; `back` has the same in the order of
+ * the bits or, where the value of the string tells its end, the bits of each string. */
+typedef struct bcir_ecn_string {
+  bcir_ecn_list list;
+  uint8_t form, turned, width;
+  const bcir_ecn_letters *letters;
+  const bcir_ecn_code *code, *back;
+  uint32_t codes, backs;
+} bcir_ecn_string;
+
+typedef struct bcir_ecn_op bcir_ecn_op;
+
+typedef struct bcir_ecn_presence { /* 23.11 */
+  const char *name;
+  bcir_ecn_told by;
+  const bcir_ecn_align *align;
+  const bcir_ecn_pointer *start;
+  const bcir_ecn_handle *shown;
+} bcir_ecn_presence;
+
+/* A pointer by the object of a component itself, which leads nowhere where that is absent (22.3.3.1). Of two objects
+ * for the two sides (17.6) each has its own. */
+enum { BCIR_ECN_BOTH_SIDES = 0, BCIR_ECN_ENCODERS, BCIR_ECN_DECODERS };
+typedef struct bcir_ecn_gone {
+  const bcir_ecn_pointer *start;
+  const char *name;
+  uint8_t side;
+} bcir_ecn_gone;
+
+typedef struct bcir_ecn_member {
+  const bcir_ecn_op *op;
+  const bcir_ecn_presence *optional;
+  const bcir_ecn_value *otherwise; /* its DEFAULT */
+  const bcir_ecn_handle *shown;
+  uint8_t given;  /* whether it is a component of an ASN.1 type, which has a value */
+  uint8_t whole;  /* whether its operation has a value for its absence, too (22.1.3.3) */
+  uint8_t mapped; /* whether the bitmap of PER tells its presence */
+  uint8_t eager;  /* whether BASIC-PER writes it at its DEFAULT as well (X.691 19.5) */
+  uint32_t number; /* of an alternative (22.6.3.4) */
+  uint32_t gones;
+  const bcir_ecn_gone *gone;
+} bcir_ecn_member;
+
+typedef struct bcir_ecn_head { /* 22.1.3.6 */
+  uint16_t key;
+  const bcir_ecn_want *want;
+  bcir_ecn_member member;
+} bcir_ecn_head;
+
+/* 23.5, and X.691 19 where PER has it. `order` has the numbers of the members in the order of their encodings. Of
+ * alternatives (23.1, X.691 23) it has them in the order of their numbers. */
+typedef struct bcir_ecn_parts {
+  const bcir_ecn_member *member;
+  const uint32_t *order;
+  uint32_t members, heads;
+  const bcir_ecn_head *head;
+  const bcir_ecn_align *each;
+  uint8_t bitmap;
+} bcir_ecn_parts;
+
+typedef struct bcir_ecn_chosen { /* 22.6 */
+  bcir_ecn_parts parts;
+  bcir_ecn_told by; /* 0 for PER, which has the number in `bits` bits */
+  uint8_t bits;
+  uint8_t led; /* whether pointers lead to handles, so that more than one place may show one */
+} bcir_ecn_chosen;
+
+/* 22.1: on the way to the element that a structure stands for, one for each component that leads there: which one it is
+ * of how many, what the others have (19.3.13, 22.1.2.6), and which of these nobody may find there. */
+typedef struct bcir_ecn_layer {
+  uint32_t at, parts, strays;
+  const bcir_ecn_value *others;
+  const uint32_t *stray;
+} bcir_ecn_layer;
+
+typedef struct bcir_ecn_replaced {
+  const bcir_ecn_layer *layer;
+  uint16_t layers;
+  uint16_t absent; /* how many of them lead to what may lack the element, 0xFFFF for none */
+  uint8_t whole;
+  uint16_t key; /* the structure for a flag in it, and what is asked of it (22.7.2.7) */
+  const bcir_ecn_want *want;
+} bcir_ecn_replaced;
+
+/* 19.5: values in their order. */
+enum { BCIR_ECN_O_NUMBERS = 1, BCIR_ECN_O_ROW, BCIR_ECN_O_CHOSEN, BCIR_ECN_O_SINGLE };
+
+typedef struct bcir_ecn_order bcir_ecn_order;
+struct bcir_ecn_order {
+  uint8_t how;
+  uint8_t endless;
+  uint32_t parts; /* ranges, values, alternatives or components */
+  uint64_t count;
+  const uint64_t *start; /* how many values stand before each part */
+  const bcir_ecn_range *range;
+  const bcir_ecn_value *value;
+  const bcir_ecn_order *const *order;
+};
+
+typedef struct bcir_ecn_link { /* 19.5.13: one step to the only thing that a structure has */
+  uint8_t chosen;
+} bcir_ecn_link;
+
+typedef struct bcir_ecn_share { /* 19.6: the numbers of a range, and the field that they stand in */
+  int64_t low, high;
+  uint32_t part;
+} bcir_ecn_share;
+
+typedef struct bcir_ecn_row { /* 19.7: integers from `low` to `high` for bits from `start` on, `size` of them */
+  int64_t low, high;
+  uint64_t start;
+  uint8_t size;
+} bcir_ecn_row;
+
+enum { /* 17.4 */
+  BCIR_ECN_M_FIELDS = 1,
+  BCIR_ECN_M_VALUES,
+  BCIR_ECN_M_TRANSFORMS,
+  BCIR_ECN_M_ORDERED,
+  BCIR_ECN_M_SAME,
+  BCIR_ECN_M_DISTRIBUTION,
+  BCIR_ECN_M_BITS
+};
+
+/* 17.4.7, 19.3.13: what the source of fields has for values where their target takes others too: `limits`, if a place
+ * has some of its own, and the same of what stands `at` a component or an alternative of it, which rise, or of the
+ * elements of a list in the only one of `parts`. */
+typedef struct bcir_ecn_held bcir_ecn_held;
+struct bcir_ecn_held {
+  uint32_t at, parts;
+  const bcir_ecn_limits *limits;
+  const bcir_ecn_held *part;
+};
+
+typedef struct bcir_ecn_mapping {
+  uint8_t how;
+  uint8_t to;     /* the form of what transforms make */
+  uint8_t chosen; /* whether a distribution goes to alternatives */
+  uint8_t each;   /* whether fields are those of each element of a list */
+  uint32_t count; /* of what the arrays below have */
+  uint32_t parts; /* how many components the structure has that values go to */
+  uint32_t given; /* and the one that they come from */
+  uint32_t rest;  /* the field of a distribution for what no share has, or `parts` */
+  uint32_t strays;
+  const bcir_ecn_value *empty; /* for a value that nobody gives */
+  bcir_ecn_limits limits;
+  const bcir_ecn_value *from, *into; /* pairs of values */
+  const bcir_ecn_chain *chain;
+  const bcir_ecn_order *source, *target;
+  const bcir_ecn_link *link;
+  const bcir_ecn_share *share;
+  const bcir_ecn_row *row;
+  const bcir_ecn_value *others; /* what the components have that nothing goes to */
+  const uint32_t *at;           /* which component each of those that are given goes to */
+  const uint32_t *stray;
+  const bcir_ecn_held *held;
+} bcir_ecn_mapping;
+
+typedef struct bcir_ecn_whole { /* 25 */
+  const bcir_ecn_op *op;
+  uint32_t unit;
+  bcir_ecn_bits fill;
+  uint8_t reversal;
+  uint8_t ignore; /* whether bits behind it in the string that contains it are passed over (25.3.5 b, c) */
+  uint8_t strict; /* whether X.691 11.1 says how it is filled */
+} bcir_ecn_whole;
+
+typedef struct bcir_ecn_contents { /* 22.11: a string of bits, or of `octets`, contains a complete encoding */
+  const bcir_ecn_whole *whole;
+  uint8_t octets;
+} bcir_ecn_contents;
+
+typedef struct bcir_ecn_per { /* what PER-BASIC-UNALIGNED encodes itself */
+  uint8_t form;
+  uint8_t least, most;   /* whether there is a `low` and a `high`, or a greatest size */
+  uint8_t bits;          /* of an enumeration's index, or of each character */
+  uint8_t octets;        /* whether characters stand as the octets of UTF-8 */
+  int64_t low, high;
+  uint64_t small, great; /* the bounds of a size */
+  const int64_t *number; /* of the items of an enumeration, in their order */
+  uint32_t numbers;
+  const bcir_ecn_letters *letters;
+  const uint32_t *letter; /* the characters in the order of their codes, where these are not their numbers */
+  uint32_t codes;
+  const bcir_ecn_limits *limits; /* what the classes say besides, where PER does not see it */
+} bcir_ecn_per;
+
+enum {
+  BCIR_ECN_OP_NUMBER = 1,
+  BCIR_ECN_OP_BLANK,
+  BCIR_ECN_OP_TRUTH,
+  BCIR_ECN_OP_CHECKSUM,
+  BCIR_ECN_OP_STRING,
+  BCIR_ECN_OP_PER,
+  BCIR_ECN_OP_PARTS,
+  BCIR_ECN_OP_CHOSEN,
+  BCIR_ECN_OP_LIST,
+  BCIR_ECN_OP_TAGGED,     /* `with` is the tag, and `op` stands behind it */
+  BCIR_ECN_OP_HELD,       /* `op` at a place of its own */
+  BCIR_ECN_OP_REPLACED,
+  BCIR_ECN_OP_BOTH,       /* 17.6: `op` for encoders, and `with` for what decoders take them to have done */
+  BCIR_ECN_OP_MAPPED,
+  BCIR_ECN_OP_CONTAINING  /* the string `op`, and what it contains */
+};
+
+struct bcir_ecn_op {
+  uint8_t kind;
+  uint8_t carries; /* whether it has a value of its own, which has to be given or to be set */
+  uint8_t noted;   /* whether something is kept of it, or of what is in it, from one time over a value to the next */
+  uint8_t frames;
+  uint16_t within; /* the number of a constructor that may stand within itself */
+  const char *name;
+  const bcir_ecn_frame *frame;
+  const bcir_ecn_place *place;
+  const bcir_ecn_box *box;
+  const bcir_ecn_op *op, *with;
+  union {
+    const bcir_ecn_number *number;
+    const bcir_ecn_blank *blank;
+    const bcir_ecn_truth *truth;
+    const bcir_ecn_checksum *checksum;
+    const bcir_ecn_string *string;
+    const bcir_ecn_per *per;
+    const bcir_ecn_parts *parts;
+    const bcir_ecn_chosen *chosen;
+    const bcir_ecn_list *list;
+    const bcir_ecn_replaced *replaced;
+    const bcir_ecn_mapping *mapping;
+    const bcir_ecn_contents *contents;
+  } of;
+};
+
+typedef struct bcir_ecn_codec {
+  const bcir_ecn_whole *whole;
+  uint16_t keys;    /* the structures whose components something asks for */
+  uint16_t withins; /* the constructors that may stand within themselves */
+} bcir_ecn_codec;
+
+/* --- the two ways ------------------------------------------------------------------------------------------------- */
+
+/* Where something is wrong, by the name of the component if it is one's, and what; both are NULL where nothing is. */
+typedef struct bcir_ecn_why {
+  const char *where, *what;
+} bcir_ecn_why;
+
+/* The encoding of `value` into the `capacity` octets at `out`; `bits` has how many bits it has, and the last octet has
+ * zeros behind them. With a `capacity` of 0, `out` may be NULL: that asks for the number alone (BCIR_ECN_CAPACITY). */
+bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, uint8_t *out,
+                                size_t capacity, uint64_t *bits, void *scratch, size_t size, bcir_ecn_why *why);
+
+/* The value that the `size` octets at `data` begin with, and how many of their bits are its encoding: what may follow
+ * it is the caller's to say (25.3.5). The value and all that it leads to stand in the scratch memory. */
+bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data, size_t size,
+                                const bcir_ecn_value **value, uint64_t *bits, void *scratch, size_t room,
+                                bcir_ecn_why *why);
+
+/* The `i`th element or component of a value, NULL where there is none. */
+const bcir_ecn_value *bcir_ecn_part(const bcir_ecn_value *value, size_t i);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* BCIR_ECN_CODEC_H */

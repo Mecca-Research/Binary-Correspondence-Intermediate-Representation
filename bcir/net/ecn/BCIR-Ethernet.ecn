@@ -1,0 +1,21 @@
+-- BCIR-Ethernet.ecn: an Ethernet II frame (IEEE 802.3 clause 3, DIX): addresses, EtherType, payload
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers.
+
+BCIR-Ethernet ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  dst #OCTETS (SIZE (6)),
+  src #OCTETS (SIZE (6)),
+  etherType #INT (0..65535),
+  payload #Rest }
+
+-- Each number has the bits that its bounds need. `payload` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+Layout #ENCODINGS ::= { rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
+END

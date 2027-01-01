@@ -90,7 +90,7 @@ designed elsewhere but must not be described as operational.
 | C and C++ language rails | **Explicit subsets** | C-front is an L1–L7 driver-oriented subset with total LLVM fallback, not complete ISO C23. C++ has a real single-node handoff but distributed/device-manager orchestration remains scaffolded |
 | LLVM/WASM/JVM/CIL/SPIR-V hub | **Mixed, bounded scopes** | LLVM AOT/JIT/WASM accepts one elementwise claim; JVM/CIL execute a bounded stack subset; SYCL/SPIR-V has modeled routing and portable fallback, with real SPIR-V backend/device execution tool-gated |
 | Interface-description formats | **Not implemented** | No IDL/CORBA, SDL, SGML/XML Schema, or PMML parser/generator is present. They are consume-on-demand standards, not prerequisites for the first driver |
-| ASN.1 JER schema-bound source rail | **Python oracle landed; native/compiler path missing** | X.697 values and six instruction families exist in Python, but no bounded C JER twin, MLIR family/profile, direct claim lowering, native selection certificate, or driver path exists; [`BCIR_ASN1_JSON_ROADMAP.md`](../BCIR_ASN1_JSON_ROADMAP.md) owns the promotion gates |
+| ASN.1 JER schema-bound source rail | **Python oracle landed; native/compiler path missing** | X.697 values and six instruction families exist in Python, but no MLIR family/profile, direct claim lowering, native selection certificate, or driver path exists (a bounded C reader of JSON's grammar, without a type, is `runtime/c/bcir_jer.c`); [`BCIR_ASN1_JSON_ROADMAP.md`](../BCIR_ASN1_JSON_ROADMAP.md) owns the promotion gates |
 | UART | **Device registry and protocol laws (U0–U1, oracle rail); the polled driver against a simulated 16550 (U2)** | A register header and driver-shaped C-front fixture exist (`runtime/c/uart_regs.h`, `cfront_driver_uart.c`: a compiler fixture, not the driver's header), and slices U0–U2 have landed: one normative 16550 model, three placements, the generated `runtime/c/uart16550_regs.h`, the RegMap contract, the five protocol laws as advisory `R3-uart` diagnostics (their law-rail halves pending), and the polled driver (`runtime/c/uart_driver.c`) running against the spec-tested simulated 16550 (`runtime/c/sim16550.c`) — linked from either rail's `--linkable` emit, its transcript byte-identical to the source build's and held to a golden (the C rail's `#uartdrv` section). The resident/channel-backed implementation, IRQ service, telemetry producer, learned prior, a hardware binding, and U3–U9 remain unbuilt; see [`BCIR_UART_DRIVER_BLUEPRINT.md`](BCIR_UART_DRIVER_BLUEPRINT.md) |
 | Resident hardware drivers | **Missing** | No UART, virtio, NVMe, NIC, GPU, or other device is driven through RuntimeChannel |
 | Linux UAPI/IPC adapter | **Missing** | The intended boundary is documented; no BCIR kernel module, device node, or transport has landed |
@@ -225,6 +225,13 @@ register/packet descriptions, and control envelopes. It is not a device-command 
 wire format. JER is compiled before activation into fixed-width generated views, verified claims,
 StreamPack, and BCAB/native images; interrupt, DMA, submission, and completion paths never parse
 JSON.
+
+The fixed-width views exist for the two shapes that need no decoder (2027-01-01). `bcir/asn1/views.py` writes
+a header that reads and writes each field of a fixed COER record at its octet, and each element of a fixed
+array, with one `check` that accepts what the decoder accepts. Which rule an ASN.1 type has on each boundary
+of this roadmap, and which property decides it, is recorded in
+[`../research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](../research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md).
+That record places rules; it does not move the line above.
 
 ### 3.2 Hybrid compiler/assembler boundary
 
@@ -945,6 +952,11 @@ preselected Linux structure size. Its first version uses:
   checks. No ambient names or raw pointers cross a protection boundary.
 - Event-phase notification and deterministic timeout, cancellation, peer death, queue saturation,
   restart, and stale-generation semantics.
+
+The encoding of the control messages is not fixed here. Where such a message is an ASN.1 type, the placement
+record ([`../research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](../research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md))
+finds COER the one rule whose fields are whole octets and whose size has a bound. A record without optional
+parts has one size under it, and `bcir/asn1/views.py` reads its fields in place.
 
 Native IPC v1 freezes only after direct, Linux-adapter, and native traces agree for UART and
 virtio-blk. No fixed 64-byte submission record or general MPMC queue is committed before those

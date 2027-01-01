@@ -1,0 +1,140 @@
+{
+ "schema": "bcir.csn1.corpus.errata/1",
+ "errata": [
+  {
+   "source": "44060",
+   "definition": "Downlink RLC/MAC control message",
+   "printed": "< MESSAGE_TYPE : bit (6) == 1 10101 > reserved |",
+   "reads": "",
+   "why": "A message type the comment beside it calls allocated earlier and not to be used is printed as an alternative whose content is the word 'reserved'; as received it is an unknown message type, which the description's error branch already covers, so the alternative is removed."
+  },
+  {
+   "source": "44060",
+   "definition": "Downlink RLC/MAC control message",
+   "printed": "< Packet MBMS Announcement message content >",
+   "reads": "< Packet MBMS Announcement message content > |",
+   "why": "The '|' after the Packet MBMS Announcement alternative is missing, which would concatenate it with the Packet Application Information alternative."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Downlink Assignment message content",
+   "printed": "{ 0 | 1 MTTI_DOWNLINK_ASSIGNMENT_C1 : bit (1) }",
+   "reads": "{ 0 | 1 < MTTI_DOWNLINK_ASSIGNMENT_C1 : bit (1) > }",
+   "why": "A label printed without its angle brackets (rule A1 writes a label as '< name : description >')."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Downlink Assignment message content",
+   "printed": "{ 0 | 1 MTTI_DOWNLINK_ASSIGNMENT_C2 : bit (1) }",
+   "reads": "{ 0 | 1 < MTTI_DOWNLINK_ASSIGNMENT_C2 : bit (1) > }",
+   "why": "A label printed without its angle brackets (rule A1)."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Uplink Assignment message content",
+   "printed": "{ 0 | 1 MTTI_UPLINK_ASSIGNMENT_C1 : bit (1) }",
+   "reads": "{ 0 | 1 < MTTI_UPLINK_ASSIGNMENT_C1 : bit (1) > }",
+   "why": "A label printed without its angle brackets (rule A1)."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Uplink Assignment message content",
+   "printed": "{ 0 | 1 MTTI_UPLINK_ASSIGNMENT_C2 : bit (1) }",
+   "reads": "{ 0 | 1 < MTTI_UPLINK_ASSIGNMENT_C2 : bit (1) > }",
+   "why": "A label printed without its angle brackets (rule A1)."
+  },
+  {
+   "source": "44060",
+   "definition": "Repeated Iu Page info struct",
+   "printed": "or a GERAN initiated page",
+   "reads": "or a GERAN initiated page\n",
+   "why": "The comment beside G-RNTI and the CN-page option after it are printed on one line, set apart only by tab stops, so by rule G1 the comment would run on over the option and the brace that closes the G-RNTI branch; the option is read on a line of its own."
+  },
+  {
+   "source": "44060",
+   "definition": "MBMS Information",
+   "printed": "} ** 0 } }",
+   "reads": "} ** 0 }",
+   "why": "One closing brace more than the description opens."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Power Control/Timing Advance message content",
+   "printed": "< DLMC Carrier Bitmap : bit (val(Carrier Count) + 1) }",
+   "reads": "< DLMC Carrier Bitmap : bit (val(Carrier Count) + 1) > }",
+   "why": "A label's closing '>' is missing."
+  },
+  {
+   "source": "44060",
+   "definition": "Repeated Iu Page info struct",
+   "printed": "< Page info struct : < Page info struct > > } { 0 | 1 < eMLPP_PRIORITY",
+   "reads": "< Page info struct : < Page info struct > > } } { 0 | 1 < eMLPP_PRIORITY",
+   "why": "The brace that closes the choice between a G-RNTI and a TMSI, PTMSI or Mobile Identity is missing: the description opens one more brace than it closes, and the choice must close before eMLPP_PRIORITY, as in the Repeated Page info struct beside it."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Downlink Assignment message content",
+   "printed": "DLMC Measurement Type : bit (1)",
+   "reads": "< DLMC Measurement Type : bit (1) >",
+   "why": "A label printed without its angle brackets (rule A1)."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Uplink Assignment message content",
+   "printed": "{ 1 < < DLMC UL Carrier Info:",
+   "reads": "{ 1 < DLMC UL Carrier Info:",
+   "why": "An opening '<' printed twice."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Timeslot Reconfigure message content",
+   "printed": "< Downlink RLC Entity 2 : < RLC Entity Struct > { 0 | 1 < Downlink RLC Entity 3 : < RLC Entity Struct > }",
+   "reads": "< Downlink RLC Entity 2 : < RLC Entity Struct > > { 0 | 1 < Downlink RLC Entity 3 : < RLC Entity Struct > > }",
+   "why": "Two labels' closing '>' are missing, the same in both places the description prints them.",
+   "count": 2
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Uplink Assignment message content",
+   "printed": "} } - Extended for future changes",
+   "reads": "} } -- Extended for future changes",
+   "why": "A comment printed with one hyphen; rule G1 starts a comment with '--'."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Timeslot Reconfigure message content",
+   "printed": "< Uplink RLC Entity 2 : < RLC Entity Struct > { 0 | 1 < Uplink RLC Entity 3 : < RLC Entity Struct > }",
+   "reads": "< Uplink RLC Entity 2 : < RLC Entity Struct > > { 0 | 1 < Uplink RLC Entity 3 : < RLC Entity Struct > > }",
+   "why": "Two labels' closing '>' are missing, as for the downlink entities beside them.",
+   "count": 2
+  },
+  {
+   "source": "44060",
+   "definition": "Extension Information",
+   "printed": "< 3G ECSR >",
+   "reads": "< 3G ECSR : bit >",
+   "why": "A 1 bit field (Table 12.27.2: '3G ECSR (1 bit field)') printed as a reference to a description no clause gives."
+  },
+  {
+   "source": "44060",
+   "definition": "Neighbouring Cell Report struct",
+   "printed": "val (NUMBER_OF_NEIGHBOURING CELL_MEASUREMENTS)",
+   "reads": "val (NUMBER_OF_NEIGHBOURING_CELL_MEASUREMENTS)",
+   "why": "The count names its field with a space where the field's label, a few lines above, has an underscore."
+  },
+  {
+   "source": "24008",
+   "definition": "Access capabilities struct",
+   "printed": "<Access capabilities : <Content>>",
+   "reads": "{ <Access capabilities : <Content>> } //",
+   "why": "The description's own error handling ('-- error: struct too short, assume features do not exist') is printed as a comment; stated in the notation TS 44.060 uses for it, a Content cut short by the Length reads with bits '0' (features absent) past its end, and one too long is absorbed by the < spare bits > after it, as the description already says."
+  },
+  {
+   "source": "44060",
+   "definition": "Packet Uplink Assignment message content",
+   "printed": "< padding bits > // -- truncation at end of message allowed, bits '0' assumed ! < Non-distribution part error",
+   "reads": "< padding bits > // -- truncation at end of message allowed, bits '0' assumed\n ! < Non-distribution part error",
+   "why": "The comment after the DLMC alternative's '//' and the error branch that closes the alternative are printed on one line, set apart only by tab stops, so by rule G1 the comment would run on over the branch and its closing brace; the branch is read on a line of its own."
+  }
+ ]
+}

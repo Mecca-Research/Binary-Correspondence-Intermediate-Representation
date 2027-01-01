@@ -74,6 +74,13 @@ static bcir_per_status per_octets(bcir_per_reader *r, const bcir_per_field *f, i
      * bounded fields a driver reads, so a fragmented string is refused by name rather than
      * half-assembled -- the caller can fall back to the general decoder. */
     if (more) return BCIR_PER_MALFORMED;
+    /* The SIZE holds at every length, where 11.9's range carries it only below 64K: a count
+     * below `lb`, or past the SIZE's own upper bound (`ub`, under BCIR_PER_B_CONSTRAINED), is a
+     * value outside the type on the unconstrained form too -- as per.py's `_size_verdict`
+     * refuses it. This read `SIZE (5..MAX)` and `SIZE (5..70000)` strings of three octets. */
+    if (f->lb < 0 || octets < (uint64_t)f->lb) return BCIR_PER_RANGE;
+    if (f->bounds == BCIR_PER_B_CONSTRAINED && (f->ub < f->lb || octets > (uint64_t)f->ub))
+      return BCIR_PER_RANGE;
   }
   /* 17.6/17.7 align a SIZE-fixed string only when it is longer than two octets; 17.8 puts a
    * length-determined string's octets in "a bit-field (octet-aligned in the ALIGNED variant)"
@@ -122,8 +129,8 @@ bcir_per_status bcir_per_decode_sequence(const uint8_t *data, size_t len,
   if (st != BCIR_PER_OK) return st;
   base_bit = bcir_per_bits_left(&reader);
 
-  /* 18.1: "a single bit shall be added to the field-list in a bit-field of length one" when
-   * the type is extensible. Zero says the value is from the root. */
+  /* 18.1: an extensible type begins with one bit, on its own in the field-list. Zero says
+   * the value is from the root. */
   if (extensible) {
     unsigned bit;
     st = bcir_per_get_bit(&reader, &bit);

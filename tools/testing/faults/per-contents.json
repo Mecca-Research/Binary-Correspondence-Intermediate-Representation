@@ -1,0 +1,182 @@
+{
+ "command": [
+  "@python",
+  "tools/testing/check_tests.py",
+  "--require",
+  "bcir.tests.test_asn1_cgen_forms:_CC",
+  "bcir.tests.test_asn1_x682_codecs:test_a_bit_string_contains_no_padding_of_unaligned_per",
+  "bcir.tests.test_asn1_x682_codecs:test_a_bit_string_that_contains_unaligned_per_is_bits_in_its_type_too",
+  "bcir.tests.test_asn1_x682_codecs:test_a_bit_string_that_ends_within_an_octet_contains_no_encoding",
+  "bcir.tests.test_asn1_cgen_forms:test_what_a_bit_string_contains_is_made_and_read_as_bits"
+ ],
+ "faults": [
+  {
+   "label": "IB1 what a BIT STRING contains is written with the padding of a message",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    return made._replace(encode_bits=encode_bits, decode_bits=decode_bits)\n",
+   "new": "    return made._replace(decode_bits=decode_bits)\n"
+  },
+  {
+   "label": "IB2 it is read as whole octets",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    return made._replace(encode_bits=encode_bits, decode_bits=decode_bits)\n",
+   "new": "    return made._replace(encode_bits=encode_bits)\n"
+  },
+  {
+   "label": "IB3 ALIGNED PER has no padding there either",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    if variant is PerVariant.ALIGNED:  # §11.1.4 pads wherever the encoding is\n        return made\n",
+   "new": ""
+  },
+  {
+   "label": "IB4 an encoding of no bits is a whole octet of zeros there",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "        return BitString(self.to_bytes(), -max(1, len(self.bits)) % 8)\n",
+   "new": "        return BitString(self.to_bytes(), -len(self.bits) % 8)\n"
+  },
+  {
+   "label": "IB5 bits after the encoding are passed over",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    if size != (used or 1) or (used == 0 and reader.get_bit()):\n",
+   "new": "    if size < (used or 1) or (used == 0 and reader.get_bit()):\n"
+  },
+  {
+   "label": "IB6 the one bit of an encoding of no bits may be set",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    if size != (used or 1) or (used == 0 and reader.get_bit()):\n",
+   "new": "    if size != (used or 1):\n"
+  },
+  {
+   "label": "IB7 a string of no bits is an encoding of no bits",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/per.py",
+   "old": "    if size != (used or 1) or (used == 0 and reader.get_bit()):\n",
+   "new": "    if size not in (used, used or 1) or (size and used == 0 and reader.get_bit()):\n"
+  },
+  {
+   "label": "IB8 an OCTET STRING is given bits",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if own.encode_bits is not None and kind.universal == Universal.BIT_STRING:\n",
+   "new": "    if own.encode_bits is not None:\n"
+  },
+  {
+   "label": "IB9 an OCTET STRING is asked for bits",
+   "expects": "test_a_bit_string_contains_no_padding_of_unaligned_per",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if own.decode_bits is not None and kind.universal == Universal.BIT_STRING:\n",
+   "new": "    if own.decode_bits is not None:\n"
+  },
+  {
+   "label": "IB10 the bits of a string that contains an encoding of octets are filled up",
+   "expects": "test_a_bit_string_that_ends_within_an_octet_contains_no_encoding",
+   "path": "bcir/asn1/schema.py",
+   "old": "        return None if value.unused else value.octets\n",
+   "new": "        return value.octets\n"
+  },
+  {
+   "label": "IB11 the C counts whole octets",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            + \"  if (st == P_OK) {\\n    n = 8u * (size_t)(w.p - out) + w.n;\\n\"\n",
+   "new": "            + \"  if (st == P_OK) {\\n    n = 8u * (size_t)(w.p - out) + ((w.n + 7u) & ~7u);\\n\"\n"
+  },
+  {
+   "label": "IB12 the C counts no bit for a value of none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"  *bits = n != 0u ? n : 1u; ",
+   "new": "            \"  *bits = n; "
+  },
+  {
+   "label": "IB13 the C passes over bits after the encoding",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"  if (used != bits) return used > bits ? P_E_TRUNC : P_E_MALFORMED;\\n\"\n",
+   "new": "            \"  if (used > bits) return P_E_TRUNC;\\n\"\n"
+  },
+  {
+   "label": "IB14 the C takes an encoding from bits after the string's last",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"  if (used != bits) return used > bits ? P_E_TRUNC : P_E_MALFORMED;\\n\"\n",
+   "new": "            \"  if (used < bits) return P_E_MALFORMED;\\n\"\n"
+  },
+  {
+   "label": "IB15 the C takes a bit that is set for an encoding of none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "            \"  return r.pos == 0u && in[0] >= 0x80u ? P_E_MALFORMED : P_OK;\\n}\\n\",\n",
+   "new": "            \"  return P_OK;\\n}\\n\",\n"
+  },
+  {
+   "label": "IB16 the C's reader of BASIC-PER reads the canonical form alone there",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                f\"{takes} {{\\n  return {root}(in, bits, v, a, {i});\\n}}\\n\"\n",
+   "new": "                f\"{takes} {{\\n  return {root}(in, bits, v, a, {i} * 0);\\n}}\\n\"\n"
+  },
+  {
+   "label": "IB17 a type in a BIT STRING by another rule has the entry points",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if string.universal == Universal.BIT_STRING and encoded_by in rules:\n",
+   "new": "                if string.universal == Universal.BIT_STRING:\n"
+  },
+  {
+   "label": "IB18 a type in an OCTET STRING has them",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                if string.universal == Universal.BIT_STRING and encoded_by in rules:\n",
+   "new": "                if encoded_by in rules:\n"
+  },
+  {
+   "label": "IB19 a type in what another string contains has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                todo.append(inside)\n",
+   "new": ""
+  },
+  {
+   "label": "IB20 a type by BASIC-PER's own identifier has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        rules = (None, BASIC_PER_UNALIGNED_OID, CANONICAL_PER_UNALIGNED_OID)\n",
+   "new": "        rules = (None, CANONICAL_PER_UNALIGNED_OID)\n"
+  },
+  {
+   "label": "IB21 a type that a BIT STRING in a row of a table contains has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                    todo += kind.table.column(kind.field)\n",
+   "new": "                    pass\n"
+  },
+  {
+   "label": "IB22 a type that a BIT STRING of a type constraint contains has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "                todo += types_in(kind.constraint)\n",
+   "new": ""
+  },
+  {
+   "label": "IB23 a type that a BIT STRING contains by an inner type constraint has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        elif isinstance(held, WithComponents) and isinstance(on, (Sequence, Set, Choice)):\n",
+   "new": "        elif False:\n"
+  },
+  {
+   "label": "IB24 a type that the elements of a list contain by an inner type constraint has none",
+   "expects": "test_what_a_bit_string_contains_is_made_and_read_as_bits",
+   "path": "bcir/asn1/cgen.py",
+   "old": "        elif isinstance(held, WithComponent) and isinstance(on, (SequenceOf, SetOf)):\n",
+   "new": "        elif False:\n"
+  }
+ ]
+}

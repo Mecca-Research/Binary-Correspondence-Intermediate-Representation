@@ -43,7 +43,7 @@
    revisions is permanent work (§9).
 4. **Where the ASN.1 work fits.** ACPI's tables are fixed little-endian binary layouts with an
    8-bit sum-to-zero checksum. Described as X.692 ECN modules, the table loader is generated and
-   certified by the codec rails that already exist (`cgen_ecn.py`, IF-5), not hand-written struct
+   certified by the codec rails that already exist (`cgen_ecn_codec.py`, IF-5), not hand-written struct
    parsing, where table bugs usually live (§2).
 5. **The first target** is QEMU's Q35 machine with OVMF built with `SMM_REQUIRE`, which emulates
    SMM, with uACPI (MIT) and ACPICA's `acpiexec` as differential references (§6, §7).
@@ -88,16 +88,20 @@ Each table the program reads gets an X.692 encoding-definition module in `bcir/a
 fixed-format, pre-ASN.1 layout. One module per table: the common header, RSDP, XSDT, FADT, MADT,
 MCFG, HPET (the event-timer blueprint already pins its 56 bytes), SPCR, DMAR/IVRS, SRAT/SLIT/HMAT,
 WSMT and PRMT. The rails then generate what a hand-written loader would otherwise repeat:
-- the C decoder through `cgen_ecn.py` over `runtime/c/bcir_ecn.c` (IF-5's ECN slice), which runs
+- the C decoder through `cgen_ecn_codec.py` over `runtime/c/bcir_ecn_codec.c` (IF-5's ECN slice), which runs
   freestanding in the kernel and compiles under the verified C subset (the interface roadmap's
   ratchet check);
 - the oracle's decoder, held in octet parity with the C twin;
 - the encoder BCIR's own generated tables use (§5.7's "generated ACPI/SMBIOS content"), so the
   tables BCIR emits and the tables it reads are one schema's two directions.
 
-**The checksum** is not an ASN.1 construct. It is the checksum construct IF-7 plans as a BCIR ECN
-extension in its own namespace, refused unless enabled, here in its 8-bit sum-to-zero form. The
-decoder checks it and the encoder computes it.
+**The checksum** is not an ASN.1 construct. It is BCIR's own ECN extension `#BCIR-CHECKSUM`
+(`bcir/asn1/ecn_bcir.py`), in a namespace outside X.692 and refused unless enabled, here in its form
+`octets-sum-to-zero`. The encoder sets the octet once the encoding around it stands, and the decoder
+refuses a table whose octets do not sum to zero; `checksum_holds` asks the same of octets that were
+read in another way. The RSDP's two checksums are one complete encoding within another: that of the
+first 20 octets, and that of the whole. `bcir/tests/test_asn1_ecn_checksum.py` has a table with this
+header as its example.
 
 **What ACPI-1 must prove first.** The header and the FADT are fixed records. The MADT, SRAT and
 DMAR carry lists of type-length subtables, and whether X.692 alone describes them, or an
@@ -115,7 +119,7 @@ table that fails its schema or checksum is refused, logged and measured as refus
 ### 3.1 The interpreter core
 A strict ACPI interpreter in freestanding C, with an oracle twin:
 - **The AML parser** is generated from chapter 20's grammar (ACPI 6.6 §20.2, "AML Grammar
-  Definition") by BCIR-GEN, the grammar compiler in progress on PR #838's branch, with hard bounds on
+  Definition") by BCIR-GEN, the grammar compiler whose first milestone landed with #838, with hard bounds on
   nesting depth, package length (a `PkgLength` lead byte announces 0–3 following bytes, §20.2),
   namespace size and object count. A bound exceeded is a refusal, never a truncation.
 - **The namespace**: devices, methods, named objects, scopes and aliases, with load-time and

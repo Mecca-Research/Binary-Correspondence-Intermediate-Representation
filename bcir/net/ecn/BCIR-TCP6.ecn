@@ -1,0 +1,29 @@
+-- BCIR-TCP6.ecn: a TCP segment (RFC 9293 section 3.1) behind its IPv6 pseudo-header; options and data last
+--
+-- Part of IF-24 (docs/BCIR_INTERFACE_PHASE_ROADMAP.md); written by bcir.net.packets, read
+-- back by its bounded readers. #BCIR-CHECKSUM is BCIR's ECN extension (bcir/asn1/ecn_bcir.py):
+-- RFC 1071's checksum over the whole encoding with its own bits zero.
+
+BCIR-TCP6 ENCODING-DEFINITIONS ::= BEGIN
+
+#Pdu ::= #CONCATENATION {
+  src #OCTETS (SIZE (16)),
+  dst #OCTETS (SIZE (16)),
+  upperLength #INT (0..4294967295),
+  zero #INT (0..16777215), nextHeader #INT (0..255),
+  srcPort #INT (0..65535), dstPort #INT (0..65535),
+  seq #INT (0..4294967295),
+  ack #INT (0..4294967295),
+  dataOffset #INT (0..15), reserved #INT (0..15), flags #INT (0..255), window #INT (0..65535),
+  checksum #BCIR-CHECKSUM, urgent #INT (0..65535),
+  rest #Rest }
+
+-- Each number has the bits that its bounds need. `rest` is the octets that are left.
+#Rest ::= #OCTETS
+rest #Rest ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant
+  DETERMINED BY container USING OUTER } }
+one-behind-another #CONCATENATION ::= { ENCODING-SPACE }
+sum #BCIR-CHECKSUM ::= { ALGORITHM internet-checksum }
+Layout #ENCODINGS ::= { sum | rest | one-behind-another } COMPLETED BY PER-BASIC-UNALIGNED
+
+END

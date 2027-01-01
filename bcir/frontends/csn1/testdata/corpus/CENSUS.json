@@ -1,0 +1,300 @@
+{
+ "schema": "bcir.csn1.corpus.census/1",
+ "sources": {
+  "44060": {
+   "blocks": 211,
+   "definitions": 535,
+   "read": 447,
+   "prose_after": 2,
+   "refused": 88,
+   "errata": 18,
+   "reasons": {
+    "no description starts with '...'": 28,
+    "unterminated: no '...'": 21,
+    "a function in an exponent, f(...): defined in prose": 13,
+    "text after the description: '...'": 13,
+    "expected '...', found '...'": 10,
+    "an ellipsis stands for omitted text: no description": 2,
+    "an empty description before '...'": 1
+   },
+   "refused_definitions": [
+    "11.2.17b Packet SI Status: SI Message List struct",
+    "11.2.17c Packet Serving Cell SI: Packet Serving Cell SI message content",
+    "11.2.20 Packet System Information Type 3: CCN Support Description struct",
+    "11.2.20 Packet System Information Type 3: Iu Mode Only Cell Selection struct",
+    "11.2.21 Packet System Information Type 3 bis: CCN Support Description struct",
+    "11.2.21 Packet System Information Type 3 bis: COMPACT NCP2 Repeat struct",
+    "11.2.21 Packet System Information Type 3 bis: COMPACT Neighbour Cell params 2 struct",
+    "11.2.21 Packet System Information Type 3 bis: Iu Mode Only Cell Selection struct",
+    "11.2.21 Packet System Information Type 3 bis: NCP2 Repeat struct",
+    "11.2.21 Packet System Information Type 3 bis: Neighbour Cell params 2 struct",
+    "11.2.21 Packet System Information Type 3 bis: Neighbour parameter set struct",
+    "11.2.21b Packet System Information Type 3 quater: Repeated UTRAN FDD Neighbour Cells struct",
+    "11.2.21b Packet System Information Type 3 quater: Repeated UTRAN TDD Neighbour Cells struct",
+    "11.2.23 Packet System Information Type 5: PSI5 message content",
+    "11.2.23a Packet System Information Type 6: NonGSM Message struct",
+    "11.2.23a Packet System Information Type 6: PSI6 message content",
+    "11.2.24 Packet System Information Type 8: DYNAMIC ARFCN MAPPING",
+    "11.2.25b Packet System Information 15: UTRAN Frequency List Description struct",
+    "11.2.28a Packet DBPSCH Uplink Ack/Nack: Packet DBPSCH Uplink Ack/Nack message content",
+    "11.2.29 Packet Uplink Assignment: DLMC UL Carrier Info struct",
+    "11.2.29 Packet Uplink Assignment: RLC Entity Struct",
+    "11.2.29a Multiple TBF Uplink Assignment: Multiple TBF Uplink Assignment message content",
+    "11.2.29a Multiple TBF Uplink Assignment: Uplink TBF Assignment 2 struct",
+    "11.2.29a Multiple TBF Uplink Assignment: Uplink TBF Assignment struct",
+    "11.2.31 Packet Timeslot Reconfigure: DLMC UL Carrier Info struct",
+    "11.2.31 Packet Timeslot Reconfigure: Packet Timeslot Reconfigure message content",
+    "11.2.31a Multiple TBF Timeslot Reconfigure: Multiple TBF Timeslot Reconfigure message content",
+    "11.2.31a Multiple TBF Timeslot Reconfigure: Uplink TBF Assignment 2 struct",
+    "11.2.31a Multiple TBF Timeslot Reconfigure: Uplink TBF Assignment struct",
+    "11.2.37 Packet CS Release Indication: Packet CS Release message content",
+    "11.2.37 Packet CS Release Indication: RLC Entity struct",
+    "11.2.37 Packet CS Release Indication: Uplink TBF Assignment struct",
+    "11.2.39 MBMS Assignment (Non-distribution): MBMS Assignment Non-distribution message content",
+    "11.2.39 MBMS Assignment (Non-distribution): MBMS bearer description struct",
+    "11.2.3a Packet Cell Change Notification: Packet Cell Change Notification message content",
+    "11.2.4 Packet Cell Change Order: CCN Support Description struct",
+    "11.2.4 Packet Cell Change Order: Repeated UTRAN FDD Neighbour Cells struct",
+    "11.2.4 Packet Cell Change Order: Repeated UTRAN TDD Neighbour Cells struct",
+    "11.2.40 MBMS Neighbouring Cell Information: MBMS p-t-m Frequency Parameters struct",
+    "11.2.42 Packet MBMS Announcement: PACKET MBMS ANNOUNCEMENT message content",
+    "11.2.43 PS Handover Command: PS Handover Command message content",
+    "11.2.51 EC Packet Downlink Ack/Nack: EC Packet Downlink Ack/Nack message content",
+    "11.2.57 EC Packet Uplink Ack/Nack: EC Packet Uplink Ack/Nack message content",
+    "11.2.58 EC Packet Uplink Assignment: Fixed Uplink Allocation struct",
+    "11.2.59 EC Packet Uplink Ack/Nack and Contention Resolution: EC Packet Uplink Ack/Nack and Contention Resolution message content",
+    "11.2.59 EC Packet Uplink Ack/Nack and Contention Resolution: PUANCR Fixed Uplink Allocation struct",
+    "11.2.60 EC Packet Downlink Ack/Nack Higher CC: EC Packet Downlink Ack/Nack message content",
+    "11.2.6a EGPRS Packet Downlink Ack/Nack: EGPRS Packet Downlink Ack/Nack message content",
+    "11.2.6a EGPRS Packet Downlink Ack/Nack: EPD A/N Extension Info",
+    "11.2.6b Packet DBPSCH Downlink Ack/Nack: Packet DBPSCH Downlink Ack/Nack message",
+    "11.2.6e EGPRS Packet Downlink Ack/Nack Type 2: EGPRS Packet Downlink Ack/Nack Type 2 message content",
+    "11.2.6e EGPRS Packet Downlink Ack/Nack Type 2: EPD A/N Type 2 Extension Info",
+    "11.2.6f EGPRS Packet Downlink Ack/Nack Type 3: EGPRS Packet Downlink Ack/Nack Type 3 message content",
+    "11.2.9b Packet Measurement Order: 3G Neighbour Cell Description struct",
+    "11.2.9b Packet Measurement Order: CCN Support Description struct",
+    "11.2.9b Packet Measurement Order: Repeated UTRAN FDD Neighbour Cells struct",
+    "11.2.9b Packet Measurement Order: Repeated UTRAN TDD Neighbour Cells struct",
+    "11.2.9b Packet Measurement Order: UTRAN FDD Description struct",
+    "11.2.9e Packet Neighbour Cell Data: Packet Neighbour Cell Data message content",
+    "12.24 GPRS Cell Options: Extension Information",
+    "12.28 LSA Parameters: LSA Parameters IE",
+    "12.3.3 EGPRS Ack/Nack Description DLMC: EGPRS Ack/Nack Description struct",
+    "12.42 PS Handover Radio Resources: CCN Support Description struct",
+    "12.42 PS Handover Radio Resources: Uplink TBF Assignment struct",
+    "12.42a PS Handover Radio Resources 2: CCN Support Description struct",
+    "12.42a PS Handover Radio Resources 2: Extension Information",
+    "12.42b PS Handover Radio Resources 3: CCN Support Description struct",
+    "12.42b PS Handover Radio Resources 3: DLMC UL Carrier Info struct",
+    "12.42b PS Handover Radio Resources 3: PS Handover Radio Resources 3 IE",
+    "12.46 DTM Handover PS Radio Resources: DTM Handover PS Radio Resources IE",
+    "12.46 DTM Handover PS Radio Resources: Uplink TBF Assignment struct",
+    "12.48 DTM Handover PS Radio Resources 2: Extension Information",
+    "12.48a.3 Single Uplink Assignment 2: Single Uplink Assignment 2 IE",
+    "12.48a.5 Multiple Downlink Assignment 2: Multiple Downlink Assignment 2 IE",
+    "12.48a.6 Multiple Uplink Assignment 2: BTTI Uplink TBF Assignment struct",
+    "12.48a.6 Multiple Uplink Assignment 2: RTTI Uplink TBF Assignment struct",
+    "12.52 3G Priority Parameters: 3G Priority Parameters IE",
+    "12.64 DTM Handover PS Radio Resources 3: Extension Information",
+    "12.66 DLMC Channel Quality Report: DLMC Channel Quality Report IE",
+    "12.75 EC Channel Quality Report: EC Channel Quality Report IE",
+    "G.1 Application of error labels: Packet XXX message content",
+    "G.1 Application of error labels: Structure 1 struct",
+    "G.2 Application of the 'Message escape' error label: Packet YYY message content",
+    "G.3 Application of truncated concatenation including 'padding bits': Packet TTT message content",
+    "G.3 Application of truncated concatenation including 'padding bits': Packet ZZZ message content",
+    "G.5 Message extension using the Extension Bits IE: Packet VVV message content"
+   ]
+  },
+  "24008": {
+   "blocks": 5,
+   "definitions": 26,
+   "read": 25,
+   "prose_after": 2,
+   "refused": 1,
+   "errata": 1,
+   "reasons": {
+    "text after the description: '...'": 1
+   },
+   "refused_definitions": [
+    "10.5.5.11 Receive N-PDU Numbers list: nsapi"
+   ]
+  }
+ },
+ "supplement": [
+  "Absolute Frame Number Encoding",
+  "EGPRS Level IE",
+  "EGPRS Modulation and Coding Scheme IE",
+  "EGPRS Window Size IE",
+  "MBMS Assignment (Distribution) message content",
+  "MBMS Assignment (Non-distribution) message content",
+  "MBMS Sessions List IE",
+  "Relative Frame Number Encoding",
+  "TLLI / G-RNTI",
+  "TLLI / G-RNTI IE",
+  "TLLI IE",
+  "TMGI struct"
+ ],
+ "dispatchers": {
+  "Uplink RLC/MAC control message": {
+   "messages": 20,
+   "resolved": 14,
+   "table": {
+    "Packet Cell Change Failure message content": "resolved",
+    "Packet Control Acknowledgement message content": "resolved",
+    "Packet Downlink Ack/Nack message content": "resolved",
+    "Packet Uplink Dummy Control Block message content": "resolved",
+    "Packet Measurement Report message content": "resolved",
+    "Packet Enhanced Measurement Report message content": "resolved",
+    "Packet Resource Request message content": "resolved",
+    "Packet Mobile TBF Status message content": "resolved",
+    "Packet PSI Status message content": "resolved",
+    "EGPRS Packet Downlink Ack/Nack message content": {
+     "EGPRS Packet Downlink Ack/Nack message content": "no definition"
+    },
+    "EGPRS Packet Downlink Ack/Nack Type 2 message content": {
+     "EGPRS Packet Downlink Ack/Nack Type 2 message content": "no definition"
+    },
+    "EGPRS Packet Downlink Ack/Nack Type 3 message content": {
+     "EGPRS Packet Downlink Ack/Nack Type 3 message content": "no definition"
+    },
+    "Packet Pause message content": "resolved",
+    "Additional MS Radio Access Capabilities message content": "resolved",
+    "Packet Cell Change Notification message content": {
+     "Packet Cell Change Notification message content": "no definition"
+    },
+    "Packet SI Status message content": {
+     "SI Message List struct": "no definition"
+    },
+    "Packet CS Request message content": "resolved",
+    "MBMS Service Request message content": "resolved",
+    "MBMS Downlink Ack/Nack message content": "resolved",
+    "EGPRS Packet Downlink Ack/Nack DLMC message content": {
+     "Channel Request Description": "no definition",
+     "DLMC Channel Quality Report": "no definition",
+     "EGPRS Ack/Nack Description DLMC": "no definition"
+    }
+   }
+  },
+  "Downlink RLC/MAC control message": {
+   "messages": 48,
+   "resolved": 24,
+   "table": {
+    "Packet Access Reject message content": "resolved",
+    "Packet Cell Change Order message content": {
+     "CCN Support Description struct": "no definition",
+     "LSA Parameters IE": "no definition",
+     "Repeated UTRAN FDD Neighbour Cells struct": "no definition",
+     "Repeated UTRAN TDD Neighbour Cells struct": "no definition"
+    },
+    "Packet Downlink Assignment message content": "resolved",
+    "Packet Measurement Order message content": {
+     "3G Neighbour Cell Description struct": "< 3G Neighbour Cell Description struct > has 2 different descriptions and none in this scope",
+     "3G Priority Parameters IE": "no definition",
+     "CCN Support Description struct": "no definition",
+     "LSA Parameters IE": "no definition",
+     "Measurement Control Parameters Description IE": "no definition"
+    },
+    "Packet Paging Request message content": "resolved",
+    "Packet PDCH Release message content": "resolved",
+    "Packet Polling Request message content": "resolved",
+    "Packet Power Control/Timing Advance message content": "resolved",
+    "Packet PRACH Parameters message content": "resolved",
+    "Packet Queueing Notification message content": "resolved",
+    "Packet Timeslot Reconfigure message content": {
+     "Packet Timeslot Reconfigure message content": "no definition"
+    },
+    "Packet TBF Release message content": "resolved",
+    "Packet Uplink Ack/Nack message content": "resolved",
+    "Packet Uplink Assignment message content": {
+     "DLMC UL Carrier Info struct": "no definition",
+     "RLC Entity Struct": "< RLC Entity Struct > has 2 different descriptions and none in this scope"
+    },
+    "Packet Cell Change Continue message content": "resolved",
+    "Packet Neighbour Cell Data message content": {
+     "Packet Neighbour Cell Data message content": "no definition"
+    },
+    "Packet Serving Cell Data message content": "resolved",
+    "Packet DBPSCH Assignment message content": "resolved",
+    "Multiple TBF Downlink Assignment message content": "resolved",
+    "Multiple TBF Uplink Assignment message content": {
+     "Multiple TBF Uplink Assignment message content": "no definition"
+    },
+    "Multiple TBF Timeslot Reconfigure message content": {
+     "Multiple TBF Timeslot Reconfigure message content": "no definition"
+    },
+    "MBMS MS_ID Assignment message content": "resolved",
+    "MBMS Assignment (Non-distribution) message content": {
+     "MBMS Assignment Non-distribution message content": "no definition"
+    },
+    "PS Handover Command message content": {
+     "PS Handover Command message content": "no definition"
+    },
+    "Packet Physical Information message content": "resolved",
+    "DTM Handover Command message content": {
+     "BTTI Uplink TBF Assignment struct": "no definition",
+     "DTM Handover CS Radio Resources IE": "no definition",
+     "DTM Handover PS Radio Resources IE": "no definition",
+     "Multiple Downlink Assignment 2 IE": "no definition",
+     "RTTI Uplink TBF Assignment struct": "no definition",
+     "Single Uplink Assignment 2 IE": "no definition"
+    },
+    "Packet Downlink Dummy Control Block message content": "resolved",
+    "PSI1 message content": "resolved",
+    "PSI2 message content": "resolved",
+    "PSI3 message content": {
+     "CCN Support Description struct": "no definition",
+     "LSA Parameters IE": "no definition"
+    },
+    "PSI3 bis message content": {
+     "CCN Support Description struct": "no definition",
+     "COMPACT Neighbour Cell params 2 struct": "no definition",
+     "LSA Parameters IE": "no definition",
+     "Neighbour Cell params 2 struct": "no definition"
+    },
+    "PSI5 message content": {
+     "PSI5 message content": "no definition"
+    },
+    "PSI6 message content": {
+     "PSI6 message content": "no definition"
+    },
+    "PSI7 message content": {
+     "PSI7 message content": "no definition"
+    },
+    "PSI8 message content": {
+     "DYNAMIC ARFCN MAPPING": "no definition"
+    },
+    "PSI13 message content": "resolved",
+    "PSI14 message content": {
+     "GPRS Power Control Parameters struct": "no definition"
+    },
+    "PSI3 ter message content": "resolved",
+    "PSI3 quater message content": {
+     "3G Neighbour Cells Description struct": "no definition"
+    },
+    "PSI15 message content": {
+     "UTRAN Frequency List Description struct": "no definition"
+    },
+    "PSI16 message content": {
+     "CN Domain Identity IE": "no definition",
+     "CN Domain Specific DRX Cycle Length Coefficient IE": "no definition"
+    },
+    "Packet Serving Cell SI message content": {
+     "Packet Serving Cell SI message content": "no definition"
+    },
+    "Packet CS Command message content": "resolved",
+    "Packet CS Release Indication message content": {
+     "Packet CS Release Indication message content": "no definition"
+    },
+    "MBMS Assignment (Distribution) message content": "resolved",
+    "MBMS Neighbouring Cell Information message content": {
+     "MBMS p-t-m Frequency Parameters struct": "no definition"
+    },
+    "Packet MBMS Announcement message content": {
+     "Packet MBMS Announcement message content": "no definition"
+    },
+    "Packet Application Information message content": "resolved"
+   }
+  }
+ }
+}

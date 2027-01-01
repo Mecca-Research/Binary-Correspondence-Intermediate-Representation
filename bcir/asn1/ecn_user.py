@@ -1221,6 +1221,9 @@ class BitWriter:
 
     def __init__(self) -> None:
         self._bits: list[int] = []
+        #: IF-7: fields a BCIR extension's post-encoding procedure fills (`ecn_bcir`), in the
+        #: order the structure reached them, each set once the whole encoding exists.
+        self._deferred: list = []
         #: Reserved auxiliary fields: name -> (bit offset, width, IntForm).
         self._slots: dict[str, tuple[int, int, "IntForm"]] = {}
         #: Which reserved fields have been given a value. A slot written twice is a fault
@@ -1338,6 +1341,14 @@ class BitWriter:
         for index, shift in enumerate(range(width - 1, -1, -1)):
             self._bits[at + index] = (encoded >> shift) & 1
         self._patched.add(name)
+
+    def defer(self, name: str, spec) -> None:
+        """A reserved field a post-encoding procedure sets once the encoding is complete."""
+        self._deferred.append((name, spec))
+
+    def run_deferred(self) -> None:
+        for name, spec in self._deferred:
+            spec.finish(name, self)
 
     def mark_start(self, name: str) -> None:
         """Record where a named field's encoding space begins, for §22.3.3.1's count."""
@@ -2341,6 +2352,12 @@ class ConcatenationSpec:
             if isinstance(spec, AuxIntSpec):
                 spec.reserve(name, out)
                 continue
+            # A field a BCIR extension's post-encoding procedure fills (`ecn_bcir`, outside
+            # X.692 and reached only when enabled): reserved here, set when the encoding is.
+            if getattr(spec, "post_encoding", False):
+                spec.reserve(name, out)
+                out.defer(name, spec)
+                continue
             if name in self.padding:
                 out.mark_start(name)
                 spec.write(None, out)
@@ -3228,6 +3245,9 @@ def encode_with_user(objects, cls, value, *, outer: OuterSpec | None = None) -> 
             f"has to be the last encoding in it; {out.bit_length - claim[0]} further bits "
             f"follow"
         )
+    # A post-encoding procedure (a BCIR extension's checksum) covers the encoding as written:
+    # it runs now, after every field and before #OUTER's padding, and sets its own field.
+    out.run_deferred()
     # Every auxiliary field is a determinant, and a determinant nobody wrote is not zero — it
     # is a length, an offset or an unused-bit count that no clause ever produced. Checked
     # before `#OUTER` runs, since a reversal there would relocate the reserved bits.
