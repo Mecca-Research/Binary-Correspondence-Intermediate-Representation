@@ -23,6 +23,7 @@ from bcir.asn1.schema import BoundReached, Contained
 from bcir.asn1.tlv import Asn1Error
 from bcir.asn1.values import value_shown
 from bcir.frontends.asn1 import compile_module
+from bcir.toolchain import build_units
 
 RUNTIME = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "..", "runtime", "c"))
 WARNINGS = ("-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Werror")
@@ -191,8 +192,7 @@ def octets_of(bits: str) -> bytes:
 
 def _compiled(compiler: str, flags: Iterable[str], *given: str) -> None:
     command = [compiler, "-std=c11", _POSIX, *WARNINGS, *flags, f"-I{RUNTIME}", *given]
-    done = subprocess.run(command, capture_output=True, text=True)
-    assert done.returncode == 0, done.stderr[:4000]
+    build_units(command, "the build of X.692's tables or their runtime", timeout=900)
 
 
 @functools.cache

@@ -4533,7 +4533,6 @@ static void read_element(machine *m, frame *f) {
   spot *here = &f->spot;
   const way *w;
   if (f->stage != 0u) {
-    m->result.mark = 0; /* not that of what stood within what is in its place */
     r->here->value = scalar_of(&m->result);
     r->here->done = 1;
     m->begun = r->here->start;
@@ -4762,7 +4761,6 @@ static void undo(machine *m, frame *f) {
   if (f->kind == R_ELEMENT && f->stage) r->here = f->here;
   if (f->kind == W_ELEMENT && f->catches && complained(m)) { /* it takes no bits as yet */
     m->pos = f->pos;
-    write_element(m, f);
     return;
   }
   if (f->kind == R_PRESENT) is_none(m, f);

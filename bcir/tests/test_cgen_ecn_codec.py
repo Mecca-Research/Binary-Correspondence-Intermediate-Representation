@@ -61,7 +61,7 @@ from bcir.tests.ecn_codec_rail import (
     told,
 )
 from bcir.tests.test_gen_c import _ASAN, _SANITIZE
-from bcir.toolchain import host_c_compiler
+from bcir.toolchain import build_units, host_c_compiler
 
 #: None in the quick tier, which hides the host's compilers, and where the package stands without the runtime.
 _CC = host_c_compiler() if os.path.exists(os.path.join(RUNTIME, "bcir_ecn_codec.c")) else None
@@ -753,8 +753,7 @@ def _harness(compiler: str, flags: tuple[str, ...]) -> list[str]:
         program = os.path.join(place, "test_ecn_codec")
         command = [compiler, "-std=c11", *WARNINGS, *flags, f"-I{RUNTIME}", "-o", program]
         command += [os.path.join(RUNTIME, one) for one in sources]
-        done = subprocess.run(command, capture_output=True, text=True)
-        assert done.returncode == 0, done.stderr[:4000]
+        build_units(command, "the build of the harness of X.692's tables", timeout=900)
         said = []
         for arguments in ([], ["--answers"]):
             done = subprocess.run(
