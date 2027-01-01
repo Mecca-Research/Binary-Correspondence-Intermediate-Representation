@@ -4,10 +4,25 @@
 [Wikipedia](BCIR_WIKIPEDIA_ROADMAP.md) · [Coding](BCIR_CODING_ROADMAP.md) ·
 [SLM laboratory](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)
 
-**Proposed first experiment after portable optimization and before kernel
-fusion.** Freeze the scalar implementation, the portable optimized path,
+**First experiment after portable optimization and before kernel fusion.** Freeze the scalar implementation, the portable optimized path,
 all 24 current profiles, input hashes, model state and question set. Keep
 the evaluation independent of the later host-specific kernel choice.
+
+## Frozen baseline
+
+The [Modular AI experiment](https://github.com/Mecca-Research/Modular-AI/tree/main/BCIR%20Model%20Training/Unicode%20Language%20Processing/bcir-language-only)
+owns lesson text, split commitments, predictions, fitted checkpoints and the
+replay instructions. The sealed evaluation package stays outside the training
+repositories. BCIR contains the [scoring rules](../database/tools/slm/language_eval.py)
+and the [optional Torch reader](../database/tools/slm/lesson_reader.py).
+Running BCIR alone downloads neither data nor weights.
+
+Use the script panel on each of the 24 cumulative generations. Score the
+language panels separately in English, Hindi and Korean. These controlled
+exercises cover parts of courses 1 through 4. They do not certify a full
+course, independently reviewed proficiency or a human grade level. Require
+independent language review and new source families before broader claims.
+Do not pool seeds, aliases of a generation or ablations as new examples.
 
 ## What can we attribute to Unicode?
 
