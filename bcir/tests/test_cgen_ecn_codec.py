@@ -965,43 +965,45 @@ def _of_fixtures() -> tuple[list[_Pair], list[Question]]:
 _P, _C = "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED", "Dock #ENCODINGS ::= PER-CANONICAL-UNALIGNED"
 _COUNTED = (
     # one operation without parts: nothing lasts but the value that is told, and an octet of a string for each octet
-    (_P, "Load ::= BOOLEAN", (2040, 0, 0, 128, 1, 0, 128, 176, 3)),
+    (_P, "Load ::= BOOLEAN", (2040, 0, 0, 128, 1, 0, 128, 0, 3)),
     # a structure: four values and a record last, and two components are at work with 82 octets more
-    (_P, "Load ::= SEQUENCE { a BOOLEAN, b INTEGER (0..255) OPTIONAL }", (4242, 0, 0, 352, 1, 0, 448, 176, 3)),
-    # a list: an element of 8 bits takes a value, which is 4 octets for each bit
-    (_P, "Load ::= SEQUENCE OF INTEGER (0..255)", (4096, 0, 0, 288, 33, 0, 384, 176, 3)),
+    (_P, "Load ::= SEQUENCE { a BOOLEAN, b INTEGER (0..255) OPTIONAL }", (4242, 0, 0, 352, 1, 0, 448, 0, 3)),
+    # a list: an element of 8 bits takes a value, which is 4 octets for each bit; an encoder keeps nothing of it
+    (_P, "Load ::= SEQUENCE OF INTEGER (0..255)", (4096, 0, 0, 288, 33, 0, 384, 0, 3)),
     # elements without bits: a value for each bit that another one has, and for each that has none
-    (_P, "Load ::= SEQUENCE OF NULL", (4096, 0, 0, 288, 257, 32, 384, 176, 3)),
+    (_P, "Load ::= SEQUENCE OF NULL", (4096, 0, 0, 288, 257, 32, 384, 0, 3)),
     # a structure within itself by a bit: each time around is a bit, and takes what the structure takes
-    (_P, "Load ::= SEQUENCE { n Load OPTIONAL }", (5114, 1937, 1, 512, 1793, 0, 704, 464, 3)),
+    (_P, "Load ::= SEQUENCE { n Load OPTIONAL }", (5114, 1937, 1, 512, 1793, 0, 704, 96, 3)),
     # and without one: as deep as it may be for any message, 66 times for a bit, and counted where it is empty
-    (_P, "Load ::= SEQUENCE { a Load }", (5114, 1937, 0, 512, 118273, 224, 704, 464, 3)),
+    (_P, "Load ::= SEQUENCE { a Load }", (5114, 1937, 0, 512, 118273, 224, 704, 96, 3)),
     # two structures, each within the other: twice around for a level, by the bit of the one that has one
-    (_P, "Load ::= SEQUENCE { a Two } Two ::= SEQUENCE { b Load OPTIONAL }", (5114, 3874, 1, 512, 120065, 224, 704, 464, 3)),
+    (_P, "Load ::= SEQUENCE { a Two } Two ::= SEQUENCE { b Load OPTIONAL }", (5114, 3874, 1, 512, 120065, 224, 704, 96, 3)),
     # alternatives: the one that takes most, and not all of them
     (_P, "Load ::= CHOICE { a SEQUENCE { x BOOLEAN }, b SEQUENCE { y BOOLEAN, z BOOLEAN } }",
-     (6444, 0, 0, 576, 1, 0, 768, 176, 3)),
-    # characters of one bit: four octets each, so 32 for an octet of the message; and of no bit, four for each
-    (_P, 'Load ::= IA5String (FROM ("ab"))', (2040, 0, 0, 128, 32, 0, 128, 176, 34)),
-    (_P, 'Load ::= IA5String (FROM ("a"))', (2040, 0, 0, 128, 32, 4, 128, 176, 34)),
+     (6444, 0, 0, 576, 1, 0, 768, 0, 3)),
+    # a string: eight octets for where its own end; characters of one bit take four octets each, which is 32 for an
+    # octet of the message; and those of no bit four for each
+    (_P, 'Load ::= IA5String (FROM ("ab"))', (2048, 0, 0, 136, 32, 0, 136, 0, 34)),
+    (_P, 'Load ::= IA5String (FROM ("a"))', (2048, 0, 0, 136, 32, 4, 136, 0, 34)),
     # what contains an encoding: a run more at work, what is kept of the element, its octets as a string and as what
     # they contain, and the encoding that an encoder keeps
-    (_P, "Load ::= OCTET STRING (CONTAINING BOOLEAN)", (5080, 0, 0, 288, 2, 0, 568, 176, 5)),
-    # a set in order is the same: each element is an encoding that is kept
-    (_C, "Load ::= SET OF BOOLEAN", (5080, 0, 0, 288, 257, 0, 568, 176, 4)),
+    (_P, "Load ::= OCTET STRING (CONTAINING BOOLEAN)", (5088, 0, 0, 296, 2, 0, 576, 0, 5)),
+    # a set in order is the same, and a record for each element that an encoder has by itself
+    (_C, "Load ::= SET OF BOOLEAN", (5080, 0, 0, 288, 257, 0, 568, 96, 4)),
     # elements of a bit or more: an alternative by its number, a list by its length, a structure by what is always there
-    (_P, "Load ::= SEQUENCE OF CHOICE { a BOOLEAN, b NULL }", (6138, 0, 0, 288, 2049, 0, 384, 496, 3)),
-    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (0..3)) OF BOOLEAN", (5992, 0, 0, 288, 769, 0, 384, 432, 3)),
-    (_P, "Load ::= SEQUENCE OF SEQUENCE { a BOOLEAN, b INTEGER (0..3) OPTIONAL }", (6138, 0, 0, 288, 1025, 0, 384, 496, 3)),
+    (_P, "Load ::= SEQUENCE OF CHOICE { a BOOLEAN, b NULL }", (6138, 0, 0, 288, 2049, 0, 384, 96, 3)),
+    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (0..3)) OF BOOLEAN", (5992, 0, 0, 288, 769, 0, 384, 96, 3)),
+    (_P, "Load ::= SEQUENCE OF SEQUENCE { a BOOLEAN, b INTEGER (0..3) OPTIONAL }", (6138, 0, 0, 288, 1025, 0, 384, 96, 3)),
     # a list of two has no bits of its own, and is never empty
-    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (2)) OF BOOLEAN", (5992, 0, 0, 288, 1793, 0, 384, 432, 3)),
+    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (2)) OF BOOLEAN", (5992, 0, 0, 288, 1793, 0, 384, 96, 3)),
     # a set in order within itself: its encodings are kept as deep as it goes, 66 times and once
-    (_C, "Load ::= SET OF Load", (6776, 2880, 8, 288, 193, 0, 568, 616, 70)),
-    # a field that tells a size: a structure that is asked for, with a slot; what the field is told; two elements kept
+    (_C, "Load ::= SET OF Load", (6776, 2880, 8, 288, 193, 0, 568, 376, 70)),
+    # a field that tells a size: a structure that is asked for, with a slot; what the field is told; two elements
+    # kept; and a value for each that an encoder may read back
     (after("#INT", f"ENCODING {{ ENCODING-SPACE {own_rows._VARIES} USING r ENCODING positive-int }}", "#INT (0..15)"), "",
-     (4586, 0, 0, 864, 1, 0, 1776, 176, 3)),
+     (4586, 0, 0, 864, 1, 0, 1776, 32, 3)),
     # values for others: eight values and the characters of a list of transforms, at work and kept
-    (own_rows.STEPS[0].text, own_rows.STEPS[0].types, (5192, 0, 0, 800, 1, 0, 896, 208, 3)),
+    (own_rows.STEPS[0].text, own_rows.STEPS[0].types, (5192, 0, 0, 800, 1, 0, 896, 96, 3)),
 )  # fmt: skip
 
 
@@ -1107,6 +1109,54 @@ def test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_mes
     got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
     assert [one.status for one in got] == ["OK", "BOUND"], [one[:2] for one in got]
     assert got[0].told > (1 << 20) * 32, got[0].told
+
+
+#: Elements that take few bits, and values of them: a list of many is where each octet that an element takes counts.
+_SMALL = (
+    ("BOOLEAN", True),
+    ("INTEGER (0..1)", 1),
+    ("NULL", NULL),
+    ("BIT STRING (SIZE (1))", own_rows.bits("1")),
+    ("BIT STRING (SIZE (7..8))", own_rows.bits("1010101")),
+    ("OCTET STRING (SIZE (1))", b"x"),
+    ("IA5String (SIZE (1))", "a"),
+    ('IA5String (FROM ("ab")) (SIZE (1))', "b"),
+    ('IA5String (FROM ("a")) (SIZE (0..3))', "aaa"),
+    ("UTF8String", "a"),
+    ("SEQUENCE { x BOOLEAN }", {"x": True}),
+    (
+        "SEQUENCE { s BIT STRING (SIZE (1)), t IA5String (SIZE (1)) OPTIONAL }",
+        {"s": own_rows.bits("0")},
+    ),
+    ("CHOICE { a NULL, b BOOLEAN, c BIT STRING (SIZE (1)) }", ("c", own_rows.bits("1"))),
+    ("SEQUENCE (SIZE (2)) OF BOOLEAN", [True, False]),
+    ("SEQUENCE OF BIT STRING (SIZE (1))", [own_rows.bits("1")]),
+    ("OCTET STRING (CONTAINING BOOLEAN)", Contained(True)),
+)
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_elements():
+    """Thousands of elements of a bit or a few, as a list by each variant and as a set in order: what each element takes
+    is counted to the octet, so that no number of them is too many."""
+    if _CC is None:
+        return
+    pairs, questions = [], []
+    many = 12000 if _THOROUGH else 6000
+    for by, list_of in (
+        (_PER, "SEQUENCE"),
+        ("PER-BASIC-ALIGNED", "SEQUENCE"),
+        ("PER-CANONICAL-ALIGNED", "SET"),
+    ):
+        for kind, value in _SMALL:
+            types = f"Load ::= {list_of} OF {kind}"
+            pair = _Pair(f"{by}: {types}", specification(f"Dock #ENCODINGS ::= {by}", types))
+            data = pair.oracle.encode([value] * many)
+            bits = "".join(f"{octet:08b}" for octet in data)
+            questions.append(Question(len(pairs), "e", [value] * many, capacity=len(data)))
+            questions.append(Question(len(pairs), "d", bits))
+            pairs.append(pair)
+    counts = _hold(pairs, _told(questions), _CC, ("-O1",))
+    assert counts == {("e", "OK"): len(pairs), ("d", "OK"): len(pairs)}, counts
 
 
 def _least(rail: Rail, questions: list[Question], full: list[Answer]) -> list[int]:

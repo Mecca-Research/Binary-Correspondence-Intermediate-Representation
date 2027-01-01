@@ -672,7 +672,15 @@ class _Needs:
         turns = self._often(lambda op: getattr(op, "reversal", "")) + bool(whole.outer.reversal)
         strings = self._often(lambda op: isinstance(op, Containing))
         contents = strings + self._often(_in_order)
-        every = max((read[id(one)] + write[id(one)] for one in units.values()), default=0)
+        #: What an encoder has for each value: what it keeps of an element; what it reads back of one, where
+        #: something is in the plan that PER alone does not say; a value for each field that a list stands for; where
+        #: each element of a list begins, for a pattern that ends it; and of a set in order each element by itself.
+        every = max((write[id(one)] for one in units.values()), default=0)
+        if any(not isinstance(op, _OF_PER) for op in self.ops):
+            every += max((read[id(one)] for one in units.values()), default=0) + cell
+        every += _VALUE * any(isinstance(op, Mapping) for op in self.ops)
+        every += 2 * _POINTER * any(_is_list(op) and not isinstance(op, PerList) for op in self.ops)
+        every += _RECORD * any(_in_order(op) for op in self.ops)
         self.deep = at_work[id(first)] + run + max(read.values())
         self.again = max((at_work[id(one)] for one in again), default=0) * max(plan.within.values())
         self.lap = self._lap(again, least)
@@ -682,7 +690,7 @@ class _Needs:
             [read[id(one)] + cell for one in none if self._may_be_empty(one)] + [empty]
         )
         self.write = write[id(first)] + self.read + standing
-        self.write_each = every + cell + _VALUE + 2 * _POINTER + _RECORD
+        self.write_each = every
         self.write_octet = contents + turns + data * (1 + strings) + 2
 
     def _often(self, which) -> int:
@@ -793,9 +801,9 @@ class _Needs:
     @staticmethod
     def _least(op: Op) -> int:
         """No more bits than an operation takes besides what it leads to."""
-        if isinstance(op, PerLeaf):
+        if isinstance(op, PerLeaf):  # the ALIGNED variant has no fewer, wherever its zeros stand
             try:
-                return layout(op.kind, "aper" if _aligned(op) else "uper").min_bits
+                return layout(op.kind, "uper").min_bits
             except Asn1Error:
                 return 0
         if isinstance(op, PerParts):
@@ -848,8 +856,8 @@ class _Needs:
             return kept if isinstance(op, PerLeaf) else run + _RECORD + kept
         if isinstance(
             op, PerLeaf
-        ):  # its value is the element's, and the octets of a string are counted by themselves
-            return 0
+        ):  # its value is the element's, and a string's octets end on an eighth one
+            return 8 if _type_form(op) in ("BITS", "OCTETS", "TEXT") else 0
         out = run + (self._members(op) + 2) * _VALUE + _RECORD
         return out + (_SPELLED if isinstance(op, Mapping) else 0)
 
@@ -896,6 +904,9 @@ class _Needs:
 
 #: The operations that have no parts, and so no frame but that of their element, or of one that is tried.
 _LEAVES = (PerLeaf, Number, Blank, Truth, Checksum)
+#: The operations of a set of PER. An encoder that has no others never reads back what it wrote: no handle, no
+#: checksum and no end of a container is in its way.
+_OF_PER = (PerLeaf, PerParts, PerChoice, PerList, Containing)
 
 
 class _NotTold(Exception):
