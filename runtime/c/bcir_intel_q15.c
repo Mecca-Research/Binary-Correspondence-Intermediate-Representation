@@ -9,6 +9,16 @@
 #define X86_VARIANTS 1
 #include <cpuid.h>
 #include <immintrin.h>
+/* Only apply an explicitly calibrated build variant to the two 256-bit
+ * distance loops. The original compiler choice remains the default. */
+#ifdef BCIR_Q15_UNROLL
+#define BCIR_Q15_PRAGMA(x) _Pragma(#x)
+#ifdef __clang__
+#define BCIR_Q15_LOOP(x) BCIR_Q15_PRAGMA(clang loop unroll_count(x))
+#else
+#define BCIR_Q15_LOOP(x) BCIR_Q15_PRAGMA(GCC unroll x)
+#endif
+#endif
 #endif
 
 enum { D = 128, K = 3, BATCH = 8 };
@@ -37,6 +47,9 @@ __attribute__((target("avx2")))
 static inline __attribute__((always_inline)) uint64_t avx2(const unsigned char *x, const unsigned char *q) {
     __m256i acc = _mm256_setzero_si256();
     const __m256i mask = _mm256_set1_epi64x(0xffffffffLL);
+#ifdef BCIR_Q15_UNROLL
+    BCIR_Q15_LOOP(BCIR_Q15_UNROLL)
+#endif
     for (unsigned j = 0; j < 2*D; j += 16) {
         __m256i a = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(x+j)));
         __m256i b = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(q+j)));
@@ -53,6 +66,9 @@ static inline __attribute__((always_inline)) uint64_t avx2(const unsigned char *
 __attribute__((target("avx2,avx512f,avx512vl")))
 static inline __attribute__((always_inline)) uint64_t vl(const unsigned char *x, const unsigned char *q) {
     __m256i low = _mm256_setzero_si256(), high = low;
+#ifdef BCIR_Q15_UNROLL
+    BCIR_Q15_LOOP(BCIR_Q15_UNROLL)
+#endif
     for (unsigned j = 0; j < 2*D; j += 16) {
         __m256i a = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(x+j)));
         __m256i b = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(q+j)));
