@@ -48,8 +48,9 @@
 >   `runtime/c/bcir_ecn.c`) writes only. Its reader takes a text of the frame header that is not X.692's in four
 >   places, each of which the codec refuses; `BCIR-FrameHeader-before.ecn` lists them. Nothing but its own tests
 >   stands on that rail any more. It is not removed here: that is the owner's decision.
->   The C codec does not tell ahead how much scratch memory a specification needs: a caller learns that from the
->   answer `BCIR_ECN_SCRATCH` and calls again with more.
+>   The C codec tells ahead how much scratch memory is enough: the generator counts it into the tables, and
+>   `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` add it up for a message or a value of a size
+>   (2027-01-01).
 >
 > **Where each rule fits (2027-01-01).** [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)
 > places each encoding rule on the boundaries of BCIR's own system, by what a boundary requires and then by octets: ECN

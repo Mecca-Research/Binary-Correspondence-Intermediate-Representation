@@ -100,4 +100,8 @@ enum { ecn_fixture_ledger_first = 0, ecn_fixture_ledger_paid = 1, ecn_fixture_le
     ecn_fixture_ledger_tags = 3 };
 extern const bcir_ecn_codec ecn_fixture_ledger;
 
+enum { ecn_fixture_nest_within = 0, ecn_fixture_nest_nulls = 1, ecn_fixture_nest_ones = 2 };
+enum { ecn_fixture_nest_within_within = 0, ecn_fixture_nest_within_nulls = 1, ecn_fixture_nest_within_ones = 2 };
+extern const bcir_ecn_codec ecn_fixture_nest;
+
 #endif

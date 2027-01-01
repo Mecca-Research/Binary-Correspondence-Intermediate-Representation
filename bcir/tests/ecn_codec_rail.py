@@ -34,13 +34,23 @@ _POSIX = "-D_POSIX_C_SOURCE=200809L"
 #:     <codec> e|d|a|g <octets for the encoding> <octets of scratch memory> <a value, or octets in hex>
 #:
 #: `e` to encode a value, `d` to decode octets, `a` to encode again what was decoded from them, and `g` the same without
-#: what the decoder says that nobody has to give. Values are as `ecn_codec_text.h` has them. An answer is the status, the
-#: number of bits, the octets or the value, and where something is wrong and what, with tabs between them. All that the
-#: runtime is given has its own memory of just its size, so that a sanitizer sees a step beyond any of it.
+#: what the decoder says that nobody has to give. Values are as `ecn_codec_text.h` has them. `TOLD` octets of scratch
+#: memory ask for as many as the runtime tells ahead of each call. An answer is the status, the number of bits, the
+#: octets or the value, where something is wrong and what, and how much scratch memory was told for the last call, 0
+#: where that was not asked for, with tabs between them. All that the runtime is given has its own memory of just its size, so that a
+#: sanitizer sees a step beyond any of it.
 _DRIVER = r"""#include "ecn_codec_text.h"
 #include "t_codec.h"
 
 static const bcir_ecn_codec *const codecs[] = {CODECS};
+
+/* How many values a value is made of, itself among them. */
+static size_t values_of(const bcir_ecn_value *value) {
+  size_t parts = value->form == BCIR_ECN_CHOSEN ? 1u : value->form >= BCIR_ECN_LIST ? value->count : 0u, i, count = 1;
+  const bcir_ecn_value *at = parts ? value->of.first : NULL;
+  for (i = 0; i < parts && at != NULL; i++, at = at->next) count += values_of(at);
+  return count;
+}
 
 static void answer(const char *at) {
   bcir_ecn_why why = {"?", "?"};
@@ -51,15 +61,16 @@ static void answer(const char *at) {
   bcir_ecn_value given;
   ecn_text shown = {NULL, 0, 0}, less = {NULL, 0, 0};
   char way = *at;
-  size_t capacity, scratch;
+  size_t capacity, scratch, asked, told = 0;
   at += 2;
   capacity = ecn_read_size(&at);
-  scratch = ecn_read_size(&at);
+  scratch = asked = ecn_read_size(&at);
   if (way == 'e') {
     ecn_read_value(&at, &given);
     read = &given;
   } else {
     size_t size = strlen(at) / 2u;
+    if (asked == (size_t)-1) scratch = told = bcir_ecn_decode_scratch(codec, size);
     status = bcir_ecn_decode(codec, ecn_read_octets(&at, size), size, &read, &bits, ecn_room(scratch), scratch, &why);
   }
   if (way == 'g' && status == BCIR_ECN_OK) {
@@ -71,13 +82,14 @@ static void answer(const char *at) {
   if (way != 'd' && status == BCIR_ECN_OK) {
     uint8_t *out = ecn_room(capacity);
     memset(out, 0xA5, capacity);
+    if (asked == (size_t)-1) scratch = told = bcir_ecn_encode_scratch(codec, values_of(read), capacity);
     status = bcir_ecn_encode(codec, read, out, capacity, &bits, ecn_room(scratch), scratch, &why);
     if (status == BCIR_ECN_OK) ecn_put_octets(&shown, out, (size_t)((bits + 7u) / 8u));
   } else if (status == BCIR_ECN_OK) {
     ecn_show_value(&shown, read, ECN_MARKED);
   }
-  printf("%d\t%" PRIu64 "\t%s\t%s\t%s\n", (int)status, bits, shown.of ? shown.of : "", why.where ? why.where : "",
-         why.what ? why.what : "");
+  printf("%d\t%" PRIu64 "\t%s\t%s\t%s\t%zu\n", (int)status, bits, shown.of ? shown.of : "",
+         why.where ? why.where : "", why.what ? why.what : "", told);
   free(shown.of);
   free(less.of);
   ecn_clean();
@@ -98,6 +110,8 @@ int main(void) {
 """
 
 
+#: The octets of scratch memory that ask the program for as many as the runtime tells: the greatest number of them.
+TOLD = (1 << 64) - 1
 #: What the numbers of the header's forms and statuses are, `test_cgen_ecn_codec` holding them to it.
 FORMS = (
     "NOTHING",
@@ -120,6 +134,8 @@ class Answer(NamedTuple):
     body: str
     where: str
     what: str
+    #: How many octets of scratch memory the runtime told for the last call, where it was asked to.
+    told: int = 0
 
 
 class Question(NamedTuple):
@@ -283,7 +299,9 @@ class Rail:
             f"{lines[min(len(got), len(lines) - 1)][:400]} {done.stderr[:4000]}"
         )
         answers = [one.split("\t") for one in got]
-        return [Answer(STATUSES[int(one[0])], int(one[1]), *one[2:]) for one in answers]
+        return [
+            Answer(STATUSES[int(one[0])], int(one[1]), *one[2:5], int(one[5])) for one in answers
+        ]
 
 
 def specification(text: str, types: str = "", extensions=()) -> Specification:

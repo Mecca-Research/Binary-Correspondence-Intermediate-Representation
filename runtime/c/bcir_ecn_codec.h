@@ -7,9 +7,10 @@
  *
  * Freestanding: <stddef.h> and <stdint.h> only. Nothing is allocated, and nothing calls itself: what is at work stands
  * in the caller's scratch memory, what lasts at its lower end and what passes at its upper one, and the two ends never
- * cross (BCIR_ECN_SCRATCH). A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is
- * believed beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves
- * only as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
+ * cross (BCIR_ECN_SCRATCH). How much of it is enough, `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` tell
+ * ahead of a call. A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is believed
+ * beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves only
+ * as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
  * more than 2^24 bits (BCIR_ECN_BOUND for all three).
  *
  * Two boundaries are the runtime's own. Integers have 64 bits here, and those of the clauses have no end: a number
@@ -556,10 +557,27 @@ struct bcir_ecn_op {
   } of;
 };
 
+/* How much scratch memory a call takes at the most, in octets, as the generator works it out of the plan
+ * (`bcir_ecn_decode_scratch`, `bcir_ecn_encode_scratch`). What is at work at once is given back: `deep` is the most of
+ * it where no structure stands within itself, and `again` what each time adds that one does, which takes `lap` bits or
+ * more. The rest lasts until the call ends: something for any message or value, something for each octet, value or
+ * element without bits. */
+typedef struct bcir_ecn_needs {
+  uint64_t deep, again;
+  uint32_t lap;         /* 0 where a structure may stand within itself without a bit */
+  uint64_t read;        /* what a decoder keeps of any message, */
+  uint64_t read_each;   /* of each octet of it, */
+  uint64_t read_empty;  /* and of each element without bits: 0 where the tables have none that is counted so */
+  uint64_t write;       /* what an encoder keeps of any value, */
+  uint64_t write_each;  /* of each value in it, */
+  uint64_t write_octet; /* and of each octet of its encoding */
+} bcir_ecn_needs;
+
 typedef struct bcir_ecn_codec {
   const bcir_ecn_whole *whole;
   uint16_t keys;    /* the structures whose components something asks for */
   uint16_t withins; /* the constructors that may stand within themselves */
+  const bcir_ecn_needs *needs; /* NULL where the plan does not tell them */
 } bcir_ecn_codec;
 
 /* --- the two ways ------------------------------------------------------------------------------------------------- */
@@ -582,6 +600,32 @@ bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data
 
 /* The `i`th element or component of a value, NULL where there is none. */
 const bcir_ecn_value *bcir_ecn_part(const bcir_ecn_value *value, size_t i);
+
+/* --- how much scratch memory is enough ---------------------------------------------------------------------------- *
+ *
+ * Both answers are numbers of octets, worked out of the tables alone: the generator has counted what each operation of
+ * the plan takes, and these two add it up for a message or a value of a size. Neither looks at a message or a value,
+ * and neither needs memory. With scratch memory of the size that is told, at any address, `bcir_ecn_decode` never
+ * answers BCIR_ECN_SCRATCH, and `bcir_ecn_encode` only for a value that is longer than it was told for.
+ *
+ * 0 says that nothing is told: there is no codec, or its tables have no `needs`, which is so where a plan leads back
+ * into itself in a way that nothing counts. An amount that `size_t` cannot hold is SIZE_MAX, which no memory has.
+ *
+ * What is told is enough for every message or value of the size that is given, so it is more than most of them take:
+ * about two to four times for one whose size is fixed or bounded. Three things make it more than that. A structure
+ * that stands within itself is counted as deep as the bits of the message, or the values of the value, let it go, up
+ * to the 64 levels that every rail has. An element of a list counts by the fewest bits that it can have. And where the
+ * tables have elements that take no bits, a decoder is told what 2^20 of them take, which is how many a message may
+ * have (BCIR_ECN_BOUND beyond them): no smaller amount is enough for every message, whatever its size. */
+
+/* For `bcir_ecn_decode` of a message of `size` octets. */
+size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size);
+
+/* For `bcir_ecn_encode` of a value that is made of `values` values in all, itself and each element, alternative and
+ * component among them, a component whether it is there or not, into `capacity` octets. A value whose encoding is
+ * longer than that, or in which a string contains an encoding that is, may take more: the answer to it is
+ * BCIR_ECN_CAPACITY or BCIR_ECN_SCRATCH. */
+size_t bcir_ecn_encode_scratch(const bcir_ecn_codec *codec, size_t values, size_t capacity);
 
 #ifdef __cplusplus
 }

@@ -474,6 +474,12 @@ FIXTURES = (
       tags SET OF INTEGER (0..15) } Entry ::= INTEGER (0..4095)""",
       ({"first": 4095, "paid": True, "notes": [1, 2], "tags": [9, 3, 12]}, {"first": 0, "tags": []}),
       ({"first": 4096, "tags": []},), ("800000", "40000401c000", "00000a4c")),
+    # What the scratch memory is counted by: a structure within itself, and elements and characters without bits.
+    Fixture("nest", "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED",
+      """Load ::= SEQUENCE { within Load OPTIONAL, nulls SEQUENCE OF NULL,
+      ones IA5String (FROM ("a")) (SIZE (0..7)) }""",
+      ({"within": {"nulls": [], "ones": ""}, "nulls": [NULL, NULL], "ones": "aaa"}, {"nulls": [], "ones": "a"}),
+      ({"nulls": [], "ones": "b"},), ("ff", "8000", "c0000000", "000800")),
 )  # fmt: skip
 
 

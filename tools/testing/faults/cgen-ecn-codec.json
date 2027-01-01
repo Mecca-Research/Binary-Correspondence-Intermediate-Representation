@@ -31,7 +31,12 @@
   "bcir.tests.test_cgen_ecn_codec:test_what_canonical_per_leaves_no_choice_of_by_compiled_tables",
   "bcir.tests.test_cgen_ecn_codec:test_a_constructor_is_as_one_where_the_oracle_has_one_operation_for_it",
   "bcir.tests.test_cgen_ecn_codec:test_a_set_in_order_where_another_object_has_its_elements_is_not_planned",
-  "bcir.tests.test_cgen_ecn_codec:test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings"
+  "bcir.tests.test_cgen_ecn_codec:test_a_set_in_order_is_told_in_the_order_of_its_elements_encodings",
+  "bcir.tests.test_cgen_ecn_codec:test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_for_the_fixtures",
+  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_told_is_a_few_times_what_a_call_takes",
+  "bcir.tests.test_cgen_ecn_codec:test_an_output_that_is_too_small_takes_no_more_scratch_memory_than_is_told_for_it"
  ],
  "faults": [
   {
@@ -2042,6 +2047,489 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "  const uint8_t canonical = one->mapped ? f->op->of.parts->canonical : 0u;\n",
    "new": "  const uint8_t canonical = f->op->of.parts->canonical;\n"
+  },
+  {
+   "label": "CX-288 a codec whose tables do not tell how much scratch memory it takes",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            needs=needs,\n",
+   "new": "            needs=\"\",\n"
+  },
+  {
+   "label": "CX-289 a frame less for an operation that has parts",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        out = 3 * _FRAME + 4 * _VALUE + 3 * _RECORD + ways\n",
+   "new": "        out = 2 * _FRAME + 4 * _VALUE + 3 * _RECORD + ways\n"
+  },
+  {
+   "label": "CX-290 a frame less for an operation without parts",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return 2 * _FRAME + 2 * _VALUE + _RECORD + ways + 64\n",
+   "new": "            return 1 * _FRAME + 2 * _VALUE + _RECORD + ways + 64\n"
+  },
+  {
+   "label": "CX-291 what leads to the components that are asked for not counted at work",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        ways = (len(self.plan.keys) + 2) * _WAY\n",
+   "new": "        ways = 2 * _WAY\n"
+  },
+  {
+   "label": "CX-292 the structures that are there for what is asked for not counted at work",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        out += len(frames) * (_POINTER + _WAY) + slots * _SLOT\n",
+   "new": ""
+  },
+  {
+   "label": "CX-293 the components of a structure not counted at work",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        out += self._members(op) * (1 + _POINTER + _VALUE) + 64\n",
+   "new": "        out += 64\n"
+  },
+  {
+   "label": "CX-294 no run counted for what contains an encoding",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if isinstance(op, Containing) or _in_order(op):\n            out += _FRAME + _RUN",
+   "new": "        if _in_order(op):\n            out += _FRAME + _RUN"
+  },
+  {
+   "label": "CX-295 no run counted for the elements of a set in order",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if isinstance(op, Containing) or _in_order(op):\n            out += _FRAME + _RUN",
+   "new": "        if isinstance(op, Containing):\n            out += _FRAME + _RUN"
+  },
+  {
+   "label": "CX-296 the characters of a list of transforms not counted at work",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if isinstance(op, Mapping):\n            out += _SPELLED\n        return out\n",
+   "new": "        return out\n"
+  },
+  {
+   "label": "CX-297 the values that stand for others not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            own += 8 + 2 * len(getattr(inner, \"members\", ())) + 3 * len(names)\n",
+   "new": "            own += 0\n"
+  },
+  {
+   "label": "CX-298 a value less kept of each operation that a decoder reads",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        out = run + (self._members(op) + 2) * _VALUE + _RECORD\n",
+   "new": "        out = run + (self._members(op) + 1) * _VALUE + _RECORD\n"
+  },
+  {
+   "label": "CX-299 the characters that a list of transforms gives not counted as kept",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return out + (_SPELLED if isinstance(op, Mapping) else 0)\n",
+   "new": "        return out\n"
+  },
+  {
+   "label": "CX-300 what an encoder keeps of an element from one time to the next not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            kept = _NODE + (_SPELLED if self.texts else 0) if noted else 0\n",
+   "new": "            kept = 0\n"
+  },
+  {
+   "label": "CX-301 the characters that a field is told not counted",
+   "expects": "test_the_files_of_the_fixtures_are_as_they_would_be_written",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            kept = _NODE + (_SPELLED if self.texts else 0) if noted else 0\n",
+   "new": "            kept = _NODE if noted else 0\n"
+  },
+  {
+   "label": "CX-302 what lasts of a determinant not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        standing = self.told * (_RECORD + _SPELLED)\n",
+   "new": "        standing = 0\n"
+  },
+  {
+   "label": "CX-303 what lasts of the determinants in what a string contains not counted",
+   "expects": "test_the_files_of_the_fixtures_are_as_they_would_be_written",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        run = self.told * (_RECORD + _SPELLED) if isinstance(op, Containing) else 0\n",
+   "new": "        run = 0\n"
+  },
+  {
+   "label": "CX-304 the elements of a list counted once, as if a list had one",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "    return isinstance(op, Repetition) and not isinstance(op, String)\n",
+   "new": "    return False\n"
+  },
+  {
+   "label": "CX-305 a plan that leads back into itself counted as one that does not",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            back = [one for one in parts if id(op) in self.loops and plan.within[id(one)]]\n",
+   "new": "            back = []\n"
+  },
+  {
+   "label": "CX-306 an element of a list counted without the value that it is",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                -(-(read[id(one)] + cell) // least[id(one)])\n",
+   "new": "                -(-read[id(one)] // least[id(one)])\n"
+  },
+  {
+   "label": "CX-307 a structure within itself that may take no bit counted once for a bit",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            (read[id(one)] + cell) * (_LEVELS + 2 if id(one) in self.loops else 1) for one in none\n",
+   "new": "            (read[id(one)] + cell) for one in none\n"
+  },
+  {
+   "label": "CX-308 elements without bits not counted",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            [read[id(one)] + cell for one in none if self._may_be_empty(one)] + [empty]\n",
+   "new": "            [empty]\n"
+  },
+  {
+   "label": "CX-309 an element that always has bits counted as one that may have none",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return not sized(op).bits\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "CX-310 the octets of a character counted once for an octet of the message, however few bits it has",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                rate = max(rate, -(-8 * each // max(bits, 1)))\n",
+   "new": "                rate = max(rate, each)\n"
+  },
+  {
+   "label": "CX-311 characters without bits not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            if each and not bits:\n                empty = max(empty, each)\n",
+   "new": ""
+  },
+  {
+   "label": "CX-312 the bits that are turned round not counted as copied",
+   "expects": "test_the_files_of_the_fixtures_are_as_they_would_be_written",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.read_each = 8 * rate + data * (1 + strings) + turns\n",
+   "new": "        self.read_each = 8 * rate + data * (1 + strings)\n"
+  },
+  {
+   "label": "CX-313 the octets of a string that contains an encoding counted once, and not for what they contain too",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.read_each = 8 * rate + data * (1 + strings) + turns\n",
+   "new": "        self.read_each = 8 * rate + data + turns\n"
+  },
+  {
+   "label": "CX-314 what stands within itself counted once where it is kept whole",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return sum(_LEVELS + 2 if id(op) in self.loops else 1 for op in self.ops if which(op))\n",
+   "new": "        return sum(1 for op in self.ops if which(op))\n"
+  },
+  {
+   "label": "CX-315 the encodings of a set's elements not counted as kept",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        contents = strings + self._often(_in_order)\n",
+   "new": "        contents = strings\n"
+  },
+  {
+   "label": "CX-316 the values that are looked through for a field not counted at work",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.deep = at_work[id(first)] + run + max(read.values())\n",
+   "new": "        self.deep = at_work[id(first)] + run\n"
+  },
+  {
+   "label": "CX-317 the run of the whole not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.deep = at_work[id(first)] + run + max(read.values())\n",
+   "new": "        self.deep = at_work[id(first)] + max(read.values())\n"
+  },
+  {
+   "label": "CX-318 a way around the plan counted for one of the structures on it alone",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.again = max((at_work[id(one)] for one in again), default=0) * max(plan.within.values())\n",
+   "new": "        self.again = max((at_work[id(one)] for one in again), default=0)\n"
+  },
+  {
+   "label": "CX-319 a structure within itself taken for one that takes no bit each time",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.lap = self._lap(again, least)\n",
+   "new": "        self.lap = 0\n"
+  },
+  {
+   "label": "CX-320 the bits of a way around the plan taken from the first structure on it",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                    if dist[a][k] + dist[k][b] < dist[a][b]:\n",
+   "new": "                    if False:\n"
+  },
+  {
+   "label": "CX-321 the value that a decoder tells not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.read = read[id(first)] + standing + 2 * _VALUE + 64\n",
+   "new": "        self.read = read[id(first)] + standing\n"
+  },
+  {
+   "label": "CX-322 what an encoder reads back not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.write = write[id(first)] + self.read + standing\n",
+   "new": "        self.write = write[id(first)] + standing\n"
+  },
+  {
+   "label": "CX-323 what an encoder keeps and reads back of each element not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.write_each = every + cell + _VALUE + 2 * _POINTER + _RECORD\n",
+   "new": "        self.write_each = cell + _VALUE + 2 * _POINTER + _RECORD\n"
+  },
+  {
+   "label": "CX-324 what an encoder has for each value of a list at work not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.write_each = every + cell + _VALUE + 2 * _POINTER + _RECORD\n",
+   "new": "        self.write_each = every + cell\n"
+  },
+  {
+   "label": "CX-325 the encodings that an encoder keeps whole not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.write_octet = contents + turns + data * (1 + strings) + 2\n",
+   "new": "        self.write_octet = turns + data * (1 + strings) + 2\n"
+  },
+  {
+   "label": "CX-326 the strings that an encoder reads back not counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        self.write_octet = contents + turns + data * (1 + strings) + 2\n",
+   "new": "        self.write_octet = contents + turns + 2\n"
+  },
+  {
+   "label": "CX-327 all alternatives counted as kept, and not the one that takes most",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        return max(parts, default=0) if isinstance(op, (Alternatives, Both)) else sum(parts)\n",
+   "new": "        return sum(parts)\n"
+  },
+  {
+   "label": "CX-328 the components of a structure counted as at work at once",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        at_work = self._over(lambda op, parts: self._at_work(op) + max(parts, default=0), False)\n",
+   "new": "        at_work = self._over(lambda op, parts: self._at_work(op) + sum(parts), False)\n"
+  },
+  {
+   "label": "CX-329 no bits counted for a type that PER encodes",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                return layout(op.kind, \"aper\" if _aligned(op) else \"uper\").min_bits\n",
+   "new": "                return 0\n"
+  },
+  {
+   "label": "CX-330 no bits counted for the components that PER tells to be there",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return sum(1 for member in op.members if member.mapped)\n",
+   "new": "            return 0\n"
+  },
+  {
+   "label": "CX-331 no bits counted for the number of an alternative",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return min(len(op.root) - 1, 255).bit_length()\n",
+   "new": "            return 0\n"
+  },
+  {
+   "label": "CX-332 no bits counted for the number of a list's elements",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return 8 if high is None else (high - low).bit_length()\n",
+   "new": "            return 0\n"
+  },
+  {
+   "label": "CX-333 no bits counted for a number in a space of its own",
+   "expects": "test_the_files_of_the_fixtures_are_as_they_would_be_written",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return op.fixed or 0\n",
+   "new": "            return 0\n"
+  },
+  {
+   "label": "CX-334 the bits of what a structure always has not counted with its own",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                bits += min(out[id(one)] for one in group)\n",
+   "new": "                bits += 0\n"
+  },
+  {
+   "label": "CX-335 the bits of a component that may be absent counted",
+   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                    if member.optional is None and not member.mapped\n",
+   "new": "                    if member.optional is None\n"
+  },
+  {
+   "label": "CX-336 a member of the needs that the generator takes for wider",
+   "expects": "test_the_generator_knows_the_numbers_and_the_widths_of_the_header",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        needs.lap per.numbers",
+   "new": "        per.numbers"
+  },
+  {
+   "label": "CX-337 an amount told for a decoder where the tables have none",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  uint64_t levels = MAX_LEVELS, total;\n  if (n == NULL) return 0;\n",
+   "new": "  uint64_t levels = MAX_LEVELS, total;\n  if (n == NULL) return 1;\n"
+  },
+  {
+   "label": "CX-338 an amount told for an encoder where the tables have none",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  uint64_t total;\n  if (n == NULL) return 0;\n",
+   "new": "  uint64_t total;\n  if (n == NULL) return 1;\n"
+  },
+  {
+   "label": "CX-339 what the machine itself takes not counted",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  uint64_t fixed = ((sizeof(machine) + 7u) & ~(size_t)7u) + 16u;\n",
+   "new": "  uint64_t fixed = 16u;\n"
+  },
+  {
+   "label": "CX-340 what is at work at once not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return and_more(and_more(fixed, n->deep), times(n->again, levels + 1u));\n",
+   "new": "  return and_more(fixed, times(n->again, levels + 1u));\n"
+  },
+  {
+   "label": "CX-341 a structure within itself counted one time fewer than it may be entered",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return and_more(and_more(fixed, n->deep), times(n->again, levels + 1u));\n",
+   "new": "  return and_more(and_more(fixed, n->deep), times(n->again, levels));\n"
+  },
+  {
+   "label": "CX-342 a message counted one level less deep than its bits let it go",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (n->lap != 0u && bits_of(size) / n->lap < levels) levels = bits_of(size) / n->lap;\n",
+   "new": "  if (n->lap != 0u && bits_of(size) / n->lap <= levels) levels = bits_of(size) / n->lap - (bits_of(size) >= n->lap);\n"
+  },
+  {
+   "label": "CX-343 a message counted as deep as its octets, and not as its bits, let it go",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (n->lap != 0u && bits_of(size) / n->lap < levels) levels = bits_of(size) / n->lap;\n",
+   "new": "  if (n->lap != 0u && size / n->lap < levels) levels = size / n->lap;\n"
+  },
+  {
+   "label": "CX-344 a structure within itself counted 63 levels deep at the most for a decoder",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  uint64_t levels = MAX_LEVELS, total;\n",
+   "new": "  uint64_t levels = MAX_LEVELS - 1u, total;\n"
+  },
+  {
+   "label": "CX-345 a structure within itself that takes no bit counted no deeper than the message is long",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (n->lap != 0u && bits_of(size) / n->lap < levels) levels = bits_of(size) / n->lap;\n",
+   "new": "  if (bits_of(size) / (n->lap + 1u) < levels) levels = bits_of(size) / (n->lap + 1u);\n"
+  },
+  {
+   "label": "CX-346 what a decoder keeps of any message not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, levels), and_more(n->read, times(n->read_each, size)));\n",
+   "new": "  total = and_more(at_once(codec, levels), times(n->read_each, size));\n"
+  },
+  {
+   "label": "CX-347 what a decoder keeps of each octet not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, levels), and_more(n->read, times(n->read_each, size)));\n",
+   "new": "  total = and_more(at_once(codec, levels), n->read);\n"
+  },
+  {
+   "label": "CX-348 elements without bits counted one fewer than a message may have before it is refused",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));\n",
+   "new": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY)));\n"
+  },
+  {
+   "label": "CX-349 elements without bits not counted by the runtime",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));\n",
+   "new": "  return told(total);\n"
+  },
+  {
+   "label": "CX-350 a value counted 63 levels deep at the most for an encoder",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS), n->write);\n",
+   "new": "  total = and_more(at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS - 1u), n->write);\n"
+  },
+  {
+   "label": "CX-351 a value counted as deep as it has values, beyond the levels that there may be",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS), n->write);\n",
+   "new": "  total = and_more(at_once(codec, values), n->write);\n"
+  },
+  {
+   "label": "CX-352 what an encoder keeps of any value not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  total = and_more(at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS), n->write);\n",
+   "new": "  total = at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS);\n"
+  },
+  {
+   "label": "CX-353 what an encoder keeps of each value not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return told(and_more(total, and_more(times(n->write_each, values), times(n->write_octet, capacity))));\n",
+   "new": "  return told(and_more(total, times(n->write_octet, capacity)));\n"
+  },
+  {
+   "label": "CX-354 what an encoder keeps of each octet of the encoding not counted",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return told(and_more(total, and_more(times(n->write_each, values), times(n->write_octet, capacity))));\n",
+   "new": "  return told(and_more(total, and_more(times(n->write_each, values), times(n->write_octet, capacity != 0u))));\n"
+  },
+  {
+   "label": "CX-355 a sum of amounts that begins anew beyond the greatest number",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return b > UINT64_MAX - a ? UINT64_MAX : a + b;\n",
+   "new": "  return a + b;\n"
+  },
+  {
+   "label": "CX-356 a product of amounts that begins anew beyond the greatest number",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return a != 0u && b > UINT64_MAX / a ? UINT64_MAX : a * b;\n",
+   "new": "  return a * b;\n"
   }
  ]
 }

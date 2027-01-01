@@ -4,9 +4,9 @@
  * bcir/tests/ecn_codec_fixtures.py, and together they have all that a table can have. `ecn_fixture_cases.inc` has what
  * bcir/asn1/ecn_codec.py says of some values and octets of each. This holds the runtime to them, and to what its header
  * says beside: which components a decoder marks, and that these need not be given to write the same again; an output or
- * a scratch memory that is too small by anything, one that stands anywhere, and arguments that are missing. Values that
- * are put together wrong, a set that says more elements than the memory holds, and tables that nothing generates, have
- * an answer too.
+ * a scratch memory that is too small by anything, one that stands anywhere, one of just the size that the runtime tells
+ * ahead, and arguments that are missing. Values that are put together wrong, a set that says more elements than the
+ * memory holds, and tables that nothing generates, have an answer too.
  *
  *   test_ecn_codec            prints `test_ecn_codec: OK`, or what does not hold
  *   test_ecn_codec --answers  prints the answer to each encoding with any one bit of it turned, or cut at any octet:
@@ -425,6 +425,111 @@ static void test_a_set_that_says_more_elements_than_the_memory_holds(void) {
   ecn_clean();
 }
 
+/* How many values a value is made of, itself among them. */
+static size_t values_in(const bcir_ecn_value *value) {
+  size_t parts = value->form == BCIR_ECN_CHOSEN ? 1u : value->form >= BCIR_ECN_LIST ? value->count : 0u, i, count = 1;
+  const bcir_ecn_value *at = parts ? value->of.first : NULL;
+  for (i = 0; i < parts && at != NULL; i++, at = at->next) count += values_in(at);
+  return count;
+}
+
+/* The scratch memory that the runtime tells ahead of a call: with just that much each value has its encoding, each
+ * encoding its value, and what is refused is refused for what it is. A longer message is told no less. Nothing is told
+ * without a codec or for tables without their needs, and more than a machine can address is SIZE_MAX. */
+static void test_the_scratch_memory_that_is_told(void) {
+  bcir_ecn_needs needs = *ecn_fixture_tree.needs;
+  patched p;
+  size_t i, size, told;
+  for (i = 0; i < COUNT(kWritten); i++, ecn_clean()) {
+    const sample *of = &kWritten[i];
+    const uint8_t *octets = octets_of(of->octets, &size);
+    const bcir_ecn_value *value = value_of(of->value);
+    answer a;
+    told = bcir_ecn_encode_scratch(of->codec, values_in(value), size);
+    a = encode(of->codec, value, size, told);
+    CHECK(told > 0u && wrote(&a, of), of->name);
+    CHECK(bcir_ecn_encode_scratch(of->codec, values_in(value) + 1u, size) >= told, "one value more");
+    CHECK(bcir_ecn_encode_scratch(of->codec, values_in(value), size + 1u) >= told, "one octet more");
+    told = bcir_ecn_decode_scratch(of->codec, size);
+    a = decode(of->codec, octets, size, told);
+    CHECK(told > 0u && a.status == BCIR_ECN_OK && a.bits == of->bits && reads(a.value, of->read), of->name);
+    CHECK(bcir_ecn_decode_scratch(of->codec, size + 1u) >= told, "one octet more");
+  }
+  for (i = 0; i < COUNT(kUnwritten); i++, ecn_clean()) {
+    const bcir_ecn_value *value = value_of(kUnwritten[i].value);
+    const bcir_ecn_codec *codec = kUnwritten[i].codec;
+    answer a = encode(codec, value, 256, bcir_ecn_encode_scratch(codec, values_in(value), 256));
+    CHECK(refused(&a, kUnwritten[i].where), kUnwritten[i].name);
+  }
+  for (i = 0; i < COUNT(kUnread); i++, ecn_clean()) {
+    const uint8_t *octets = octets_of(kUnread[i].octets, &size);
+    answer a = decode(kUnread[i].codec, octets, size, bcir_ecn_decode_scratch(kUnread[i].codec, size));
+    CHECK(refused(&a, kUnread[i].where), kUnread[i].name);
+  }
+  CHECK(bcir_ecn_decode_scratch(NULL, 8) == 0u && bcir_ecn_encode_scratch(NULL, 1, 8) == 0u, "no codec");
+  patch(&p, &ecn_fixture_tree, 0);
+  p.codec.needs = NULL;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 8) == 0u && bcir_ecn_encode_scratch(&p.codec, 1, 8) == 0u, "no needs");
+  p.codec.needs = &needs;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 8) == bcir_ecn_decode_scratch(&ecn_fixture_tree, 8), "the same needs");
+  /* each number of the needs by itself, over what a call takes whatever they are */
+  memset(&needs, 0, sizeof needs);
+  told = bcir_ecn_decode_scratch(&p.codec, 9);
+  CHECK(told > 0u && told == bcir_ecn_encode_scratch(&p.codec, 9, 9), "the machine alone");
+  needs.deep = 7;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 9) == told + 7u && bcir_ecn_encode_scratch(&p.codec, 9, 9) == told + 7u,
+        "what is at work at once");
+  needs.deep = 0;
+  needs.again = 1000; /* a structure within itself: once, and once more for each level that the bits can pay for */
+  needs.lap = 8;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 0) == told + 1000u && bcir_ecn_decode_scratch(&p.codec, 1) == told + 2000u &&
+            bcir_ecn_decode_scratch(&p.codec, 2) == told + 3000u,
+        "a level for each octet");
+  needs.lap = 9;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 1) == told + 1000u && bcir_ecn_decode_scratch(&p.codec, 9) == told + 9000u,
+        "a level for each nine bits");
+  needs.lap = 1;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 1) == told + 9000u && bcir_ecn_decode_scratch(&p.codec, 8) == told + 65000u &&
+            bcir_ecn_decode_scratch(&p.codec, 4096) == told + 65000u,
+        "64 levels at the most");
+  needs.lap = 0; /* one that may take no bit is as deep as it may be for any message */
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 0) == told + 65000u, "no bit for a level");
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 0, 9) == told + 1000u &&
+            bcir_ecn_encode_scratch(&p.codec, 1, 9) == told + 2000u &&
+            bcir_ecn_encode_scratch(&p.codec, 64, 9) == told + 65000u &&
+            bcir_ecn_encode_scratch(&p.codec, 65, 9) == told + 65000u,
+        "a level for each value");
+  needs.again = 0;
+  needs.read = 11;
+  needs.read_each = 13;
+  needs.write = 17;
+  needs.write_each = 19;
+  needs.write_octet = 23;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == told + 11u + 2u * 13u, "what a decoder keeps");
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 2, 3) == told + 17u + 2u * 19u + 3u * 23u, "what an encoder keeps");
+  needs.read_empty = 40; /* elements without bits: as many as a message may have, and the one that is one too many */
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == told + 11u + 2u * 13u + 40u * (((size_t)1 << 20) + 1u),
+        "elements without bits");
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 2, 3) == told + 17u + 2u * 19u + 3u * 23u, "which an encoder has values for");
+  needs.read_each = UINT64_MAX / 2u; /* more than any memory */
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == SIZE_MAX && bcir_ecn_decode_scratch(&p.codec, 3) == SIZE_MAX, "more");
+  needs.read_each = 1;
+  needs.read_empty = UINT64_MAX / 3u;
+  CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == SIZE_MAX, "more of what is empty");
+  needs.write_octet = UINT64_MAX;
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 2, 2) == SIZE_MAX && bcir_ecn_encode_scratch(&p.codec, 2, 1) == SIZE_MAX,
+        "more octets");
+  needs.write_octet = 0;
+  needs.write_each = UINT64_MAX - 1u;
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 2, 0) == SIZE_MAX && bcir_ecn_encode_scratch(&p.codec, 1, 0) == SIZE_MAX,
+        "more values");
+  needs.write_each = 0;
+  needs.again = UINT64_MAX / 4u;
+  CHECK(bcir_ecn_encode_scratch(&p.codec, 9, 0) == SIZE_MAX && bcir_ecn_decode_scratch(&p.codec, 0) == SIZE_MAX,
+        "more levels");
+  ecn_clean();
+}
+
 /* What bcir/asn1/cgen_ecn_codec.py does not write: an operation that there is not, and nothing kept of a component that
  * something asks for, that a determinant sets, that contains an encoding, or whose elements are put in order. */
 static void test_tables_that_nothing_generates(void) {
@@ -510,6 +615,7 @@ int main(int argc, char **argv) {
   test_a_value_by_the_names_of_its_components();
   test_a_value_that_is_put_together_wrong();
   test_a_set_that_says_more_elements_than_the_memory_holds();
+  test_the_scratch_memory_that_is_told();
   test_tables_that_nothing_generates();
   if (failures) {
     fprintf(stderr, "test_ecn_codec: %d failure(s)\n", failures);

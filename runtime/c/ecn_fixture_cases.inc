@@ -291,3 +291,15 @@ ECN_NO_ENCODING(ledger, "i4 c4096 a a h0 ", "#Load.first")
 ECN_REFUSES(ledger, "800000", "#Load.paid")
 ECN_REFUSES(ledger, "40000401c000", "#Load.notes")
 ECN_REFUSES(ledger, "00000a4c", "#Load.tags")
+ECN_CODEC(nest)
+ECN_WRITES(nest, 24, "800013",
+    "i3 i3 a h0 g0: h2 b b g3:97,97,97, ",
+    "i3 i3 a h0 g0: h2 b b g3:97,97,97, ")
+ECN_WRITES(nest, 16, "0010",
+    "i3 a h0 g1:97, ",
+    "i3 a h0 g1:97, ")
+ECN_NO_ENCODING(nest, "i3 a h0 g1:98, ", "#Load")
+ECN_REFUSES(nest, "ff", "#Load")
+ECN_REFUSES(nest, "8000", "#Load")
+ECN_REFUSES(nest, "c0000000", "#Load")
+ECN_REFUSES(nest, "000800", "#Load")

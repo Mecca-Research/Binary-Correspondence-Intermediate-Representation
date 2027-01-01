@@ -2166,8 +2166,13 @@ digest**. Two rails have it.
 - **In C.** `cgen_ecn_codec.py` writes the plan of a specification as constant tables, and `runtime/c/bcir_ecn_codec.c`
   encodes and decodes by them, with the oracle's octets, values and refusals (`bcir/tests/test_cgen_ecn_codec.py`).
   The runtime is freestanding, allocates nothing and does not call itself: what is at work stands in scratch memory
-  that the caller gives, and too little of it is an answer of its own. How much a specification needs is not told
-  ahead of a call. Two boundaries are the runtime's: a number has
+  that the caller gives, and too little of it is an answer of its own. How much is enough, two more functions tell
+  ahead of a call: `bcir_ecn_decode_scratch` for a message of so many octets, and `bcir_ecn_encode_scratch` for a value
+  of so many values into an output of so many octets. They add up numbers that the generator counts into the tables,
+  and look at no message and no value. With the amount that is told a call does not answer that the memory is too
+  small. It is enough for every message of the size, so it is a few times what one call takes; it is more where a
+  structure stands within itself, and where the tables have elements without bits it is what 2^20 of them take, which
+  is how many a message may have. Two boundaries are the runtime's: a number has
   64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
   most. The four sets of PER have tables (§18.2). The ALIGNED variant fills up to an octet where X.691 §11.1.4 has
   one begin, and a decoder refuses another bit than a zero there. By CANONICAL-PER the elements of a SET OF stand in

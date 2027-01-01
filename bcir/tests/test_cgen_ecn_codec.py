@@ -66,6 +66,7 @@ from bcir.tests.ecn_codec_rail import (
     FORMS,
     RUNTIME,
     STATUSES,
+    TOLD,
     WARNINGS,
     Answer,
     Question,
@@ -931,6 +932,270 @@ def test_a_field_asks_for_no_more_of_a_space_than_a_bound():
     ]
     assert got[1].body == f"{most:010x}" + "f" * (most - 1) + "e", got[1].body[-20:]
     assert [one.status for one in got[2:]] == ["BOUND"] * 2, [one[:2] for one in got]
+
+
+# --- how much scratch memory is enough -------------------------------------------------------------------------------
+
+
+def _told(questions: list[Question]) -> list[Question]:
+    """The same questions, each with as much scratch memory as the runtime tells ahead of the call."""
+    return [one._replace(scratch=TOLD) for one in questions]
+
+
+def _of_fixtures() -> tuple[list[_Pair], list[Question]]:
+    """Each fixture with its values, what it refuses and the encodings that it has, and bits near these."""
+    pairs, questions, r = [], [], Random(13)
+    for one in fixtures.FIXTURES:
+        pair = _Pair(one.name, specification(one.text, one.types, one.extensions))
+        questions += _asked(len(pairs), pair, (*one.values, *one.unwritten), r, 6)
+        for octets in one.unread:
+            questions += _read(
+                len(pairs), "".join(f"{octet:08b}" for octet in bytes.fromhex(octets)), r, 6
+            )
+        pairs.append(pair)
+    return pairs, questions
+
+
+#: Small plans, and what the generator counts for each, worked by hand from the rules that `cgen_ecn_codec._Needs` has
+#: in words: (deep, again, lap, read, read_each, read_empty, write, write_each, write_octet). A frame has 456 octets, a
+#: value 32, what is kept of a run 336, of an element 184 and of a component that is asked for 96, what leads to one
+#: 24, a pointer 8, any other record 96, and the characters of a field 256. What has no parts is at work with 1184
+#: octets: two frames, two values, a record, two ways and 64 to spare. A constructor is at work with 1896, and 41 for
+#: each component. A whole is 856.
+_P, _C = "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED", "Dock #ENCODINGS ::= PER-CANONICAL-UNALIGNED"
+_COUNTED = (
+    # one operation without parts: nothing lasts but the value that is told, and an octet of a string for each octet
+    (_P, "Load ::= BOOLEAN", (2040, 0, 0, 128, 1, 0, 128, 176, 3)),
+    # a structure: four values and a record last, and two components are at work with 82 octets more
+    (_P, "Load ::= SEQUENCE { a BOOLEAN, b INTEGER (0..255) OPTIONAL }", (4242, 0, 0, 352, 1, 0, 448, 176, 3)),
+    # a list: an element of 8 bits takes a value, which is 4 octets for each bit
+    (_P, "Load ::= SEQUENCE OF INTEGER (0..255)", (4096, 0, 0, 288, 33, 0, 384, 176, 3)),
+    # elements without bits: a value for each bit that another one has, and for each that has none
+    (_P, "Load ::= SEQUENCE OF NULL", (4096, 0, 0, 288, 257, 32, 384, 176, 3)),
+    # a structure within itself by a bit: each time around is a bit, and takes what the structure takes
+    (_P, "Load ::= SEQUENCE { n Load OPTIONAL }", (5114, 1937, 1, 512, 1793, 0, 704, 464, 3)),
+    # and without one: as deep as it may be for any message, 66 times for a bit, and counted where it is empty
+    (_P, "Load ::= SEQUENCE { a Load }", (5114, 1937, 0, 512, 118273, 224, 704, 464, 3)),
+    # two structures, each within the other: twice around for a level, by the bit of the one that has one
+    (_P, "Load ::= SEQUENCE { a Two } Two ::= SEQUENCE { b Load OPTIONAL }", (5114, 3874, 1, 512, 120065, 224, 704, 464, 3)),
+    # alternatives: the one that takes most, and not all of them
+    (_P, "Load ::= CHOICE { a SEQUENCE { x BOOLEAN }, b SEQUENCE { y BOOLEAN, z BOOLEAN } }",
+     (6444, 0, 0, 576, 1, 0, 768, 176, 3)),
+    # characters of one bit: four octets each, so 32 for an octet of the message; and of no bit, four for each
+    (_P, 'Load ::= IA5String (FROM ("ab"))', (2040, 0, 0, 128, 32, 0, 128, 176, 34)),
+    (_P, 'Load ::= IA5String (FROM ("a"))', (2040, 0, 0, 128, 32, 4, 128, 176, 34)),
+    # what contains an encoding: a run more at work, what is kept of the element, its octets as a string and as what
+    # they contain, and the encoding that an encoder keeps
+    (_P, "Load ::= OCTET STRING (CONTAINING BOOLEAN)", (5080, 0, 0, 288, 2, 0, 568, 176, 5)),
+    # a set in order is the same: each element is an encoding that is kept
+    (_C, "Load ::= SET OF BOOLEAN", (5080, 0, 0, 288, 257, 0, 568, 176, 4)),
+    # elements of a bit or more: an alternative by its number, a list by its length, a structure by what is always there
+    (_P, "Load ::= SEQUENCE OF CHOICE { a BOOLEAN, b NULL }", (6138, 0, 0, 288, 2049, 0, 384, 496, 3)),
+    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (0..3)) OF BOOLEAN", (5992, 0, 0, 288, 769, 0, 384, 432, 3)),
+    (_P, "Load ::= SEQUENCE OF SEQUENCE { a BOOLEAN, b INTEGER (0..3) OPTIONAL }", (6138, 0, 0, 288, 1025, 0, 384, 496, 3)),
+    # a list of two has no bits of its own, and is never empty
+    (_P, "Load ::= SEQUENCE OF SEQUENCE (SIZE (2)) OF BOOLEAN", (5992, 0, 0, 288, 1793, 0, 384, 432, 3)),
+    # a set in order within itself: its encodings are kept as deep as it goes, 66 times and once
+    (_C, "Load ::= SET OF Load", (6776, 2880, 8, 288, 193, 0, 568, 616, 70)),
+    # a field that tells a size: a structure that is asked for, with a slot; what the field is told; two elements kept
+    (after("#INT", f"ENCODING {{ ENCODING-SPACE {own_rows._VARIES} USING r ENCODING positive-int }}", "#INT (0..15)"), "",
+     (4586, 0, 0, 864, 1, 0, 1776, 176, 3)),
+    # values for others: eight values and the characters of a list of transforms, at work and kept
+    (own_rows.STEPS[0].text, own_rows.STEPS[0].types, (5192, 0, 0, 800, 1, 0, 896, 208, 3)),
+)  # fmt: skip
+
+
+def test_what_the_generator_counts_for_small_plans_is_what_its_rules_say():
+    """Each number of `bcir_ecn_needs`, for plans that are small enough to count by hand."""
+    names = ("deep", "again", "lap", "read", "read_each", "read_empty", "write", "write_each")
+    for objects, types, wanted in _COUNTED:
+        pair = _Pair(types or objects, specification(objects, types))
+        made = cgen.generate({"c": pair.tables}, prefix="t_").source
+        needs = re.search(r"bcir_ecn_needs \w+ = \{([^}]*)\}", made)
+        assert needs is not None, pair.name
+        found = dict(re.findall(r"\.(\w+) = (\d+)", needs.group(1)))
+        got = tuple(int(found.get(name, 0)) for name in (*names, "write_octet"))
+        assert got == wanted, (pair.name, got, wanted)
+        assert ".needs = &" in made, pair.name
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_the_fixtures():
+    """With the amount that the runtime tells ahead of a call, the answer is the oracle's, and never that the memory is
+    too small: for each value and encoding of the fixtures, and for bits near these."""
+    if _CC is None:
+        return
+    pairs, questions = _of_fixtures()
+    counts = _hold(pairs, _told(questions), *_watched())
+    assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 20, counts
+    got = Rail([pair.tables for pair in pairs], _CC).ask(_told(questions))
+    assert all(one.told > 0 for one in got), [one for one in got if not one.told][:3]
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_each_row():
+    """The same over the rows of the oracle and over those of this module, by each set of PER."""
+    if _CC is None:
+        return
+    rows, _ = _rows()
+    pairs, questions, r = [pair for _, pair in rows], [], Random(7)
+    for i, (row, pair) in enumerate(rows):
+        values, bits = _values_and_bits(row)
+        questions += _asked(i, pair, values, r, 2)
+        for said in bits:
+            questions += _read(i, said, r, 2)
+    counts = _hold(pairs, _told(questions), *_watched())
+    for name in own_rows.EVERY if _THOROUGH else (*own_rows.TABLES, "aligned", "canonical"):
+        pairs, questions = _own(name)
+        counts += _hold(pairs, _told(questions), *_watched())
+    assert min(counts[way, said] for way in "edag" for said in ("OK", "REFUSED")) > 1000, counts
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_random_specifications():
+    """And over random specifications and random types by each set of PER, with damaged encodings of theirs."""
+    if _CC is None:
+        return
+    pairs, questions = _drawn(_some(60, 1200, 5000))
+    counts = _hold(pairs, _told(questions), damaged=True)
+    pairs, questions = _drawn(_some(24, 400, 9000), 4, times=10)
+    counts += _hold(pairs, _told(questions), damaged=True)
+    for by, defaults in ((_PER, False), *((by, True) for by in own_rows.OTHERS)):
+        pairs, questions = [], []
+        for seed in _some(12, 200, 500):
+            r, some, values, kind = _typed(seed, by, defaults)
+            for pair in some:
+                sent = functools.partial(_as_sent, kind, canonical="CANONICAL" in by)
+                questions += _asked(len(pairs), pair, values, r, 5, marks=True, sent=sent)
+                pairs.append(pair)
+        counts += _hold(pairs, _told(questions), damaged=True)
+    assert min(counts["e", "OK"], counts["d", "OK"], counts["d", "REFUSED"]) > 400, counts
+
+
+def test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be():
+    """64 levels within one another, and one more than there may be, also where a level takes no bit; 2^20 elements
+    without bits, and one more; and the least that there is, one bit."""
+    if _CC is None:
+        return
+    least = _Pair("a bit", specification(_P, "Load ::= BOOLEAN"))
+    endless = _Pair("no end", specification(_P, "Load ::= SEQUENCE { a Load }"))
+    ask = [
+        Question(0, "e", True),
+        *_read(0, "1"),
+        *(q for bits in ("", "0" * 8) for q in _read(1, bits)),
+    ]
+    counts = _hold([least, endless], _told(ask))
+    assert counts["e", "OK"] == counts["d", "OK"] == 1 and counts["d", "BOUND"] == 2, counts
+    pairs, questions = [], []
+    for types, around, value, more, last in _WITHIN:
+        for by in (_PER, "PER-CANONICAL-ALIGNED"):
+            deep = value
+            for level in range(1, 67):
+                deep = around(deep)
+                if level in (1, 33) or level > 62:
+                    questions.append(Question(len(pairs), "e", deep))
+                    questions += _read(len(pairs), more * level + last)
+            pairs.append(_Pair(types, specification(f"Dock #ENCODINGS ::= {by}", types)))
+    counts = _hold(pairs, _told(questions))
+    each = {"OK": 4 * len(pairs), "BOUND": 2 * len(pairs)}
+    assert counts == {(way, said): many for way in "edag" for said, many in each.items()}, counts
+    types = "Load ::= SEQUENCE OF SEQUENCE OF NULL"
+    pair = _Pair(types, specification(f"Dock #ENCODINGS ::= {_PER}", types))
+    block, end = "11000100", "00000000"
+    said = "00000010" + (block * 8 + end) * 2 + end
+    ask = [
+        Question(0, "d", said, scratch=TOLD),
+        Question(0, "d", said.replace("00000010", "00000011", 1)[:-8] + "00000001", scratch=TOLD),
+    ]
+    got = Rail([pair.tables], _CC, ("-O1",)).ask(ask)
+    assert [one.status for one in got] == ["OK", "BOUND"], [one[:2] for one in got]
+    assert got[0].told > (1 << 20) * 32, got[0].told
+
+
+def _least(rail: Rail, questions: list[Question], full: list[Answer]) -> list[int]:
+    """The least scratch memory, to eight octets, with which each question has the answer that it has with plenty."""
+    low, high = [0] * len(questions), [one.scratch for one in questions]
+    while any(b - a > 8 for a, b in zip(low, high)):
+        tried = [(a + b) // 16 * 8 for a, b in zip(low, high)]
+        got = rail.ask([q._replace(scratch=t) for q, t in zip(questions, tried)])
+        for i, one in enumerate(got):
+            if one.status == "SCRATCH":
+                low[i] = tried[i]
+            else:
+                assert one == full[i], (questions[i], tried[i], one, full[i])
+                high[i] = tried[i]
+    return high
+
+
+def told_and_taken() -> list[tuple[str, str, int, int]]:
+    """For each value and encoding of the fixtures, the octets of scratch memory that the runtime tells and the least
+    that are enough: (the fixture, "e" or "d", told, enough). An encoder has an output of just the size of the encoding."""
+    pairs, questions = [], []
+    for one in fixtures.FIXTURES:
+        pair = _Pair(one.name, specification(one.text, one.types, one.extensions))
+        for value in one.values:
+            data = pair.oracle.encode(value)
+            bits = "".join(f"{octet:08b}" for octet in data)
+            questions.append(Question(len(pairs), "e", value, capacity=len(data), scratch=1 << 20))
+            questions.append(Question(len(pairs), "d", bits, scratch=1 << 20))
+        pairs.append(pair)
+    rail = Rail([pair.tables for pair in pairs], _CC)
+    full = rail.ask(questions)
+    assert all(one.status == "OK" for one in full), [one for one in full if one.status != "OK"][:2]
+    least = _least(rail, questions, full)
+    return [
+        (pairs[q.codec].name, q.way, got.told, enough)
+        for q, got, enough in zip(questions, rail.ask(_told(questions)), least)
+    ]
+
+
+def test_what_is_told_is_a_few_times_what_a_call_takes():
+    """For the values of the fixtures, whose sizes are fixed or bounded: no less than a call takes, and no more than a
+    few times that. Where a structure stands within itself it is counted as deep as the bits may let it go, which is
+    more; and where elements take no bits, a decoder is told what 2^20 of them take."""
+    if _CC is None:
+        return
+    rows = told_and_taken()
+    assert all(said >= enough for _, _, said, enough in rows), [r for r in rows if r[2] < r[3]][:3]
+    for way, most, within in (("d", 6, 16), ("e", 8, 32)):
+        times = {
+            deep: sorted(
+                said / enough
+                for name, w, said, enough in rows
+                if w == way and (name in names) == deep
+            )
+            for deep, names in ((False, ("tree", "nest")), (True, ("tree", "nest")))
+        }
+        flat, deep = times[False], times[True]
+        assert len(flat) > 40 and flat[-1] < most and flat[len(flat) // 2] < 3.5, (way, flat[-3:])
+        assert deep[-1] < within or way == "d", (way, deep)
+    empty = [said for name, w, said, _ in rows if (name, w) == ("nest", "d")]
+    assert empty and min(empty) > 32 << 20, empty
+    deep = [said / enough for name, w, said, enough in rows if (name, w) == ("tree", "d")]
+    assert deep and max(deep) < 16, deep
+
+
+def test_an_output_that_is_too_small_takes_no_more_scratch_memory_than_is_told_for_it():
+    """An encoder that is given fewer octets than the encoding has says how many bits there are, or that the memory is
+    too small for one that long, and nothing else; with octets enough, it has the encoding."""
+    if _CC is None:
+        return
+    pairs, questions = _of_fixtures()
+    rail = Rail([pair.tables for pair in pairs], _CC)
+    written = [
+        (q, got)
+        for q, got in zip(questions, rail.ask(questions))
+        if q.way == "e" and got.status == "OK"
+    ]
+    ask, wanted = [], []
+    for q, got in written:
+        octets = len(got.body) // 2
+        for capacity in sorted({0, octets // 2, max(octets - 1, 0), octets}):
+            ask.append(q._replace(capacity=capacity, scratch=TOLD))
+            wanted.append(got[:3] if capacity >= octets else None)
+    assert len(ask) > 150, len(ask)
+    for q, got, fits in zip(ask, rail.ask(ask), wanted):
+        if fits is None:
+            assert got.status in ("CAPACITY", "SCRATCH"), (pairs[q.codec].name, q, got)
+        else:
+            assert got[:3] == fits, (pairs[q.codec].name, q, got)
 
 
 # --- the fixtures ----------------------------------------------------------------------------------------------------

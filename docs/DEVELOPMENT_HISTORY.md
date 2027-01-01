@@ -289,6 +289,38 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — IF-5: the scratch memory of X.692's codec in C, told ahead of a call**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`; `test_cgen_ecn_codec.py`,
+  `runtime/c/test_ecn_codec.c`, `runtime/c/fuzz_ecn_codec.c`).
+  - **What it is.** The C codec could not say how much scratch memory a call needs: a caller learned it from the
+    answer `BCIR_ECN_SCRATCH`. Two functions tell it now, from the tables alone. `bcir_ecn_decode_scratch` takes the
+    octets of a message. `bcir_ecn_encode_scratch` takes how many values a value is made of and the octets of the
+    output. Neither looks at a message or a value, allocates, or calls itself.
+  - **How it is counted.** The generator counts what each operation of a plan takes (`_Needs`), in octets, and
+    writes nine numbers into the tables of the codec. What is at work at once is the deepest way through the plan,
+    and one way around it for each level of a structure within itself, up to the 64 levels that the runtime allows.
+    What lasts is counted once for what stands once in a value. An element of a list, or a structure within itself,
+    takes bits of its own, so a message of so many bits has no more of them than its bits pay for; an element
+    without bits is counted by the runtime, 2^20 for a message; an encoder has a value for each. The runtime holds
+    the sizes of its records to those that the generator counts with, and does not compile where one is greater.
+  - **What it costs.** Over the values of the fixtures that have no structure within itself, the amount told is 1.7
+    to 3.2 times the least that is enough for a decoder, and 1.7 to 3.9 times for an encoder with an output of the
+    encoding's size; the median is 2.1 and 2.5. For the fixture with a structure within itself it is 5 to 8 times
+    and 10 to 18 times, as it is counted as deep as the bits or the values let it go. For the fixture with elements
+    without bits a decoder is told 32 megabytes: what 2^20 of them take.
+  - **In the runtime.** What a field is told in characters is kept in room of the element's own, which it has once.
+    It was kept anew each time that it changed, up to the 100 times that an encoder goes over a value.
+  - **Evidence.** With the amount told no call answers `BCIR_ECN_SCRATCH`: over the fixtures and bits near their
+    encodings, over every row of the oracle and of the module by each set of PER, over random specifications and
+    random types with damaged encodings, 64 levels deep, and with 2^20 elements without bits. The numbers of 19 small
+    plans are worked by hand from the rules. The harness holds each term of the two sums, and the fuzz target holds
+    the amount on every message and on every value that it writes. `cgen-ecn-codec.json` has 69 more rows, each seen
+    caught by the test that it names.
+  - **Found on the way.** `Load ::= OCTET STRING (CONTAINING Load)` is never planned: the oracle's planner does not
+    come back from it (`ecn_plan._uniform`). And for one random specification of depth 3 in 400 (seed 205 of
+    `asn1_x692_peer`) the C takes an encoding with bits behind it that the oracle refuses, where a NULL's space goes
+    to the end of #OUTER in units of three bits. Both are so on the tree before this work, and neither is repaired.
+
 - **2027-01-01 — IF-5: the four sets of PER in X.692's codec in C**
   (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `bcir/asn1/ecn_builtin.py`;
   `test_cgen_ecn_codec.py`, `cgen_ecn_codec_rows.py`, `test_asn1_x692_sets.py`).

@@ -76,6 +76,7 @@ struct node {
   uint8_t is_made;
   const uint8_t *made;
   const alone *sorted;
+  uint32_t *spelled; /* room for the characters that it is told, once there is need of it */
   spot spot;
 };
 
@@ -1373,8 +1374,14 @@ static int say(machine *m, const bcir_ecn_told *t, scalar what, const char *name
     r->other.where = name;
     r->other.what = "the value given is not what it tells (X.692 21.3.4)";
   }
-  if (!same_scalar(&n->said, &what)) {
-    if (!keep(m, &what)) return 0;
+  if (!same_scalar(&n->said, &what)) { /* its characters in room of its own, which it has for all times */
+    if (what.form == BCIR_ECN_TEXT) {
+      unsigned i;
+      if (n->spelled == NULL) n->spelled = (uint32_t *)lasting(m, MAX_ITEMS * sizeof *n->spelled);
+      if (n->spelled == NULL) return 0;
+      for (i = 0; i < what.size; i++) n->spelled[i] = what.text[i];
+      what.text = n->spelled;
+    }
     n->said = what;
   }
   n->said_in = r->turn;
@@ -3272,6 +3279,7 @@ static void write_element(machine *m, frame *f) {
       n->given_in = 0;
       n->is_made = 0;
       n->made = NULL;
+      n->spelled = NULL;
       *r->link = n;
     }
     begin_spot(&n->spot, f->pos);
@@ -5170,6 +5178,60 @@ static bcir_ecn_status say_why(const machine *m, bcir_ecn_why *why) {
     why->what = m == NULL ? "the scratch memory is too small" : m->what;
   }
   return m == NULL ? BCIR_ECN_SCRATCH : (bcir_ecn_status)m->status;
+}
+
+/* --- how much scratch memory is enough ---------------------------------------------------------------------------- */
+
+/* The generator counts what the tables make this runtime take (`cgen_ecn_codec._Needs`), with these sizes for its
+ * records. None is greater here, whatever the machine: a greater one does not compile. */
+typedef char frame_is_counted[sizeof(frame) <= 456u ? 1 : -1];
+typedef char value_is_counted[sizeof(value_t) <= 32u ? 1 : -1];
+typedef char run_is_counted[sizeof(run) <= 336u ? 1 : -1];
+typedef char node_is_counted[sizeof(node) <= 184u ? 1 : -1];
+typedef char slot_is_counted[sizeof(slot) <= 96u ? 1 : -1];
+typedef char way_is_counted[sizeof(way) <= 24u ? 1 : -1];
+typedef char pointer_is_counted[sizeof(void *) <= 8u ? 1 : -1];
+typedef char others_are_counted[sizeof(pair) <= 96u && sizeof(within) <= 96u && sizeof(inside) <= 96u &&
+                                sizeof(standing) <= 96u && sizeof(closing) <= 96u && sizeof(sum) <= 96u &&
+                                sizeof(alone) <= 96u && 2u * sizeof(span) <= 96u ? 1 : -1];
+
+/* A sum and a product that stop at the greatest number. */
+static uint64_t and_more(uint64_t a, uint64_t b) {
+  return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+static uint64_t times(uint64_t a, uint64_t b) {
+  return a != 0u && b > UINT64_MAX / a ? UINT64_MAX : a * b;
+}
+
+/* What every call takes: this machine where the memory begins an octet of eight, the levels of what may stand within
+ * itself, and what is at work at once where a structure stands within itself `levels` times. */
+static uint64_t at_once(const bcir_ecn_codec *codec, uint64_t levels) {
+  const bcir_ecn_needs *n = codec->needs;
+  uint64_t fixed = ((sizeof(machine) + 7u) & ~(size_t)7u) + 16u;
+  fixed += (codec->withins * sizeof(uint16_t) + 7u) & ~(size_t)7u;
+  return and_more(and_more(fixed, n->deep), times(n->again, levels + 1u));
+}
+
+static size_t told(uint64_t octets) {
+  return octets > SIZE_MAX ? SIZE_MAX : (size_t)octets;
+}
+
+size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size) {
+  const bcir_ecn_needs *n = codec == NULL ? NULL : codec->needs;
+  uint64_t levels = MAX_LEVELS, total;
+  if (n == NULL) return 0;
+  if (n->lap != 0u && bits_of(size) / n->lap < levels) levels = bits_of(size) / n->lap;
+  total = and_more(at_once(codec, levels), and_more(n->read, times(n->read_each, size)));
+  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));
+}
+
+size_t bcir_ecn_encode_scratch(const bcir_ecn_codec *codec, size_t values, size_t capacity) {
+  const bcir_ecn_needs *n = codec == NULL ? NULL : codec->needs;
+  uint64_t total;
+  if (n == NULL) return 0;
+  total = and_more(at_once(codec, values < MAX_LEVELS ? values : MAX_LEVELS), n->write);
+  return told(and_more(total, and_more(times(n->write_each, values), times(n->write_octet, capacity))));
 }
 
 bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, uint8_t *out,

@@ -42,7 +42,11 @@ the tables have what `per` and `ecn_builtin` have:
 
 The shape of the values comes from the plan as well (`Shape`). It says in which order the runtime has the components of a
 structure, and gives a value of the Python rail in the form that the runtime has. A set in order is read in the order of
-its encoding, which `Shape.in_order` says."""
+its encoding, which `Shape.in_order` says.
+
+The tables of a codec end with how much scratch memory the runtime takes for it at the most (`_Needs`): what is at work
+at once, and what lasts of a message for each octet and of a value for each of its values. The runtime's
+`bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` add these numbers up for a caller, ahead of a call."""
 
 from __future__ import annotations
 
@@ -81,6 +85,7 @@ from .ecn_codec import (
     Repetition,
     Replaced,
     Shown,
+    Sized,
     String,
     Tag,
     Tagged,
@@ -121,9 +126,11 @@ from .ecn_mappings import (
 from .ecn_notation import EcnError
 from .ecn_plan import Planner
 from .ecn_transforms import Chain, Step
+from .layout import layout
 from .per import PerRules, PerVariant
 from .schema import Choice, Primitive, SequenceOf, SetOf, Sequence, Set, resolve
 from .tags import Universal
+from .tlv import Asn1Error
 from .values import BitString, type_characters
 
 #: How many codes there may be for the elements of a string, or for one that tells its own end.
@@ -592,6 +599,317 @@ class _Plan:
         return {id(elements[n][0]) for n in seen}
 
 
+#: What the records of `bcir_ecn_codec.c` take at the most, in octets, where a pointer has 64 bits: a frame, a value,
+#: what is kept of a run, of an element and of a component that something asks for, what leads to one, and any other.
+#: The runtime holds its own records to these numbers, so what is counted here is no less than what it takes.
+_FRAME, _VALUE, _RUN, _NODE, _SLOT, _WAY, _POINTER, _RECORD = 456, 32, 336, 184, 96, 24, 8, 96
+#: The octets of the characters that a field is told, or that a list of transforms gives: 64 of them.
+_SPELLED = 256
+#: How often a structure may be entered that is within itself already, and once more: `MAX_LEVELS` of the runtime.
+_LEVELS = 64
+
+
+class _Needs:
+    """How much scratch memory the runtime takes at the most for the codec of a plan, in octets: the numbers of
+    `bcir_ecn_needs`, which `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` work with.
+
+    All that the runtime takes is what is at work at once, which is given back, and what lasts until a call ends. An
+    operation at work takes no more than `_at_work` says, and the operations at work at once are on one way through the
+    plan; where the plan leads back into itself, the runtime allows no more than `_LEVELS` times around. What lasts is
+    counted for each operation once, by `_kept`, where it stands once in a value. What can stand there any number of
+    times is an element of a list, or a structure within itself: each such time takes bits of its own, no fewer than
+    `_least` finds, or it is an element without bits, which the runtime counts for the whole message; an encoder has a
+    value for each. The octets of strings are counted by their elements, and what is kept of whole encodings by the
+    octets of these."""
+
+    def __init__(self, plan: _Plan, whole: Whole):
+        self.plan, self.ops = plan, plan.ops
+        self.told = sum(1 for op in self.ops for _ in _told_by(op))
+        self.texts = any(
+            one.category == "characterstring" for op in self.ops for one in _told_by(op)
+        )
+        self.loops = plan._loops()
+        #: What an operation leads to each time that it is at work; of these the elements of a list, and what leads
+        #: back into a structure that the plan is within already.
+        self.parts: dict[int, list[Op]] = {}
+        self.elements: dict[int, list[Op]] = {}
+        self.back: dict[int, list[Op]] = {}
+        for op in self.ops:
+            parts = [op.op, op.other] if isinstance(op, Both) else list(_parts_of(op))
+            back = [one for one in parts if id(op) in self.loops and plan.within[id(one)]]
+            self.parts[id(op)] = parts
+            self.back[id(op)] = back
+            self.elements[id(op)] = [
+                one for one in parts if _is_list(op) and one is op.op and not _among(one, back)
+            ]
+        units = {
+            id(one): one for op in self.ops for one in (*self.elements[id(op)], *self.back[id(op)])
+        }
+        least = self._fewest({id(op): self._least(op) for op in self.ops})
+        read = self._over(lambda op, parts: self._kept(op, False) + self._all(op, parts), True)
+        write = self._over(lambda op, parts: self._kept(op, True) + self._all(op, parts), True)
+        at_work = self._over(lambda op, parts: self._at_work(op) + max(parts, default=0), False)
+        first, again = whole.op, [units[one] for one in units if one in self.loops]
+        run = _FRAME + _RUN + len(plan.keys) * _POINTER + 64
+        standing = self.told * (_RECORD + _SPELLED)
+        #: An element of a list is a value, and one more where the list stands for the fields of a structure.
+        cell = _VALUE * (1 + any(isinstance(op, Mapping) for op in self.ops))
+        none = [one for one in units.values() if not least[id(one)]]
+        rate = max(
+            (
+                -(-(read[id(one)] + cell) // least[id(one)])
+                for one in units.values()
+                if least[id(one)]
+            ),
+            default=0,
+        )
+        rate += sum(
+            (read[id(one)] + cell) * (_LEVELS + 2 if id(one) in self.loops else 1) for one in none
+        )
+        data, empty = self._data()
+        #: What is kept or copied whole is part of what is around it, and may stand in itself as often as the plan:
+        #: the bits that are turned round, the octets of a string that contains an encoding, and that encoding.
+        turns = self._often(lambda op: getattr(op, "reversal", "")) + bool(whole.outer.reversal)
+        strings = self._often(lambda op: isinstance(op, Containing))
+        contents = strings + self._often(_in_order)
+        every = max((read[id(one)] + write[id(one)] for one in units.values()), default=0)
+        self.deep = at_work[id(first)] + run + max(read.values())
+        self.again = max((at_work[id(one)] for one in again), default=0) * max(plan.within.values())
+        self.lap = self._lap(again, least)
+        self.read = read[id(first)] + standing + 2 * _VALUE + 64
+        self.read_each = 8 * rate + data * (1 + strings) + turns
+        self.read_empty = max(
+            [read[id(one)] + cell for one in none if self._may_be_empty(one)] + [empty]
+        )
+        self.write = write[id(first)] + self.read + standing
+        self.write_each = every + cell + _VALUE + 2 * _POINTER + _RECORD
+        self.write_octet = contents + turns + data * (1 + strings) + 2
+
+    def _often(self, which) -> int:
+        """How often the operations that `which` picks may stand within one another: each once, and one that the plan
+        leads back into as often as the runtime lets it."""
+        return sum(_LEVELS + 2 if id(op) in self.loops else 1 for op in self.ops if which(op))
+
+    def _over(self, of, once: bool) -> dict[int, int]:
+        """For each operation what `of` makes of it and of what it leads to: without what leads back into the plan, and
+        with `once` without the elements of lists too. The plan leads nowhere twice then."""
+        out: dict[int, int] = {}
+        begun: set[int] = set()
+        waiting = [(op, False) for op in reversed(self.ops)]
+        while waiting:
+            op, done = waiting.pop()
+            if id(op) in out:
+                continue
+            cut = self.back[id(op)] + (self.elements[id(op)] if once else [])
+            parts = [one for one in self.parts[id(op)] if not _among(one, cut)]
+            if not done:
+                if id(op) in begun:
+                    raise _NotTold(op.name)
+                begun.add(id(op))
+                waiting.append((op, True))
+                waiting += [(one, False) for one in parts if id(one) not in out]
+                continue
+            out[id(op)] = of(op, [out[id(one)] for one in parts])
+        return out
+
+    def _lap(self, units: list[Op], least: dict[int, int]) -> int:
+        """The fewest bits of one time around the plan: each of the structures that it leads through on a way back to
+        where it was takes its own."""
+        far = float("inf")
+        reach: dict[int, set[int]] = {}
+        for unit in units:
+            seen, waiting, found = {id(unit)}, [unit], set()
+            for op in waiting:
+                cut = self.back[id(op)] + self.elements[id(op)]
+                found |= {id(one) for one in cut}
+                for one in self.parts[id(op)]:
+                    if id(one) not in seen and not _among(one, cut):
+                        seen.add(id(one))
+                        waiting.append(one)
+            reach[id(unit)] = found
+        names = list(reach)
+        dist = {a: {b: least[a] if b in reach[a] else far for b in names} for a in names}
+        for k in names:
+            for a in names:
+                for b in names:
+                    if dist[a][k] + dist[k][b] < dist[a][b]:
+                        dist[a][b] = dist[a][k] + dist[k][b]
+        around = min((dist[a][a] for a in names), default=far)
+        return 0 if around == far else int(around)
+
+    @staticmethod
+    def _all(op: Op, parts: list[int]) -> int:
+        """What the parts of an operation take together: one of its alternatives, and each of its components."""
+        return max(parts, default=0) if isinstance(op, (Alternatives, Both)) else sum(parts)
+
+    def _fewest(self, own: dict[int, int]) -> dict[int, int]:
+        """The fewest bits of an operation with what it always leads to, where `own` has its own: nothing of what may
+        be absent, of the elements of a list, or of what leads back into the plan."""
+        out: dict[int, int] = {}
+        begun: set[int] = set()
+
+        def always(op: Op) -> list[list[Op]]:
+            """The operations of which each is there, or one of each list."""
+            back = self.back[id(op)]
+            if isinstance(op, Alternatives):
+                return [[member.op for member in op.members]]
+            if isinstance(op, Concatenation):
+                there = [
+                    [member.op]
+                    for member in op.members
+                    if member.optional is None and not member.mapped
+                ]
+                return [one for one in there if not _among(one[0], back)]
+            if isinstance(op, Both):
+                return [[op.op, op.other]]
+            if isinstance(op, Tagged):
+                return [[op.tag], [op.op]]
+            if isinstance(op, (Held, Replaced, Mapping, Containing)) and op.op is not None:
+                return [[op.op]]
+            return []
+
+        waiting = [(op, False) for op in reversed(self.ops)]
+        while waiting:
+            op, done = waiting.pop()
+            if id(op) in out:
+                continue
+            groups = always(op)
+            inner = [one for group in groups for one in group if not _among(one, self.back[id(op)])]
+            if not done:
+                if id(op) in begun:
+                    raise _NotTold(op.name)
+                begun.add(id(op))
+                waiting.append((op, True))
+                waiting += [(one, False) for one in inner if id(one) not in out]
+                continue
+            bits = own[id(op)]
+            for group in groups:
+                if any(_among(one, self.back[id(op)]) for one in group):
+                    continue
+                bits += min(out[id(one)] for one in group)
+            out[id(op)] = bits
+        return out
+
+    @staticmethod
+    def _least(op: Op) -> int:
+        """No more bits than an operation takes besides what it leads to."""
+        if isinstance(op, PerLeaf):
+            try:
+                return layout(op.kind, "aper" if _aligned(op) else "uper").min_bits
+            except Asn1Error:
+                return 0
+        if isinstance(op, PerParts):
+            return sum(1 for member in op.members if member.mapped)
+        if isinstance(op, PerChoice):
+            return min(len(op.root) - 1, 255).bit_length()
+        if isinstance(op, PerList):
+            low, high = per._size_root(op.kind)  # a list of one size has no bits for it
+            return 8 if high is None else (high - low).bit_length()
+        if isinstance(op, (Number, Blank, Truth)):
+            return op.fixed or 0
+        return 0
+
+    def _members(self, op: Op) -> int:
+        """How many components, alternatives or fields an operation has to do with."""
+        inner = getattr(op, "op", None)
+        own = len(getattr(op, "members", ())) + len(getattr(op, "heads", ()))
+        if isinstance(op, (Replaced, Mapping)) and inner is not None:
+            names = getattr(getattr(op, "values", None), "names", ())
+            own += 8 + 2 * len(getattr(inner, "members", ())) + 3 * len(names)
+        return own
+
+    def _at_work(self, op: Op) -> int:
+        """What an operation takes while it is at work, and gives back: three frames at the most, for the element, for
+        the operation and for one that is tried or has a handle; a value that is made for it, and what is compared or
+        looked through of its value; what leads to the components that are asked for, and the structures that are there
+        for them; a bit, a pointer and a value for each component; and a run where it contains an encoding. What has
+        no parts has no frame of its own."""
+        ways = (len(self.plan.keys) + 2) * _WAY
+        if isinstance(op, _LEAVES):
+            return 2 * _FRAME + 2 * _VALUE + _RECORD + ways + 64
+        frames = _frames(op)
+        slots = sum(self.plan.size[key] for key, _ in frames if key in self.plan.size)
+        out = 3 * _FRAME + 4 * _VALUE + 3 * _RECORD + ways
+        out += len(frames) * (_POINTER + _WAY) + slots * _SLOT
+        out += self._members(op) * (1 + _POINTER + _VALUE) + 64
+        if isinstance(op, Containing) or _in_order(op):
+            out += _FRAME + _RUN + len(self.plan.keys) * _POINTER + 2 * _RECORD
+        if isinstance(op, Mapping):
+            out += _SPELLED
+        return out
+
+    def _kept(self, op: Op, writes: bool) -> int:
+        """What lasts of an operation: for a decoder the values that it makes, for an encoder what it keeps of an
+        element from one time over the value to the next."""
+        run = self.told * (_RECORD + _SPELLED) if isinstance(op, Containing) else 0
+        if writes:
+            noted = id(op) in self.plan.noted
+            kept = _NODE + (_SPELLED if self.texts else 0) if noted else 0
+            return kept if isinstance(op, PerLeaf) else run + _RECORD + kept
+        if isinstance(
+            op, PerLeaf
+        ):  # its value is the element's, and the octets of a string are counted by themselves
+            return 0
+        out = run + (self._members(op) + 2) * _VALUE + _RECORD
+        return out + (_SPELLED if isinstance(op, Mapping) else 0)
+
+    def _data(self) -> tuple[int, int]:
+        """The octets that the elements of strings take for each octet of a message, and for an element without bits
+        where there can be one."""
+        rate, empty = 1, 0
+        for op in self.ops:
+            each, bits = 0, 8
+            if isinstance(op, PerLeaf):
+                kind = resolve(op.kind)
+                if _type_form(op) == "TEXT":
+                    each = 4
+                    if kind.universal != Universal.UTF8_STRING:
+                        alphabet = per._alphabet_of(kind)
+                        bits = per.char_bits_for(kind.universal, alphabet, op.variant)[0]
+            elif isinstance(op, String):
+                each = 4 if op.category == "characterstring" else 1
+                sizes = [len(code) for code, _, _ in _Tables._codes(op)] if op.op.chain else []
+                bits = min(sizes) if sizes else op.op.width or 0
+            if each and not bits:
+                empty = max(empty, each)
+            if each:
+                rate = max(rate, -(-8 * each // max(bits, 1)))
+        return rate, empty
+
+    @staticmethod
+    def _may_be_empty(op: Op) -> bool:
+        """Whether an operation may take no bits at all, as far as the plan says: what has a size of its own does not."""
+        seen: set[int] = set()
+
+        def sized(one: Op) -> Sized:
+            if id(one) in seen:
+                return Sized()
+            seen.add(id(one))
+            return one.sized([sized(part) for part in one.made_of()])
+
+        return not sized(op).bits
+
+    def text(self) -> str:
+        names = ("deep", "again", "lap", "read", "read_each", "read_empty", "write", "write_each")
+        return _struct("needs", **{name: getattr(self, name) for name in (*names, "write_octet")})
+
+
+#: The operations that have no parts, and so no frame but that of their element, or of one that is tried.
+_LEAVES = (PerLeaf, Number, Blank, Truth, Checksum)
+
+
+class _NotTold(Exception):
+    """A plan of which the memory is not told: it leads back into itself where nothing is counted."""
+
+
+def _among(op: Op, ops: list[Op]) -> bool:
+    return any(op is one for one in ops)
+
+
+def _is_list(op: Op) -> bool:
+    return isinstance(op, Repetition) and not isinstance(op, String)
+
+
 def _frames(op: Op) -> list[tuple[object, Want | None]]:
     """The structures that are there while an operation is at work, and what is wanted of each."""
     out = [*getattr(op, "frames", ()), *((key, want) for key, want, _ in getattr(op, "heads", ()))]
@@ -668,8 +986,8 @@ _NARROW = {
     32: """align.unit bits.size box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
         layer.parts layer.strays letters.ranges limits.numbers mapping.count mapping.given mapping.parts mapping.rest
         mapping.strays member.gones member.number order.parts pads.aside parts.heads parts.members per.codes
-        per.numbers pointer.unit share.part step.count step.pad step.size string.backs string.codes way.part
-        whole.unit""",
+        needs.lap per.numbers pointer.unit share.part step.count step.pad step.size string.backs string.codes
+        way.part whole.unit""",
 }
 _BITS = {member: bits for bits, members in _NARROW.items() for member in members.split()}
 
@@ -1689,15 +2007,23 @@ class _Tables:
         ops = [self._operation(op) for op in self.plan.ops]
         whole, of = self._whole(self.codec.whole), f"{self._ops}[{len(ops)}]"
         rows = "\n".join(_folded(f"    {op},", "        ") for op in ops)
+        try:
+            needs = self._one("needs", _Needs(self.plan, self.codec.whole).text())
+        except _NotTold:
+            needs = ""
         codec = _struct(
-            "codec", whole=whole, keys=len(self.plan.keys), withins=max(self.plan.within.values())
+            "codec",
+            whole=whole,
+            keys=len(self.plan.keys),
+            withins=max(self.plan.within.values()),
+            needs=needs,
         )
         return "\n".join(
             (
                 f"static const bcir_ecn_op {of};",
                 *self.out,
                 f"static const bcir_ecn_op {of} = {{\n{rows}\n}};",
-                f"const bcir_ecn_codec {self.name} = {codec};\n",
+                _folded(f"const bcir_ecn_codec {self.name} = {codec};") + "\n",
             )
         )
 
