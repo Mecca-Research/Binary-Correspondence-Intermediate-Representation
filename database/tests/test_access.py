@@ -16,7 +16,10 @@ from database import warehouse as w
 
 
 def archive(path="model/reader.json", *, link=False):
-    info = zipfile.ZipInfo(path)
+    # ZipInfo(path) rewrites backslashes on Windows. Preserve the literal
+    # member name in both ZIP headers so each platform gets the same input.
+    info = zipfile.ZipInfo()
+    info.filename = path
     info.create_system = 3
     info.external_attr = (0o120777 if link else 0o100644) << 16
     stream = io.BytesIO()
@@ -123,8 +126,12 @@ class Access(unittest.TestCase):
             "/root",
             "model/C:/a.json",
         ):
-            with self.assertRaises(ValueError):
-                w.unpack(archive(path), self.root, "model", spec)
+            with self.subTest(member=path):
+                raw = archive(path)
+                with zipfile.ZipFile(io.BytesIO(raw)) as reader:
+                    self.assertEqual(reader.infolist()[0].orig_filename, path)
+                with self.assertRaises(ValueError):
+                    w.unpack(raw, self.root, "model", spec)
         with self.assertRaises(ValueError):
             w.unpack(archive(link=True), self.root, "model", spec)
         with self.assertRaises(ValueError):

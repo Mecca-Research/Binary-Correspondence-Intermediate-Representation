@@ -1,0 +1,113 @@
+# Measuring language capability before knowledge ingestion
+
+[System sequence](BCIR_UNICODE_DATABASE_SLM_ROADMAP.md) ·
+[Wikipedia](BCIR_WIKIPEDIA_ROADMAP.md) · [Coding](BCIR_CODING_ROADMAP.md) ·
+[SLM laboratory](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/SLM_ROADMAP.md)
+
+**Proposed first experiment after portable optimization and before kernel
+fusion.** Freeze the scalar implementation, the portable optimized path,
+all 24 current profiles, input hashes, model state and question set. Keep
+the evaluation independent of the later host-specific kernel choice.
+
+## What can we attribute to Unicode?
+
+The Unicode build can answer questions about a spelling, encoding, boundary
+or collation key exactly. A model can learn how to use those features.
+Two languages can share an alphabet and assign different meanings and
+syntax to the same sequences. The Unicode tables alone cannot determine
+which interpretation is correct. A successful character lookup therefore
+does not establish reading comprehension. Test that distinction directly.
+
+| Arm | Available inputs | Question it answers |
+| --- | --- | --- |
+| A | Scalar Unicode and exact queries, no fit | Which tasks can the engine solve alone? |
+| B | Unicode records and supervised character tasks only | How far does character training transfer without prose? |
+| C | Language lessons with byte tokens and no record features | What does the prose teach by itself? |
+| D | Same lessons as C with real Unicode features | Does Unicode improve transfer per byte or step? |
+| E | Same as D with permuted features and with each head disabled in turn | Are gains tied to correct features? |
+| F | Frozen D with oracle spans, then live retrieval, then irrelevant spans | Is the limiting step language, evidence selection or grounding? |
+
+Use a fresh initialization for B–E. A model previously exposed to BCIR docs,
+code or GPT conversations cannot serve as the pure-language baseline. Keep
+Wikipedia, programming examples, answer keys and benchmark text out of B–E.
+For F initially supply short invented documents and counterfactual entities.
+Use real Wikipedia and code only after the Unicode optimization and kernel
+report. Save that later comparison as a distinct experiment.
+
+## Lesson sequence
+
+Each lesson needs authored demonstrations, a verifier, disjoint independent
+items, common errors, and a held-out transfer task. Use rights-cleared resources
+and first-language review. Start with English and at least two structurally
+different languages, including one whose writing system uses combining marks.
+Repeat the script-level regressions across every profile. Script coverage
+does not establish language coverage.
+
+| Course | Practice | Independent test |
+| --- | --- | --- |
+| 1. Orthography | Graphemes, spelling, punctuation, letter and word boundaries | Invented words, new fonts represented as text variants, decomposed forms and mixed scripts |
+| 2. Vocabulary and morphology | Word families, compounds, function words, agreement and inflection | Previously unseen roots, affixes and role reversals |
+| 3. Grammar | Dependencies, tense, negation, quantifiers, clauses and reference | Minimal pairs, novel combinations and ambiguous pronouns |
+| 4. Reading | Literal questions, paraphrase, temporal order and following multistep instructions | New short stories, contradictory statements and unanswerable questions |
+| 5. Discourse | Causality, coreference, argument, summary and correction | Longer passages, conflicting narrators, changed premises and evidence spans |
+| 6. Advanced language | Analogy, pragmatics, qualification, precise definitions and structured explanation | Unseen genres, unfamiliar concepts defined in-context and blinded rubric scoring |
+
+Separate passage comprehension from recall. A fact-free task must supply every
+premise or permit abstention. Introduce a new topic by giving the same question
+without a passage, with the right passage, and with a plausible distractor.
+
+## Measurement and promotion
+
+1. Split by source, topic, author, template family and morphological root before
+   creating variations. Deduplicate exact and near matches across all splits.
+   Keep sealed questions outside the training repositories. Record permission,
+   provenance, split digest, configuration, parameter count, bytes read, tokens,
+   updates, peak memory, hardware and elapsed time in the experiment ledger.
+2. Match bytes and update budgets across learned arms. Also report equal-time
+   comparisons. Use seeds 101, 202 and 303 and report each seed separately.
+   Measure bits per UTF-8 byte across tokenizers. Compare perplexity only with
+   a shared tokenizer. Report exact match, macro F1, entailment, reference
+   resolution, unsupported claims, calibration and abstention by task and language.
+3. As initial engineering gates, require exact scalar parity, at least 200
+   independent test items per scored skill and language, and a paired 95%
+   interval by source family. Do not treat repeated seeds as extra people or
+   unique questions. Advance a course provisionally at 85% on its held-out
+   tasks with fewer than 5% unsupported answers and no prior-course loss over
+   two percentage points. Revisit thresholds on the development split before
+   opening sealed tests. Publish failures and uncertain comparisons.
+4. Count requests answered exactly with zero learned calls, routed requests,
+   attended spans, bytes decoded, model tokens consumed or generated, and
+   retrieval, verifier and model time separately. Report avoided model calls
+   and token savings against the same task distribution and quality target.
+   Repository LOC and weight size cannot supply a bypass percentage.
+5. Add knowledge retrieval when supplied evidence closes a measured gap and
+   live retrieval can reproduce that gain. If even oracle spans fail, teach
+   reading and evidence use first. Begin code transfer after novel instructions,
+   compositional constraints and verifier feedback work reliably. Keep the
+   language-only checkpoint frozen as a control.
+
+## Education reporting
+
+Report a skill profile first. Label material by a published curriculum and
+grade band, then report the score on that material with its uncertainty.
+For example, a score on primary-school passages describes performance on
+those passages. It does not establish a child's age, IQ or general intelligence.
+
+Use independently normed and licensed tasks in each language before making
+human comparisons. Match permitted assistance, time, item exposure, response
+format and scoring. Blind human raters to model identity, report agreement,
+and assess floor, ceiling and item bias. Give percentile intervals against
+a named reference population only where comparability is demonstrated.
+Otherwise publish task results and mark human equivalence unestablished.
+No current Unicode or alignment result assigns a defensible human age.
+
+## Kernel and driver handoff
+
+Replay identical workloads after fusion. Record scalar and optimized outputs,
+first mismatch, cold and warm latency percentiles, throughput, cache misses
+when available, peak working set and fallback reason by host. Keep exact
+Unicode, mask and query contracts bit-identical. Report numerical tolerance
+and ranking changes separately for floating-point heads. Dispatch only on
+validated capabilities and shapes. Use this evidence to choose memory
+layout, scheduling, batching and feature probes for later drivers. Reopen
+the language comparison after any change that affects model outputs.

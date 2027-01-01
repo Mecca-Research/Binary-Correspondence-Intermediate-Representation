@@ -219,6 +219,14 @@ trials follow Hangul and retain the driver roadmap's prerequisites.
 
 ## 4. Model selection and the next handoff
 
+After the portable algorithm passes and before fusion, freeze the
+[language-only evaluation](BCIR_LANGUAGE_EVALUATION_ROADMAP.md).
+Use the kernel measurements to inform future driver design. Once the
+Unicode optimization and kernel trials are complete, start the
+[Wikipedia knowledge pilot](BCIR_WIKIPEDIA_ROADMAP.md) and the
+[LLVM-based coding curriculum](BCIR_CODING_ROADMAP.md) as separate
+experiments. These plans preserve the UC-10 and UC-11 gates above.
+
 **Next build — system optimization trials.** First capture a reproducible
 end-to-end baseline before tuning kernels or changing dispatch. Use the
 [five-table Hangul study and its 23 controls](https://github.com/Mecca-Research/Modular-AI/blob/main/coding/tools/slm/UC9_HANGUL.md),
