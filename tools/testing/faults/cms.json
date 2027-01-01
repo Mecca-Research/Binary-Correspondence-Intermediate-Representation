@@ -29,7 +29,8 @@
   "bcir.tests.test_cms:test_the_path_of_a_signer_is_for_the_purpose_and_looked_for_once",
   "bcir.tests.test_cms:test_content_of_another_type_than_data_has_its_type_signed",
   "bcir.tests.test_cms:test_a_signer_of_each_family_is_named_with_its_parameters",
-  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else"
+  "bcir.tests.test_cms:test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
+  "bcir.tests.test_cms:test_a_signer_names_its_algorithms_and_is_held_to_them"
  ],
  "faults": [
   {
@@ -640,6 +641,62 @@
    "new": "        salt = 1 << 16 if alg.padding == \"pss\" else None\n",
    "expects": "test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else",
    "path": "bcir/cms/signed.py"
+  },
+  {
+   "label": "CM-85 the algorithms that a signer names not held to",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if ALGORITHM_PROTECTION in signer.attributes:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "CM-86 the signature algorithm that a signer names not compared",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if not _one_algorithm(said, used):\n",
+   "new": "        if what == \"digest\" and not _one_algorithm(said, used):\n"
+  },
+  {
+   "label": "CM-87 the digest algorithm that a signer names not compared",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if not _one_algorithm(said, used):\n",
+   "new": "        if what == \"signature\" and not _one_algorithm(said, used):\n"
+  },
+  {
+   "label": "CM-88 a NULL and no parameters are two algorithms",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    return a.parameters == b.parameters or (a.parameters in absent and b.parameters in absent)\n",
+   "new": "    return a.parameters == b.parameters\n"
+  },
+  {
+   "label": "CM-89 a MAC algorithm for a signer's",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "        if node.tag != _SEQUENCE or second.tag != _SECOND:\n",
+   "new": "        if node.tag != _SEQUENCE:\n"
+  },
+  {
+   "label": "CM-90 a signer's algorithms not written",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    attrs.append({\"attrType\": oid_of(ALGORITHM_PROTECTION), \"attrValues\": [protection]})\n",
+   "new": ""
+  },
+  {
+   "label": "CM-91 the attribute of a signer's algorithms with two values, or unsigned",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "    ALGORITHM_PROTECTION: \"CMSAlgorithmProtection\",\n",
+   "new": ""
+  },
+  {
+   "label": "CM-92 the signature algorithm under another tag",
+   "expects": "test_a_signer_names_its_algorithms_and_is_held_to_them",
+   "path": "bcir/cms/signed.py",
+   "old": "Tag(TagClass.CONTEXT, 1, True)",
+   "new": "Tag(TagClass.CONTEXT, 2, True)"
   }
  ]
 }

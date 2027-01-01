@@ -444,7 +444,7 @@ class TCP:
     seq: int
     ack: int
     data_offset: int
-    reserved: int
+    reserved: int  # four bits as they are; the last of them is AE since RFC 9768, and was NS
     flags: int
     window: int
     checksum: int

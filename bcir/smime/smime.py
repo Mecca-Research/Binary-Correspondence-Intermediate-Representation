@@ -17,6 +17,10 @@ Sender field is one of the certificate's, where it has any (RFC 8550 §3), and a
 what it is for is one for signatures and for mail (§4.4.2, §4.4.4). An envelope reports one refusal for
 every failure to open, and so does one of AES-CBC whose content is no MIME entity: nothing authenticates
 it. The media type alone tells an S/MIME message, never the suffix of a file name, as §3.2.1 has it.
+
+Not here: the header protection of RFC 9788, which updates RFC 8551. An `hp` parameter is passed over wherever it stands,
+no header field of a protected entity takes the place of the message's own, and the sender is judged by the From and
+Sender of the message as it came.
 """
 
 from __future__ import annotations
@@ -24,18 +28,18 @@ from __future__ import annotations
 import dataclasses
 import os
 
-from bcir.asn1.tlv import decode_one
 from bcir.cms import compressed, enveloped, modules, signed
 from bcir.cms.recipients import uniform
 from bcir.cms.signed import CmsError
 from bcir.crypto.policy import ALGORITHMS
+from bcir.pkix import x509
 from bcir.pkix.x509 import EMAIL_ADDRESS
 from bcir.refusals import value_shown
 from bcir.smime import mime
 
-#: id-kp-emailProtection (RFC 5280 §4.2.1.12) and id-on-SmtpUTF8Mailbox (RFC 8398 §3).
+#: id-kp-emailProtection (RFC 5280 §4.2.1.12) and id-on-SmtpUTF8Mailbox (RFC 9598 §3).
 EMAIL_PROTECTION = "1.3.6.1.5.5.7.3.4"
-SMTP_UTF8_MAILBOX = "1.3.6.1.5.5.7.8.9"
+SMTP_UTF8_MAILBOX = x509.SMTP_UTF8_MAILBOX
 MAX_LAYERS = 16
 
 _SIGNATURE = ("application/pkcs7-signature", "application/x-pkcs7-signature")
@@ -163,15 +167,22 @@ class _Reader:
         certificates = [s.certificate for s in result.signers if s.certificate is not None]
         try:
             fields = [self.message.get(name) for name in ("From", "Sender")]
-            said = {a.lower() for f in fields if f is not None for a in mime.mailboxes(f)}
+            said = [mime.mailboxes(f) for f in fields if f is not None]
         except mime.MimeError:
             return "unreadable"
+        if fields[1] is not None and len(said[-1]) > 1:
+            return "unreadable"  # RFC 6854 §2.1: the Sender is one address, a group of it has one mailbox at most
         if not said or not certificates:
             return None
+        said = {address for field in said for address in field}
+        if not all(address.isascii() for address in said):
+            return "unreadable"  # an address beyond ASCII (RFC 6532) is none that this reader holds to a certificate
         known = set().union(*map(addresses, certificates))
         if not known:
             return "no-address"
-        return "matches" if said & {a.lower() for a in known} else "differs"
+        # RFC 8550 §3: without case, in ASCII. An SmtpUTF8Mailbox is no address in ASCII, and matches none (RFC 9598 §5).
+        known = {address.lower() for address in known if address.isascii()}
+        return "matches" if {address.lower() for address in said} & known else "differs"
 
 
 def _is_mime(content) -> bool:
@@ -181,13 +192,15 @@ def _is_mime(content) -> bool:
 
 def addresses(certificate) -> set[str]:
     """The mail addresses in a certificate (RFC 8550 §3): those of its subjectAltName, and of its subject's name. One beyond
-    ASCII (RFC 8398) is the address of no field that this reader takes, whose fields are in ASCII."""
+    ASCII (an SmtpUTF8Mailbox, RFC 9598) is the address of no field that this reader takes, whose fields are in ASCII."""
     found = set(certificate.subject.attributes(EMAIL_ADDRESS))
     for name in certificate.subject_alt_names or ():
         if name.kind == "rfc822Name":
             found.add(name.value)
         elif name.kind == "otherName" and name.value[0] == SMTP_UTF8_MAILBOX:
-            found.add(decode_one(name.value[1]).content.decode("utf-8", "replace"))
+            mailbox = x509.smtp_utf8_mailbox(name.value[1])
+            if mailbox is not None:
+                found.add(mailbox)
     return found
 
 

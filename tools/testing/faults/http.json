@@ -13,7 +13,8 @@
   "bcir.tests.test_http:test_a_line_is_held_to_the_rfcs_rule_by_an_automaton_as_by_its_chart",
   "bcir.tests.test_http:test_how_a_body_is_framed_is_not_the_callers_to_say",
   "bcir.tests.test_transport:test_a_tls_connection_ends_as_its_peer_says",
-  "bcir.tests.test_transport:test_a_tls_stream_keeps_no_data_that_it_has_handed_on"
+  "bcir.tests.test_transport:test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
+  "bcir.tests.test_http:test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar"
  ],
  "faults": [
   {
@@ -25,15 +26,15 @@
   },
   {
    "label": "HT-3 an unended line past the bound buffered",
-   "old": "            if len(self.buffer) > limit:\n",
-   "new": "            if False:\n",
+   "old": "        if at > limit or (at < 0 and len(self.buffer) > limit):\n",
+   "new": "        if at > limit:\n",
    "expects": "test_every_refusal_names_the_status_a_server_answers_with",
    "path": "bcir/net/http.py"
   },
   {
    "label": "HT-4 an ended line past the bound read",
-   "old": "        if at > limit:\n",
-   "new": "        if False:\n",
+   "old": "        if at > limit or (at < 0 and len(self.buffer) > limit):\n",
+   "new": "        if at < 0 and len(self.buffer) > limit:\n",
    "expects": "test_every_refusal_names_the_status_a_server_answers_with",
    "path": "bcir/net/http.py"
   },
@@ -207,7 +208,7 @@
   },
   {
    "label": "HT-29 a connection closed inside a message",
-   "old": "        if self.state != \"start\" or self.buffer:\n",
+   "old": "        if self.state != \"start\" or (self.buffer and not self.tunnel):\n",
    "new": "        if False:\n",
    "expects": "test_requests_are_framed_as_rfc_9112_section_6_says",
    "path": "bcir/net/http.py"
@@ -221,8 +222,8 @@
   },
   {
    "label": "HT-31 CONNECT without a host or a port",
-   "old": "            return \"authority\" if host and port else None\n",
-   "new": "            return \"authority\"\n",
+   "old": "                if host and port.isdigit() and len(port) <= 5 and int(port) <= 65535\n",
+   "new": "                if True\n",
    "expects": "test_the_request_target_is_rfc_3986s",
    "path": "bcir/net/http.py"
   },
@@ -533,6 +534,97 @@
    "new": "            if isinstance(event, engine.Closed):\n                self.eof = self.eof\n",
    "expects": "test_a_tls_stream_keeps_no_data_that_it_has_handed_on",
    "path": "bcir/hosted/net/transport.py"
+  },
+  {
+   "label": "HT-50 a CONNECT to a port past 65535",
+   "old": "port.isdigit() and len(port) <= 5 and int(port) <= 65535",
+   "new": "port.isdigit()",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-51 a CONNECT to port 0",
+   "old": "            port = port.lstrip(\"0\") if port else \"none\"\n",
+   "new": "            port = port or \"none\"\n",
+   "expects": "test_the_request_target_is_rfc_3986s",
+   "path": "bcir/net/http.py"
+  },
+  {
+   "label": "HT-52 a Host that is no host and port",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py",
+   "old": "            if not all(_HOST_FIELD.fullmatch(host.decode(\"latin-1\")) for host in hosts):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "HT-53 a transfer coding in an HTTP/1.0 message",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py",
+   "old": "        if coding and m.version < (1, 1):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "HT-54 a fold in a request read as a space",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py",
+   "old": "            if self.kind == \"request\" or not into or not _holds(\"field-line\", b\"x:\" + line):\n",
+   "new": "            if not into or not _holds(\"field-line\", b\"x:\" + line):\n"
+  },
+  {
+   "label": "HT-55 a fold in a response refused",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": "            if self.kind == \"request\" or not into or not _holds(\"field-line\", b\"x:\" + line):\n",
+   "new": "            if True:\n"
+  },
+  {
+   "label": "HT-56 a fold of what is no field content",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": " or not _holds(\"field-line\", b\"x:\" + line):\n",
+   "new": ":\n"
+  },
+  {
+   "label": "HT-57 a 2xx to CONNECT is read by its length",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": "            if method == \"CONNECT\" and 200 <= m.status < 300:\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "HT-58 a tunnel read on as messages",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": "        if self.tunnel and self.state == \"start\":\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "HT-59 a target that is too long answered as any line",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py",
+   "old": "                status = 414 if b\" \" in self.buffer[:limit] else 501\n",
+   "new": "                status = 400\n"
+  },
+  {
+   "label": "HT-60 a method that is too long answered as a target",
+   "expects": "test_every_refusal_names_the_status_a_server_answers_with",
+   "path": "bcir/net/http.py",
+   "old": "                status = 414 if b\" \" in self.buffer[:limit] else 501\n",
+   "new": "                status = 414\n"
+  },
+  {
+   "label": "HT-61 the Host field before the target's authority",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": "        return m.group(1) if m else self.field(\"host\")\n",
+   "new": "        return self.field(\"host\")\n"
+  },
+  {
+   "label": "HT-62 a CONNECT is for what its Host says",
+   "expects": "test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar",
+   "path": "bcir/net/http.py",
+   "old": "        if self.method == \"CONNECT\":\n            return self.target\n",
+   "new": ""
   }
  ]
 }

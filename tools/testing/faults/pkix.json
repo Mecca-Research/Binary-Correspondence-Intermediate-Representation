@@ -7,7 +7,7 @@
   "bcir.tests.test_pkix:test_ci_runs_the_suites_with_openssl_required",
   "bcir.tests.test_pkix:test_each_rule_of_section_6_1_refuses_with_its_code",
   "bcir.tests.test_pkix:test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
-  "bcir.tests.test_pkix:test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+  "bcir.tests.test_pkix:test_names_compare_as_rfc_5280_section_7_1_asks",
   "bcir.tests.test_pkix:test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
   "bcir.tests.test_pkix:test_the_compiled_backend_reads_every_certificate_the_host_trusts",
   "bcir.tests.test_pkix:test_the_end_entity_role_and_the_search_budget",
@@ -18,7 +18,16 @@
   "bcir.tests.test_pkix:test_the_policies_of_a_path_are_those_of_rfc_5280s_tree",
   "bcir.tests.test_pkix:test_a_policy_is_one_node_whatever_it_stands_under",
   "bcir.tests.test_pkix:test_a_search_looks_at_the_certificates_that_may_have_issued_what_it_has",
-  "bcir.tests.test_pkix:test_a_key_for_rsassa_pss_verifies_nothing_else"
+  "bcir.tests.test_pkix:test_a_key_for_rsassa_pss_verifies_nothing_else",
+  "bcir.tests.test_pkix:test_a_certificate_without_revocation_is_not_looked_up",
+  "bcir.tests.test_pkix:test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+  "bcir.tests.test_pkix:test_a_crl_is_signed_by_a_key_whose_certificate_says_so",
+  "bcir.tests.test_pkix:test_a_key_usage_and_a_purpose_are_consistent_with_each_other",
+  "bcir.tests.test_pkix:test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+  "bcir.tests.test_pkix:test_a_reference_name_is_one_and_a_path_has_a_certificate_once",
+  "bcir.tests.test_pkix:test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+  "bcir.tests.test_pkix:test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+  "bcir.tests.test_pkix:test_the_reasons_that_crls_are_of_decide_a_status_between_them"
  ],
  "faults": [
   {
@@ -32,28 +41,28 @@
    "label": "PX-2 a PrintableString outside its character set read",
    "old": "if kind == \"printable\" and not _PRINTABLE.match(text):",
    "new": "if False:",
-   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
    "path": "bcir/pkix/x509.py"
   },
   {
    "label": "PX-3 names compared with case",
-   "old": "    return text.lower() if text.isascii() else text\n",
-   "new": "    return text\n",
-   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "old": "text.translate(_ASCII_PREPARED).lower().split(\" \")",
+   "new": "text.translate(_ASCII_PREPARED).split(\" \")",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
    "path": "bcir/pkix/x509.py"
   },
   {
    "label": "PX-4 names compared with their white space",
-   "old": "    text = _WS.sub(\" \", text).strip(\" \")\n",
-   "new": "    text = text\n",
-   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "old": ".lower().split(\" \") if part)",
+   "new": ".lower().split(\" \"))",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
    "path": "bcir/pkix/x509.py"
   },
   {
    "label": "PX-5 every name taken to lie within every base",
    "old": "        return self.key[: len(base.rdns)] == base.key\n",
    "new": "        return True\n",
-   "expects": "test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
    "path": "bcir/pkix/x509.py"
   },
   {
@@ -219,14 +228,14 @@
   },
   {
    "label": "PP-7 an excluded subtree ignored",
-   "old": "            if _within(name, base, excluded=True):\n",
+   "old": "            if base.kind == kind and _within(name, base, excluded=True):\n",
    "new": "            if False:\n",
    "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
    "path": "bcir/pkix/path.py"
   },
   {
    "label": "PP-8 a permitted subtree ignored",
-   "old": "            if not any(_within(name, b, excluded=False) for b in same):\n",
+   "old": "            if same and not any(_within(name, b, excluded=False) for b in same):\n",
    "new": "            if False:\n",
    "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
    "path": "bcir/pkix/path.py"
@@ -253,9 +262,9 @@
    "path": "bcir/pkix/path.py"
   },
   {
-   "label": "PP-12 an incomparable form under an excluded constraint skipped",
-   "old": "            if base.kind != name.kind:\n                continue\n            if name.kind not in _COMPARABLE:\n",
-   "new": "            if base.kind != name.kind:\n                continue\n            if False:\n",
+   "label": "PP-12 an incomparable form under a constraint skipped",
+   "old": "        if bases and kind not in _COMPARABLE:\n",
+   "new": "        if False:\n",
    "expects": "test_name_constraints_hold_every_form_and_refuse_what_they_cannot_compare",
    "path": "bcir/pkix/path.py"
   },
@@ -338,8 +347,8 @@
   },
   {
    "label": "PP-24 a missing CRL tolerated where revocation is required",
-   "old": "        if inputs.revocation == \"required\":\n            raise PathError(\"revocation-unknown\"",
-   "new": "        if False:\n            raise PathError(\"revocation-unknown\"",
+   "old": "    if inputs.revocation == \"required\":\n        raise PathError(\"revocation-unknown\"",
+   "new": "    if False:\n        raise PathError(\"revocation-unknown\"",
    "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
    "path": "bcir/pkix/path.py"
   },
@@ -352,8 +361,8 @@
   },
   {
    "label": "PP-26 a CRL's signature unchecked",
-   "old": "        if verdict == \"ok\":\n            if issuer.key_usage",
-   "new": "        if True:\n            if issuer.key_usage",
+   "old": "        if verdict == \"ok\":\n            if not _may_sign_crls(issuer):",
+   "new": "        if True:\n            if not _may_sign_crls(issuer):",
    "expects": "test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide",
    "path": "bcir/pkix/path.py"
   },
@@ -636,6 +645,384 @@
    "new": "            signs = _SIGNING_ONLY\n",
    "expects": "test_a_key_for_rsassa_pss_verifies_nothing_else",
    "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "PP-53 a case beyond ASCII not folded",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py",
+   "old": "else stringprep.map_table_b2(ch))",
+   "new": "else ch)"
+  },
+  {
+   "label": "PP-54 no normalization of a name",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py",
+   "old": "text = unicodedata.ucd_3_2_0.normalize(\"NFKC\", \"\".join(mapped))",
+   "new": "text = \"\".join(mapped)"
+  },
+  {
+   "label": "PP-55 what is mapped to nothing stays in a name",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if ord(ch) not in _TO_NOTHING:\n",
+   "new": "        if True:\n"
+  },
+  {
+   "label": "PP-56 a prohibited code point compared folded",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py",
+   "old": "    if any(ch == \"\\ufffd\" or any(table(ch) for table in _PROHIBITED) for ch in text):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "PP-57 a space before a combining mark is a space",
+   "expects": "test_names_compare_as_rfc_5280_section_7_1_asks",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if ch == \" \" and not marked:\n",
+   "new": "        if ch == \" \":\n"
+  },
+  {
+   "label": "PP-58 an SmtpUTF8Mailbox with a local part in ASCII",
+   "expects": "test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+   "path": "bcir/pkix/x509.py",
+   "old": " or local.isascii()",
+   "new": ""
+  },
+  {
+   "label": "PP-59 an SmtpUTF8Mailbox with a domain in capitals",
+   "expects": "test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+   "path": "bcir/pkix/x509.py",
+   "old": " or domain != domain.lower():",
+   "new": ":"
+  },
+  {
+   "label": "PP-60 a byte order mark in an SmtpUTF8Mailbox",
+   "expects": "test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+   "path": "bcir/pkix/x509.py",
+   "old": "\"\\ufeff\" in text",
+   "new": "False"
+  },
+  {
+   "label": "PP-61 an SmtpUTF8Mailbox of another string type",
+   "expects": "test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+   "path": "bcir/pkix/x509.py",
+   "old": "    if not der or der[0] != 0x0C:\n",
+   "new": "    if not der:\n"
+  },
+  {
+   "label": "PP-62 a URI without an authority refused",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "    return host is None or _address(host) or dns_name_ok(host, wildcard=False)\n",
+   "new": "    return host is not None and (_address(host) or dns_name_ok(host, wildcard=False))\n"
+  },
+  {
+   "label": "PP-63 a URI whose authority has no host",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "    return host is None or _address(host) or dns_name_ok(host, wildcard=False)\n",
+   "new": "    return not host or _address(host) or dns_name_ok(host, wildcard=False)\n"
+  },
+  {
+   "label": "PP-64 a percent sign without its digits in a URI",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "=:@]|%[0-9A-Fa-f]{2}\"",
+   "new": "=:@%]|%[0-9A-Fa-f]{2}\""
+  },
+  {
+   "label": "PP-65 a URI's scheme begins with a digit",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "_URI_SCHEME = re.compile(r\"[A-Za-z][A-Za-z0-9+.\\-]*:\", re.ASCII)",
+   "new": "_URI_SCHEME = re.compile(r\"[A-Za-z0-9][A-Za-z0-9+.\\-]*:\", re.ASCII)"
+  },
+  {
+   "label": "PP-66 a URI's port that is no number",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "        not (port == \"\" or port.isdigit())\n",
+   "new": "        False\n"
+  },
+  {
+   "label": "PP-67 an address in brackets that is none",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "    return host.startswith(\"[\") == (\":\" in host)\n",
+   "new": "    return True\n"
+  },
+  {
+   "label": "PP-68 a URI constraint that is no host and no domain",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if base.kind == \"uniformResourceIdentifier\" and not dns_name_ok(\n",
+   "new": "        if False and not dns_name_ok(\n"
+  },
+  {
+   "label": "PP-69 a URI without a domain name passes a constraint on URIs",
+   "expects": "test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host",
+   "path": "bcir/pkix/path.py",
+   "old": "        if bases and kind == \"uniformResourceIdentifier\" and x509.uri_host(name.value) is None:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-70 an SmtpUTF8Mailbox escapes the constraints on mail",
+   "expects": "test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail",
+   "path": "bcir/pkix/path.py",
+   "old": "    return \"rfc822Name\" if _mailbox(name) is not None else name.kind\n",
+   "new": "    return name.kind\n"
+  },
+  {
+   "label": "PP-71 a critical certificatePolicies with a qualifier that is not read",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if cp.critical:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-72 issuerAltName not read",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "    ian = get(ISSUER_ALT_NAME)\n    if ian:\n",
+   "new": "    ian = get(ISSUER_ALT_NAME)\n    if False:\n"
+  },
+  {
+   "label": "PP-73 subjectInfoAccess not read",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        (get(SUBJECT_INFO_ACCESS), \"SubjectInfoAccessSyntax\", \"subjectInfoAccess\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-74 a critical freshestCRL",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        (FRESHEST_CRL, \"freshestCRL\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-75 a freshestCRL not read",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        _distribution_points(fresh.value, \"freshestCRL\")",
+   "new": "        pass"
+  },
+  {
+   "label": "PP-76 a distribution point of reasons alone",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if \"distributionPoint\" not in point and \"cRLIssuer\" not in point:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-77 a name relative to several CRL issuers",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            elif len(issuers) > 1:\n",
+   "new": "            elif False:\n"
+  },
+  {
+   "label": "PP-78 a path length without keyCertSign",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if cert.path_length is not None and \"keyCertSign\" not in cert.key_usage:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-79 an Ed25519 CA that signs no certificate",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            and cert.ca is True\n            and \"keyCertSign\" not in cert.key_usage\n",
+   "new": "            and cert.ca is True\n            and False\n"
+  },
+  {
+   "label": "PP-80 noRevAvail of a CA",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            (fields.get(\"ca\") is True, \"is a CA's\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-81 noRevAvail beside a distribution point",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            (bool(cdp), \"has cRLDistributionPoints\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-82 noRevAvail beside a freshestCRL",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            (bool(fresh), \"has a freshestCRL\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-83 noRevAvail beside a responder",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "            (AD_OCSP in methods, \"names an OCSP responder\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-84 noRevAvail that is no NULL",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        if ext and ext.value != b\"\\x05\\x00\":\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-85 a critical noRevAvail",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        (NO_REV_AVAIL, \"noRevAvail\"),\n",
+   "new": ""
+  },
+  {
+   "label": "PP-86 an empty directoryName as a subjectAltName",
+   "expects": "test_each_extension_that_is_processed_is_read_and_held_to_its_rules",
+   "path": "bcir/pkix/x509.py",
+   "old": "        return not name.value.empty\n",
+   "new": "        return True\n"
+  },
+  {
+   "label": "PP-87 a CRL signer without a key usage",
+   "expects": "test_a_crl_is_signed_by_a_key_whose_certificate_says_so",
+   "path": "bcir/pkix/path.py",
+   "old": "    return cert.version != 2 or (cert.key_usage is not None and \"cRLSign\" in cert.key_usage)\n",
+   "new": "    return cert.version != 2 or cert.key_usage is None or \"cRLSign\" in cert.key_usage\n"
+  },
+  {
+   "label": "PP-88 a critical entry extension of another certificate passed over",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "    if crl.entry_critical:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "PP-89 a date of invalidity not read",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "    if not x509._GENERALIZED.match(text):\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "PP-90 a CRL of a version that is not v2",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "    if \"version\" in tbs and not v2:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "PP-91 entry extensions without v2",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "        if \"crlEntryExtensions\" in entry and not v2:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-92 an empty list of revoked certificates",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "    if \"revokedCertificates\" in tbs and not tbs[\"revokedCertificates\"]:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "PP-93 a number twice in an indirect CRL refused",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "        if serial in revoked and not idp.get(\"indirectCRL\"):\n",
+   "new": "        if serial in revoked:\n"
+  },
+  {
+   "label": "PP-94 an issuingDistributionPoint that says nothing",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "        if extensions[ISSUING_DISTRIBUTION_POINT].value == b\"\\x30\\x00\":\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-95 an issuingDistributionPoint of two kinds",
+   "expects": "test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed",
+   "path": "bcir/pkix/path.py",
+   "old": "        if sum(bool(idp.get(field)) for field in only) > 1:\n",
+   "new": "        if sum(bool(idp.get(field)) for field in only) > 3:\n"
+  },
+  {
+   "label": "PP-96 the reasons of a certificate's point ignored",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "            reasons = _reasons(dp[\"reasons\"]) if \"reasons\" in dp else None\n",
+   "new": "            reasons = None\n"
+  },
+  {
+   "label": "PP-97 the reasons of a CRL ignored",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "        reasons=_reasons(idp[\"onlySomeReasons\"]) if \"onlySomeReasons\" in idp else None,\n",
+   "new": "        reasons=None,\n"
+  },
+  {
+   "label": "PP-98 CRLs of some reasons decide a status",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "    if decided >= ALL_REASONS:\n        return\n",
+   "new": "    if decided:\n        return\n"
+  },
+  {
+   "label": "PP-99 the point that the issuer's name is forgotten beside others",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp:\n",
+   "new": "    points = points if not cert.crl_distribution_points else []\n    for dp in cert.crl_distribution_points or ():\n        if \"distributionPoint\" in dp:\n"
+  },
+  {
+   "label": "PP-100 the reasons of a point and of its CRL added",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "            mask |= crl.reasons & reasons\n",
+   "new": "            mask |= crl.reasons | reasons\n"
+  },
+  {
+   "label": "PP-101 a CRL that names another point decides",
+   "expects": "test_the_reasons_that_crls_are_of_decide_a_status_between_them",
+   "path": "bcir/pkix/path.py",
+   "old": "        if of_the_crl is not None and of_the_crl.isdisjoint(map(_spelled, names)):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-102 a certificate without revocation looked up",
+   "expects": "test_a_certificate_without_revocation_is_not_looked_up",
+   "path": "bcir/pkix/path.py",
+   "old": "    if inputs.revocation == \"none\" or cert.no_revocation:\n",
+   "new": "    if inputs.revocation == \"none\":\n"
+  },
+  {
+   "label": "PP-103 a key usage that fits no use of the purpose",
+   "expects": "test_a_key_usage_and_a_purpose_are_consistent_with_each_other",
+   "path": "bcir/pkix/path.py",
+   "old": "        and not cert.key_usage & wanted\n",
+   "new": "        and False\n"
+  },
+  {
+   "label": "PP-104 a wildcard for a reference name",
+   "expects": "test_a_reference_name_is_one_and_a_path_has_a_certificate_once",
+   "path": "bcir/pkix/path.py",
+   "old": "        if not x509.dns_name_ok(value[:-1] if value.endswith(\".\") else value, wildcard=False):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-105 a reference mailbox that is none",
+   "expects": "test_a_reference_name_is_one_and_a_path_has_a_certificate_once",
+   "path": "bcir/pkix/path.py",
+   "old": "        if not x509.mailbox_ok(value):\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "PP-106 a certificate twice in a path",
+   "expects": "test_a_reference_name_is_one_and_a_path_has_a_certificate_once",
+   "path": "bcir/pkix/path.py",
+   "old": "    if len({cert.der for cert in path}) != n:\n",
+   "new": "    if False:\n"
   }
  ]
 }

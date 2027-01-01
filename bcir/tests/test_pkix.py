@@ -43,8 +43,13 @@ def _tlv(module: str, type_name: str, value) -> bytes:
     return encode_tlv(modules.type_(module, type_name).encode(value))
 
 
+def _utf8(text: str) -> bytes:
+    """A UTF8String of fewer than 128 octets, in DER."""
+    return b"\x0c" + bytes([len(text.encode())]) + text.encode()
+
+
 def _name(cn: str, *extra) -> tuple:
-    rdns = [[{"type": Oid((2, 5, 4, 3)), "value": b"\x0c" + bytes([len(cn)]) + cn.encode()}]]
+    rdns = [[{"type": Oid((2, 5, 4, 3)), "value": _utf8(cn)}]]
     for attr_oid, text in extra:
         rdns.append(
             [{"type": _oid(attr_oid), "value": b"\x16" + bytes([len(text)]) + text.encode()}]
@@ -211,9 +216,9 @@ def _verify(leaf, inters, anchors, role=None, **inputs):
     )
 
 
-def _code(fn, *args) -> str:
+def _code(fn, *args, **kwargs) -> str:
     try:
-        fn(*args)
+        fn(*args, **kwargs)
     except PkixError as exc:
         return exc.code
     return "ok"
@@ -386,21 +391,46 @@ def test_the_profile_refuses_what_rfc_5280_forbids_with_its_reason():
     assert _code(x509.read_certificate, mismatch) in ("profile", "unsupported")
 
 
-def test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks():
+def test_names_compare_as_rfc_5280_section_7_1_asks():
+    """§7.1: the string preparation of RFC 4518 with the case folding of RFC 3454's table B.2, whatever the string type."""
+
     def name(*rdns):
         return x509._name(
             ("rdnSequence", [[{"type": t, "value": v} for t, v in rdn] for rdn in rdns])
         )
 
+    def bmp(text):
+        return b"\x1e" + bytes([2 * len(text)]) + text.encode("utf-16-be")
+
     cn = _oid("2.5.4.3")
     printable = name([(cn, b"\x13\x0aExample CA")])
-    utf8_lower = name([(cn, b"\x0c\x0cexample   ca")])
-    assert printable.matches(utf8_lower)  # case, white space and string type fold away
-    assert not printable.matches(name([(cn, b"\x0c\x09Example C")]))
-    accented = name([(cn, "Évry".encode().join([b"\x0c\x05", b""]))])
-    assert not accented.matches(
-        name([(cn, "évry".encode().join([b"\x0c\x05", b""]))])
-    )  # exact past ASCII
+    # case, white space and string type fold away
+    assert printable.matches(name([(cn, _utf8("example   ca"))]))
+    assert not printable.matches(name([(cn, _utf8("Example C"))]))
+    for one, other in (
+        ("\u00c9vry", "\u00e9vry"),  # a case beyond ASCII
+        ("Stra\u00dfe", "STRASSE"),  # a letter that folds to two
+        ("\ufb01n", "FIN"),  # a compatibility form
+        ("\u212bngstr\u00f6m", "\u00e5ngstro\u0308m"),  # composed and not
+        ("soft\u00adhyphen", "softhyphen"),  # mapped to nothing
+        ("zero\u200bwidth", "zerowidth"),
+        (
+            "no\u00a0break\tspace ",
+            "no break space",
+        ),  # every space is a space, and a run of them one
+        ("\u212a", "k"),  # the Kelvin sign
+    ):
+        assert name([(cn, _utf8(one))]).matches(name([(cn, _utf8(other))])), (one, other)
+        assert name([(cn, _utf8(one))]).matches(name([(cn, bmp(other))])), (one, other)
+    for one, other in (
+        ("a b", "ab"),
+        ("a \u0301b", "a\u0301b"),  # a space that a combining mark follows is none of §2.6.1
+        (" \u0301a", "\u0301a"),  # and is not taken from an end
+        ("x\ue000", "X\ue000"),  # a prohibited code point: the value matches its own text alone
+    ):
+        assert not name([(cn, _utf8(one))]).matches(name([(cn, _utf8(other))])), (one, other)
+    assert name([(cn, _utf8("x\ue000"))]).matches(name([(cn, bmp("x\ue000"))]))
+    assert x509.prepared("x\ue000") is None and x509.prepared("\ufffd") is None
     assert printable.within(name()) and not name().within(printable)
     try:
         name([(cn, b"\x13\x05a@b.c")])
@@ -408,6 +438,16 @@ def test_names_compare_ascii_first_as_rfc_5280_section_7_1_asks():
         assert exc.code == "der"
     else:
         raise AssertionError("a PrintableString with '@' was read")
+    # and so in a path: an issuer named in another case chains, and an excluded subtree holds a subject in another case
+    root = x509.read_certificate(make("Cr\u00e9dit", "Cr\u00e9dit", "root", "root", ca=True))
+    excluded = {"excludedSubtrees": [{"base": ("directoryName", _name("\u00e9vry"))}]}
+    for extensions, told in (
+        ([], "ok"),
+        ([_ext("2.5.29.30", True, "NameConstraints", excluded)], "name-constraints"),
+    ):
+        ica = make("ica", "CR\u00c9DIT", "ica", "root", ca=True, extensions=extensions)
+        leaf = x509.read_certificate(make("\u00c9VRY", "ica", "leaf", "ica"))
+        assert _verify(leaf, [x509.read_certificate(ica)], [root]).code == told
 
 
 # --- validation -----------------------------------------------------------------------------
@@ -526,7 +566,10 @@ def test_each_rule_of_section_6_1_refuses_with_its_code():
     assert _verify(leaf, [ica], [old_root]).code == "time"
     not_ca = x509.read_certificate(make("ica", "root", "ica", "root", ku="100000000"))
     assert _verify(leaf, [not_ca], [root]).code == "basic-constraints"
-    no_sign = x509.read_certificate(make("ica", "root", "ica", "root", ca=True, ku="000000100"))
+    # a CA whose key usage has no keyCertSign: of Ed25519 it is no certificate (RFC 9295 §3), of RSA it issues nothing
+    without = dict(ca=True, ku="000000100")
+    assert _code(x509.read_certificate, make("ica", "root", "ica", "root", **without)) == "profile"
+    no_sign = x509.read_certificate(make("ica", "root", "ica", "root", spki=spki("rsa"), **without))
     assert _verify(leaf, [no_sign], [root]).code == "key-usage"
     short = x509.read_certificate(make("root", "root", "root", "root", ca=True, path_length=0))
     assert _verify(leaf, [ica], [short]).code == "path-length"
@@ -838,7 +881,11 @@ def _crl(
     this=NOW - datetime.timedelta(days=1),
     next_=NOW + datetime.timedelta(days=1),
     extra=(),
-) -> path.Crl:
+    version: int | None = 1,
+    entries=None,
+    read: bool = True,
+):
+    """A CRL of `issuer`, read; with `entries`, its list as given, even an empty one; without `read`, its DER."""
     isk, _ = _key(issuer_seed)
     exts = list(extra)
     if number is not None:
@@ -846,16 +893,19 @@ def _crl(
             0, {"extnID": _oid("2.5.29.20"), "extnValue": _tlv(IMPLICIT, "CRLNumber", number)}
         )
     tbs = {
-        "version": 1,
         "signature": {"algorithm": ED25519},
         "issuer": _name(issuer),
         "thisUpdate": _utc(this),
         "nextUpdate": _utc(next_),
     }
+    if version is not None:
+        tbs["version"] = version
     if revoked:
         tbs["revokedCertificates"] = [
             {"userCertificate": s, "revocationDate": _utc(this)} for s in revoked
         ]
+    if entries is not None:
+        tbs["revokedCertificates"] = entries
     if exts:
         tbs["crlExtensions"] = exts
     tbs_der = _tlv(EXPLICIT, "TBSCertList", tbs)
@@ -864,7 +914,8 @@ def _crl(
         "algorithmIdentifier": {"algorithm": ED25519},
         "signature": BitString(ed25519.sign(isk, tbs_der), 0),
     }
-    return path.read_crl(_tlv(EXPLICIT, "CertificateList", crl))
+    der = _tlv(EXPLICIT, "CertificateList", crl)
+    return path.read_crl(der) if read else der
 
 
 def test_revocation_reads_complete_crls_and_fails_closed_on_what_it_cannot_decide():
@@ -1075,3 +1126,472 @@ def test_ci_runs_the_suites_with_openssl_required():
         source = fh.read()
     for pin in re.findall(r'^(?:LIMBO|CERTVALIDATOR) = "([0-9a-f]{40})"', source, re.M):
         assert pin in job, pin  # the cache key names every pin
+
+
+# --- the RFCs that update RFC 5280 ---------------------------------------------------------------
+
+
+def _constraints(permitted=(), excluded=()) -> dict:
+    value = {}
+    if permitted:
+        value["permittedSubtrees"] = [{"base": b} for b in permitted]
+    if excluded:
+        value["excludedSubtrees"] = [{"base": b} for b in excluded]
+    return _ext("2.5.29.30", True, "NameConstraints", value)
+
+
+def _under(constraint, *names) -> str:
+    """How a leaf with these names fares under a CA with the constraint."""
+    root, ica, leaf = chain(ica_ext=[constraint], leaf_ext=[_san(*names)])
+    return _verify(leaf, [ica], [root]).code
+
+
+def _beyond(address: str, tag: int = 0x0C) -> tuple:
+    """An SmtpUTF8Mailbox (RFC 9598 §3) as a subjectAltName."""
+    value = bytes([tag]) + _utf8(address)[1:]
+    return ("otherName", {"type-id": _oid(x509.SMTP_UTF8_MAILBOX), "value": value})
+
+
+def test_a_mail_address_of_either_form_is_held_to_the_constraints_on_mail():
+    """RFC 9598 §6 with RFC 9549 §2.2: a constraint on rfc822Name is a host or a domain, and holds an address by its domain
+    whether it is an rfc822Name or an SmtpUTF8Mailbox. One that names a mailbox, which RFC 9549 has removed, is of
+    rfc822Name alone."""
+    host, domain = ("rfc822Name", "example.com"), ("rfc822Name", ".example.com")
+    mailbox = ("rfc822Name", "root@example.com")
+    student = "\u5b66\u751f"
+    for permitted, excluded, name, told in (
+        ([host], [], _beyond(f"{student}@example.com"), "ok"),
+        ([host], [], _beyond(f"{student}@other.example"), "name-constraints"),
+        ([host], [], _beyond(f"{student}@sub.example.com"), "name-constraints"),
+        ([domain], [], _beyond(f"{student}@sub.example.com"), "ok"),
+        ([domain], [], _beyond(f"{student}@example.com"), "name-constraints"),
+        ([], [host], _beyond(f"{student}@example.com"), "name-constraints"),
+        ([], [domain], _beyond(f"{student}@sub.example.com"), "name-constraints"),
+        ([], [host], _beyond(f"{student}@other.example"), "ok"),
+        ([mailbox], [], mailbox, "ok"),
+        ([mailbox], [], _beyond(f"{student}@example.com"), "name-constraints"),
+        ([], [mailbox], _beyond(f"{student}@example.com"), "ok"),
+        ([("dNSName", "example.org")], [], _beyond(f"{student}@example.com"), "ok"),
+    ):
+        assert _under(_constraints(permitted, excluded), name) == told, (permitted, excluded, name)
+    # the form itself: UTF-8 without a byte order mark, a local part beyond ASCII, a domain of LDH labels in lower case
+    for address in (
+        "student@example.com",
+        f"{student}@Example.com",
+        f"\ufeff{student}@example.com",
+        f"{student}example.com",
+        f"{student}@{student}.example",
+        f"{student} x@example.com",
+        "",
+    ):
+        der = make("leaf", "ica", "leaf", "ica", extensions=[_san(_beyond(address))])
+        assert _code(x509.read_certificate, der) == "profile", address
+    as_ia5 = make(
+        "leaf", "ica", "leaf", "ica", extensions=[_san(_beyond(f"{student}@example.com", 0x16))]
+    )
+    assert _code(x509.read_certificate, as_ia5) == "profile"
+
+
+def test_a_uri_is_one_of_rfc_3986_and_is_held_to_constraints_by_its_host():
+    """§4.2.1.6: a URI has a scheme and something after it, is no relative reference, and has a host where it has an
+    authority; one without an authority is as good. §4.2.1.10: under a constraint on URIs, permitted or excluded, a URI
+    is rejected unless its host is a domain name."""
+
+    def uri(value):
+        return ("uniformResourceIdentifier", value)
+
+    def read(value):
+        return _code(
+            x509.read_certificate, make("leaf", "ica", "leaf", "ica", extensions=[_san(uri(value))])
+        )
+
+    for value in (
+        "https://host.example/x?y#z",
+        "urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6",
+        "sip:alice@example.com",
+        "mailto:a@example.com",
+        "https://192.0.2.1/",
+        "https://[2001:db8::1]:443/",
+        "ldap://dir.example/cn=x?certificateRevocationList",
+        "https://user:pw@host.example:8443/p%20q",
+        "foo:?bar",
+        "HTTP://EXAMPLE.COM",
+    ):
+        assert read(value) == "ok", value
+    for value in (
+        "",
+        "host.example/x",
+        "//host.example/x",
+        "http:",
+        "http://",
+        "file:///etc/x",
+        "foo:#frag",
+        "http://host.example:80a/",
+        "http://exa_mple.com/",
+        "http://a b/",
+        "http://host.example/%zz",
+        "http://[v7.x]/",
+        "http://[::1/",
+        "http://[::1]x/",
+        "http://[192.0.2.1]/",
+        "1http://host.example/",
+    ):
+        assert read(value) == "profile", value
+    domain, host = uri(".example.com"), uri("example.com")
+    urn = uri("urn:uuid:f81d4fae-7dec-11d0-a765-00a0c91e6bf6")
+    for permitted, excluded, name, told in (
+        ([domain], [], uri("https://a.example.com/x"), "ok"),
+        ([domain], [], uri("https://example.com/x"), "name-constraints"),
+        ([host], [], uri("https://example.com:8443/x"), "ok"),
+        ([], [domain], uri("https://a.example.com/"), "name-constraints"),
+        ([], [domain], uri("https://a.example.org/"), "ok"),
+        ([], [domain], uri("https://192.0.2.1/"), "name-constraints"),
+        ([], [domain], uri("https://[2001:db8::1]/"), "name-constraints"),
+        ([], [domain], urn, "name-constraints"),
+        ([domain], [], uri("mailto:a@example.com"), "name-constraints"),
+        ([], [("dNSName", "example.com")], uri("https://192.0.2.1/"), "ok"),
+        ([], [("dNSName", "example.com")], urn, "ok"),
+    ):
+        assert _under(_constraints(permitted, excluded), name) == told, (permitted, excluded, name)
+    for base in ("https://example.com", "exa mple.com", "*.example.com"):
+        constraint = _constraints(permitted=[uri(base)])
+        der = make("ica", "root", "ica", "root", ca=True, extensions=[constraint])
+        assert _code(x509.read_certificate, der) == "profile", base
+
+
+def _raw(oid_text: str, critical: bool, octets: str) -> dict:
+    return _ext(oid_text, critical, None, None, raw=bytes.fromhex(octets))
+
+
+def _points(*points) -> bytes:
+    return _tlv(IMPLICIT, "CRLDistributionPoints", list(points))
+
+
+def _at(location: str) -> tuple:
+    return ("fullName", [("uniformResourceIdentifier", location)])
+
+
+def test_each_extension_that_is_processed_is_read_and_held_to_its_rules():
+    """What `PROCESSED` names is read, not passed over: §4.2.1.4 (a critical certificatePolicies is interpreted with its
+    qualifiers), §4.2.1.7, §4.2.1.9, §4.2.1.13, §4.2.1.15, §4.2.2.2, RFC 9608 §2 and §3, RFC 9295 §3."""
+
+    def policies(critical, kind, qualifier):
+        info = [{"policyQualifierId": _oid(kind), "qualifier": bytes.fromhex(qualifier)}]
+        value = [{"policyIdentifier": _oid("1.2.3"), "policyQualifiers": info}]
+        return _ext("2.5.29.32", critical, "CertificatePolicies", value)
+
+    def access(kind, method, location="http://ca.example/x"):
+        value = [
+            {
+                "accessMethod": _oid(method),
+                "accessLocation": ("uniformResourceIdentifier", location),
+            }
+        ]
+        name = {
+            "1.3.6.1.5.5.7.1.1": "AuthorityInfoAccessSyntax",
+            "1.3.6.1.5.5.7.1.11": "SubjectInfoAccessSyntax",
+        }
+        return _ext(kind, False, name[kind], value)
+
+    cps, notice, ocsp, issuers = (
+        "1.3.6.1.5.5.7.2.1",
+        "1.3.6.1.5.5.7.2.2",
+        "1.3.6.1.5.5.7.48.1",
+        "1.3.6.1.5.5.7.48.2",
+    )
+    aia, sia, none = "1.3.6.1.5.5.7.1.1", "1.3.6.1.5.5.7.1.11", "2.5.29.56"
+    here = _points({"distributionPoint": _at("http://crl.example/a")})
+    alone = _points({"reasons": BitString(b"\x40", 6)})
+    two = [("directoryName", _name("a")), ("directoryName", _name("b"))]
+    relative = ("nameRelativeToCRLIssuer", [{"type": _oid("2.5.4.3"), "value": _utf8("x")}])
+    no_revocation = _raw(none, False, "0500")
+    for what, told, kw in (
+        ("a qualifier that is not known, critical", "unsupported", {"extensions": [policies(True, "1.2.3.4", "0500")]}),
+        ("a qualifier that is not known", "ok", {"extensions": [policies(False, "1.2.3.4", "0500")]}),
+        ("a CPS pointer, critical", "ok", {"extensions": [policies(True, cps, "16026161")]}),
+        ("a CPS pointer that is none, critical", "der", {"extensions": [policies(True, cps, "0500")]}),
+        ("a user notice, critical", "ok", {"extensions": [policies(True, notice, "3000")]}),
+        ("a user notice that is none, critical", "der", {"extensions": [policies(True, notice, "0500")]}),
+        ("issuerAltName", "ok", {"extensions": [_ext("2.5.29.18", False, "GeneralNames", [("dNSName", "ca.example")])]}),
+        ("issuerAltName that is none", "der", {"extensions": [_raw("2.5.29.18", True, "0500")]}),
+        ("issuerAltName without a name", "profile", {"extensions": [_raw("2.5.29.18", False, "3000")]}),
+        ("issuerAltName of no DNS name", "profile", {"extensions": [_ext("2.5.29.18", False, "GeneralNames", [("dNSName", "a b")])]}),
+        ("a subjectAltName of an empty name", "profile", {"extensions": [_san(("directoryName", ("rdnSequence", [])))]}),
+        ("subjectInfoAccess", "ok", {"extensions": [access(sia, "1.3.6.1.5.5.7.48.5")]}),
+        ("subjectInfoAccess that is none", "der", {"extensions": [_raw(sia, False, "0500")]}),
+        ("subjectInfoAccess, critical", "profile", {"extensions": [access(sia, "1.3.6.1.5.5.7.48.5") | {"critical": True}]}),
+        ("subjectInfoAccess at no URI", "profile", {"extensions": [access(sia, "1.3.6.1.5.5.7.48.5", "ca.example/x")]}),
+        ("freshestCRL", "ok", {"extensions": [_ext("2.5.29.46", False, None, None, raw=here)]}),
+        ("freshestCRL, critical", "profile", {"extensions": [_ext("2.5.29.46", True, None, None, raw=here)]}),
+        ("freshestCRL of reasons alone", "profile", {"extensions": [_ext("2.5.29.46", False, None, None, raw=alone)]}),
+        ("a distribution point of reasons alone", "profile", {"extensions": [_ext("2.5.29.31", False, None, None, raw=alone)]}),
+        (
+            "a name relative to two CRL issuers",
+            "profile",
+            {"extensions": [_ext("2.5.29.31", False, None, None, raw=_points({"distributionPoint": relative, "cRLIssuer": two}))]},
+        ),
+        (
+            "a name relative to one CRL issuer",
+            "ok",
+            {"extensions": [_ext("2.5.29.31", False, None, None, raw=_points({"distributionPoint": relative, "cRLIssuer": two[:1]}))]},
+        ),
+        ("a path length without keyCertSign", "profile", {"ca": True, "path_length": 0, "ku": "000000100", "spki": spki("rsa")}),
+        ("a path length with keyCertSign", "ok", {"ca": True, "path_length": 0, "ku": "000001100", "spki": spki("rsa")}),
+        ("an Ed25519 CA without keyCertSign", "profile", {"ca": True, "ku": "000000100"}),
+        ("noRevAvail", "ok", {"extensions": [no_revocation]}),
+        ("noRevAvail, critical", "profile", {"extensions": [_raw(none, True, "0500")]}),
+        ("noRevAvail that is no NULL", "der", {"extensions": [_raw(none, False, "0101ff")]}),
+        ("noRevAvail of a CA", "profile", {"ca": True, "extensions": [no_revocation]}),
+        ("noRevAvail with a distribution point", "profile", {"extensions": [no_revocation, _ext("2.5.29.31", False, None, None, raw=here)]}),
+        ("noRevAvail with a freshestCRL", "profile", {"extensions": [no_revocation, _ext("2.5.29.46", False, None, None, raw=here)]}),
+        ("noRevAvail with a responder", "profile", {"extensions": [no_revocation, access(aia, ocsp)]}),
+        ("noRevAvail with its issuer's certificate", "ok", {"extensions": [no_revocation, access(aia, issuers)]}),
+        ("ocsp-nocheck", "ok", {"extensions": [_raw("1.3.6.1.5.5.7.48.1.5", False, "0500")]}),
+        ("ocsp-nocheck that is no NULL", "der", {"extensions": [_raw("1.3.6.1.5.5.7.48.1.5", False, "0101ff")]}),
+    ):  # fmt: skip
+        assert _code(x509.read_certificate, make("leaf", "ica", "leaf", "ica", **kw)) == told, what
+    read = x509.read_certificate(make("leaf", "ica", "leaf", "ica", extensions=[no_revocation]))
+    assert (
+        read.no_revocation
+        and not x509.read_certificate(make("leaf", "ica", "leaf", "ica")).no_revocation
+    )
+    named = _ext("2.5.29.18", False, "GeneralNames", [("dNSName", "ca.example")])
+    read = x509.read_certificate(make("leaf", "ica", "leaf", "ica", extensions=[named]))
+    assert [n.value for n in read.issuer_alt_names] == ["ca.example"]
+
+
+def _entry(serial: int, *extensions) -> dict:
+    entry = {"userCertificate": serial, "revocationDate": _utc(NOW - datetime.timedelta(days=1))}
+    if extensions:
+        entry["crlEntryExtensions"] = list(extensions)
+    return entry
+
+
+def _idp(**fields) -> dict:
+    value = _tlv(IMPLICIT, "IssuingDistributionPoint", fields)
+    return {"extnID": _oid("2.5.29.28"), "critical": True, "extnValue": value}
+
+
+def test_a_crl_is_held_to_its_profile_and_decides_nothing_where_it_says_what_is_not_processed():
+    """§5.1.2.1 (a version that is there is v2, and extensions need it), §5.1.2.6 (no empty list), §5.2.5, §5.3 (a CRL
+    with a critical entry extension that is not processed decides the status of no certificate), §5.3.2."""
+    root, ica, leaf = chain()
+    reason = {"extnID": _oid("2.5.29.21"), "extnValue": bytes.fromhex("0a0101")}
+    date = {"extnID": _oid("2.5.29.24"), "extnValue": b"\x18\x0f20260101000000Z"}
+    unknown = {"extnID": _oid("1.2.3.4"), "extnValue": b"\x05\x00"}
+    hold = {"extnID": _oid("2.5.29.23"), "extnValue": bytes.fromhex("06072a8648ce380201")}
+    for what, told, kw in (
+        ("as it should be", "ok", {"entries": [_entry(99, reason, date)]}),
+        ("a version that is not v2", "profile", {"version": 0, "number": None}),
+        ("no version and extensions", "profile", {"version": None}),
+        ("no version and extensions of an entry", "profile", {"version": None, "number": None, "entries": [_entry(99, reason)]}),
+        ("no version and no extension", "ok", {"version": None, "number": None, "entries": [_entry(99)]}),
+        ("an empty list", "profile", {"entries": []}),
+        ("a number twice", "profile", {"entries": [_entry(99), _entry(99)]}),
+        ("a number twice in an indirect CRL", "ok", {"entries": [_entry(99), _entry(99)], "extra": [_idp(indirectCRL=True)]}),
+        ("a distribution point that says nothing", "profile", {"extra": [{"extnID": _oid("2.5.29.28"), "critical": True, "extnValue": b"\x30\x00"}]}),
+        ("a distribution point of two kinds", "profile", {"extra": [_idp(onlyContainsUserCerts=True, onlyContainsCACerts=True)]}),
+        ("a date of invalidity that is none", "der", {"entries": [_entry(99, date | {"extnValue": b"\x05\x00"})]}),
+        ("a date of invalidity without seconds", "der", {"entries": [_entry(99, date | {"extnValue": b"\x18\x0d202601010000Z"})]}),
+    ):  # fmt: skip
+        assert _code(_crl, "ica", "ica", **kw) == told, what
+    both = [_crl("root", "root")]
+
+    def status(*entries, serial=7):
+        ours = _crl("ica", "ica", entries=list(entries)) if entries else _crl("ica", "ica")
+        target = x509.read_certificate(make("leaf", "ica", "leaf", "ica", serial=serial))
+        return _verify(target, [ica], [root], revocation="required", crls=[*both, ours]).code
+
+    assert status() == "ok" and status(_entry(7)) == "revoked" and status(_entry(8)) == "ok"
+    assert status(_entry(8, unknown)) == "ok"  # what is not critical may be passed over
+    # a critical extension of another certificate's entry: the CRL says nothing of this one either
+    for extension in (unknown, hold):
+        assert status(_entry(8, extension | {"critical": True})) == "revocation-unknown"
+        assert status(_entry(7, extension | {"critical": True})) == "revocation-unknown"
+    assert (
+        status(_entry(8, date | {"critical": True})) == "ok"
+    )  # processed: it says nothing of the status
+
+
+def test_a_crl_is_signed_by_a_key_whose_certificate_says_so():
+    """RFC 10007 §4, which amends §6.3.3 (f): the certificate of a CRL issuer, if it is of version 3, has a key usage with
+    cRLSign. RFC 5280 asked for the bit only in a key usage that was there."""
+    root = x509.read_certificate(make("root", "root", "root", "root", ca=True))
+    leaf = x509.read_certificate(make("leaf", "ica", "leaf", "ica"))
+    crls = [_crl("root", "root"), _crl("ica", "ica")]
+    for usage, told in (
+        ("000001100", "ok"),
+        ("", "revocation-unknown"),
+        ("000001000", "revocation-unknown"),
+    ):
+        ica = x509.read_certificate(
+            make("ica", "root", "ica", "root", ca=True, ku=usage, spki=None)
+        )
+        result = _verify(leaf, [ica], [root], revocation="required", crls=crls)
+        assert result.code == told, (usage, result.detail)
+        assert told == "ok" or "RFC 10007" in result.detail, result.detail
+    # and the same of another key of the CA that signs its CRLs
+    ica = x509.read_certificate(make("ica", "root", "ica", "root", ca=True, ku="000001000"))
+    other = _crl("crl", "ica")
+    for usage, told in (("000000100", "ok"), ("", "revocation-unknown")):
+        signer = x509.read_certificate(make("ica", "root", "crl", "root", ku=usage))
+        result = _verify(
+            leaf, [ica], [root], revocation="required", crls=[crls[0], other], crl_signers=[signer]
+        )
+        assert result.code == told, (usage, result.detail)
+
+
+def test_the_reasons_that_crls_are_of_decide_a_status_between_them():
+    """§6.3.3 (d) and its last paragraph: a CRL decides for the reasons of its issuingDistributionPoint and of the point
+    of the certificate that it is of; the status is known when the CRLs are of every reason between them, or one of them
+    lists the certificate. A CRL of the issuer that no point of the certificate names is of the point that the issuer's
+    name is."""
+    root, ica, _ = chain()
+    both = [_crl("root", "root")]
+    some, rest, one = BitString(b"\x60", 5), BitString(b"\x1f\x80", 7), BitString(b"\x40", 6)
+    key, other = _at("http://crl.example/key"), _at("http://crl.example/other")
+
+    def leaf(*points, serial=7):
+        extensions = [_ext("2.5.29.31", False, None, None, raw=_points(*points))] if points else []
+        return x509.read_certificate(
+            make("leaf", "ica", "leaf", "ica", serial=serial, extensions=extensions)
+        )
+
+    def status(target, *crls):
+        return _verify(target, [ica], [root], revocation="required", crls=[*both, *crls]).code
+
+    plain, split = (
+        leaf(),
+        leaf(
+            {"distributionPoint": key, "reasons": some},
+            {"distributionPoint": other, "reasons": rest},
+        ),
+    )
+    at_key, at_other = (
+        _crl("ica", "ica", extra=[_idp(distributionPoint=key)]),
+        _crl("ica", "ica", extra=[_idp(distributionPoint=other)]),
+    )
+    whole = _crl("ica", "ica")
+    # a CRL that names no point is of every reason, whatever the certificate's points say
+    assert status(plain, whole) == "ok" and status(split, whole) == "ok"
+    # one that names a point is of that point's reasons
+    assert (
+        status(split, at_key) == "revocation-unknown"
+        and status(split, at_other) == "revocation-unknown"
+    )
+    assert status(split, at_key, at_other) == "ok"
+    # of the reasons that both the point and the CRL are of
+    narrow = _crl("ica", "ica", extra=[_idp(distributionPoint=key, onlySomeReasons=one)])
+    assert status(split, narrow, at_other) == "revocation-unknown"
+    assert status(split, _crl("ica", "ica", [7], extra=[_idp(distributionPoint=key)])) == "revoked"
+    assert (
+        status(leaf({"distributionPoint": key}), at_key) == "ok"
+    )  # a point without reasons is of all
+    assert (
+        status(leaf({"distributionPoint": key}), at_other) == "revocation-unknown"
+    )  # another point's
+    # one of some reasons alone, by its own word
+    of_one, of_most = (
+        _crl("ica", "ica", extra=[_idp(onlySomeReasons=bits)])
+        for bits in (one, BitString(b"\x3f\x80", 7))
+    )
+    assert (
+        status(plain, of_one) == "revocation-unknown"
+        and status(plain, of_most) == "revocation-unknown"
+    )
+    assert status(plain, of_one, of_most) == "ok"
+    assert status(plain, _crl("ica", "ica", [7], extra=[_idp(onlySomeReasons=one)])) == "revoked"
+    # the point that the issuer's name is, for a CRL which no point of the certificate names
+    by_name = _crl(
+        "ica",
+        "ica",
+        extra=[_idp(distributionPoint=("fullName", [("directoryName", _name("ica"))]))],
+    )
+    assert (
+        status(leaf({"distributionPoint": key}), by_name) == "ok" and status(plain, by_name) == "ok"
+    )
+    elsewhere = _crl(
+        "ica", "ica", extra=[_idp(distributionPoint=("fullName", [("directoryName", _name("x"))]))]
+    )
+    assert status(plain, elsewhere) == "revocation-unknown"
+
+
+def test_a_certificate_without_revocation_is_not_looked_up():
+    """RFC 9608 §4: the step is skipped for a certificate with noRevAvail, and for one with ocsp-nocheck."""
+    root, ica, _ = chain()
+    crls = [_crl("root", "root")]  # of the CA above, and none of the leaf's issuer
+    for extensions, told in (
+        ([], "revocation-unknown"),
+        ([_raw("2.5.29.56", False, "0500")], "ok"),
+        ([_raw("1.3.6.1.5.5.7.48.1.5", False, "0500")], "ok"),
+    ):
+        leaf = x509.read_certificate(make("leaf", "ica", "leaf", "ica", extensions=extensions))
+        assert _verify(leaf, [ica], [root], revocation="required", crls=crls).code == told
+    # and though a CRL lists it: the CA has said that none will
+    leaf = x509.read_certificate(
+        make("leaf", "ica", "leaf", "ica", extensions=[_raw("2.5.29.56", False, "0500")])
+    )
+    assert _verify(
+        leaf, [ica], [root], revocation="required", crls=[*crls, _crl("ica", "ica", [7])]
+    ).valid
+
+
+def test_a_key_usage_and_a_purpose_are_consistent_with_each_other():
+    """§4.2.1.12: a certificate with a key usage and an extended key usage is used for a purpose that is consistent with
+    both."""
+    root, ica, _ = chain()
+    mail = "1.3.6.1.5.5.7.3.4"
+
+    def told(usage, purposes, purpose):
+        extensions = (
+            [_ext("2.5.29.37", False, "ExtKeyUsageSyntax", [_oid(p) for p in purposes])]
+            if purposes
+            else []
+        )
+        leaf = x509.read_certificate(
+            make("leaf", "ica", "leaf", "ica", ku=usage, extensions=extensions)
+        )
+        return _verify(leaf, [ica], [root], role=path.Role(purpose=purpose)).code
+
+    assert told("100000000", [path.SERVER_AUTH], path.SERVER_AUTH) == "ok"
+    assert (
+        told("010000000", [path.SERVER_AUTH], path.SERVER_AUTH) == "key-usage"
+    )  # nonRepudiation alone
+    assert told("010000000", [path.SERVER_AUTH, mail], mail) == "ok"
+    assert told("010000000", [path.CLIENT_AUTH], path.CLIENT_AUTH) == "key-usage"
+    assert told("010000000", [], path.SERVER_AUTH) == "ok"  # the rule is of a certificate with both
+    assert told("", [path.SERVER_AUTH], path.SERVER_AUTH) == "ok"
+    assert told("010000000", [path.SERVER_AUTH], None) == "ok"
+
+
+def test_a_reference_name_is_one_and_a_path_has_a_certificate_once():
+    """RFC 9525 §6.3: a reference DNS name is in ASCII, by its A-labels, and has no wildcard. §6.1: a certificate is in a
+    path once. RFC 9925: a certificate that says it is not signed is none that a path has."""
+    for kind, value in (
+        ("DNS", "*.example.com"),
+        ("DNS", "b\u00fccher.example"),
+        ("DNS", ""),
+        ("DNS", "a..b"),
+        ("DNS", "192.0.2.1"),
+        ("IP", "example.com"),
+        ("IP", "1.2.3"),
+        ("RFC822", "nobody"),
+        ("RFC822", "a@b@c"),
+    ):
+        try:
+            path.peer_name(kind, value)
+        except path.PathError as exc:
+            assert exc.code == "peer-name", (kind, value)
+        else:
+            raise AssertionError(f"{kind} {value!r} taken for a reference name")
+    assert path.peer_name("DNS", "xn--bcher-kva.example.").value == "xn--bcher-kva.example."
+    assert path.peer_name("IP", "192.0.2.1").value == bytes([192, 0, 2, 1])
+    assert path.peer_name("RFC822", "a@example.com").value == "a@example.com"
+    root, ica, leaf = chain()
+    inputs, verifier = path.Inputs(NOW), path.Verifier(PROVIDERS)
+    assert path.validate((ica, leaf), root, inputs, verifier).valid
+    twice = path.validate((ica, ica, leaf), root, inputs, verifier)
+    assert twice.code == "no-path" and "twice" in twice.detail
+    unsigned = ({"algorithm": _oid("1.3.6.1.5.5.7.6.36")}, lambda tbs: b"")
+    target = x509.read_certificate(make("leaf", "ica", "leaf", "ica", signed=unsigned))
+    assert _verify(target, [ica], [root]).code == "unsupported"

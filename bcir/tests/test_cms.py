@@ -232,9 +232,19 @@ def test_a_content_is_digested_once_and_a_message_has_a_bound_of_signers():
         raise AssertionError("257 signers read")
 
 
-def _resigned(der: bytes, sk, change, name="ed25519", provider=PROVIDERS[0], digest=None) -> bytes:
+def _resigned(
+    der: bytes,
+    sk,
+    change,
+    name="ed25519",
+    provider=PROVIDERS[0],
+    digest=None,
+    algorithm=None,
+    protect=True,
+) -> bytes:
     """The message with its one signer's attributes as `change` leaves the list, signed again with the key; with `digest`,
-    the signer's digest algorithm is that one."""
+    the signer's digest algorithm is that one, and with `algorithm` its signature algorithm. The attribute that names the
+    two (RFC 6211) names them as they then are, as a signer who uses them writes it, unless `protect` is off."""
 
     def signer(data):
         info = data["signerInfos"][0]
@@ -243,6 +253,12 @@ def _resigned(der: bytes, sk, change, name="ed25519", provider=PROVIDERS[0], dig
         if digest is not None:
             info["digestAlgorithm"] = {"algorithm": signed.oid_of(signed.DIGEST_OIDS[digest])}
             data["digestAlgorithms"] = [info["digestAlgorithm"]]
+        if algorithm is not None:
+            info["signatureAlgorithm"] = algorithm
+        for attribute in attributes if protect else ():
+            if signed.oid(attribute["attrType"]) == signed.ALGORITHM_PROTECTION:
+                both = info["digestAlgorithm"], info["signatureAlgorithm"]
+                attribute["attrValues"] = [signed._protection(*both)]
         body = signed.encode(modules.CMS, "SignedAttributes", attributes)
         info["signedAttrs"] = modules.type_(modules.CMS, "SignedAttributes").decode(
             decode_one(body), strictness=Strictness.DER
@@ -429,8 +445,10 @@ def test_a_key_for_rsassa_pss_signs_and_is_held_to_nothing_else():
         der = signed.sign(CONTENT, certs["any"], private, name, p)
         messages = [_changed(der, bare)]
         if name == "rsa-pkcs1-sha256":  # the same signature by its other name (RFC 3370 §3.2)
-            renamed = lambda data: data["signerInfos"][0].update(signatureAlgorithm=encryption)  # noqa: E731
-            messages.append(_changed(messages[0], renamed))
+            as_they_are = lambda attributes: None  # noqa: E731
+            messages.append(
+                _resigned(messages[0], private, as_they_are, name, p, algorithm=encryption)
+            )
         for kind, cert in certs.items():
             told = "ok" if kind in able else "usage"
             assert _code(signed.sign, CONTENT, cert, private, name, p) == told, (name, kind)
@@ -638,6 +656,13 @@ def test_only_cms_errors_leave_the_readers():
     attributes = signer.children[3].children
     attributes.append(decode_one(bytes.fromhex("300b06032a03043104300202 00".replace(" ", ""))))
     assert _verdict(encode_tlv(info)) == "attributes"
+    # signed attributes without one of the two that are always there (§5.3)
+    for missing in (signed.CONTENT_TYPE, signed.MESSAGE_DIGEST):
+
+        def without(attributes, missing=missing):
+            attributes[:] = [a for a in attributes if signed.oid(a["attrType"]) != missing]
+
+        assert _verdict(_resigned(der, sk, without)) == "attributes", missing
     draw = random.Random(24)
     messages = [der, signed.certificates_only([cert]), compressed.compress(CONTENT)]
     messages += [vectors.octets(row[-1]) for row in vectors.ENVELOPES]
@@ -757,10 +782,8 @@ def test_a_signers_path_is_checked_and_an_algorithm_not_supported_refused():
     bare = _changed(der, lambda data: data.pop("certificates"))
     assert _verdict(bare, certificates=[x509.read_certificate(ed448)]) == "unsupported"
     # an unsupported signature algorithm is refused by name
-    info, sd, signer = _signer_node(der)
-    alg = signer.children[-2].children[0]
-    alg.content = bytes.fromhex("2b6571")  # Ed448
-    assert _verdict(encode_tlv(info)) == "unsupported"
+    ed448 = {"algorithm": _oid("1.3.101.113")}
+    assert _verdict(_resigned(der, sk, lambda attributes: None, algorithm=ed448)) == "unsupported"
 
 
 class _Names(Provider):
@@ -934,8 +957,8 @@ def test_a_signer_of_each_family_is_named_with_its_parameters():
         ({"parameters": b"\4\0"}, "syntax"),
     ):
         plain = {"algorithm": signed.oid_of(x509.RSA_ENCRYPTION), **given}
-        made = _changed(
-            der, lambda data, alg=plain: data["signerInfos"][0].update(signatureAlgorithm=alg)
+        made = _resigned(
+            der, private, lambda attributes: None, "rsa-pkcs1-sha256", OpenSSL(), algorithm=plain
         )
         assert signed.verify(made, [OpenSSL()]).signers[0].code == told, given
     author, sk = _signer()
@@ -1060,3 +1083,72 @@ def test_ci_runs_the_interop_gate_with_openssl_required():
     assert "\n  cms-interop:\n" in text
     job = text.split("\n  cms-interop:\n", 1)[1].split("\n  # ", 1)[0]
     assert "tools/cms/interop.py --require-openssl" in job and "cryptography==" in job
+
+
+def test_a_signer_names_its_algorithms_and_is_held_to_them():
+    """RFC 6211, which RFC 8933 §4.1 has a signer write: the digest algorithm and the signature algorithm are among what
+    is signed, and a SignerInfo that names others, whoever has changed it, fails (§3.1). The attribute has one value and
+    is a signed one (§2). Two identifiers are compared as values: parameters that are a NULL and none are one (§3)."""
+    cert, sk = _signer()
+    der = signed.sign(CONTENT, cert, sk, "ed25519", InTreePython())
+    [value] = signed.read_signed(der).signers[0].attributes[signed.ALGORITHM_PROTECTION]
+    # SEQUENCE { SEQUENCE { id-sha512 }, [1] { id-Ed25519 } }
+    assert value.hex() == "3014300b0609608648016503040203a10506032b6570"
+    assert _verdict(der) == "ok"
+    sha256 = {"algorithm": signed.oid_of(signed.DIGEST_OIDS["sha256"])}
+    sha512 = {"algorithm": signed.oid_of(signed.DIGEST_OIDS["sha512"])}
+
+    def signer(**fields):
+        return lambda data: data["signerInfos"][0].update(fields)
+
+    def with_value(*values):
+        def change(attributes):
+            kept = [
+                a for a in attributes if signed.oid(a["attrType"]) != signed.ALGORITHM_PROTECTION
+            ]
+            attributes[:] = (
+                [*kept, _attribute(signed.ALGORITHM_PROTECTION, *values)] if values else kept
+            )
+
+        return change
+
+    def digested(attributes):
+        kept = [a for a in attributes if signed.oid(a["attrType"]) != signed.MESSAGE_DIGEST]
+        digest = signed.encode(modules.CMS, "MessageDigest", hashlib.sha256(CONTENT).digest())
+        attributes[:] = [*kept, _attribute(signed.MESSAGE_DIGEST, digest)]
+
+    # a signature algorithm that the signer did not name: as it was signed, and signed again without a word of it
+    ed448 = {"algorithm": _oid("1.3.101.113")}
+    assert _verdict(_changed(der, signer(signatureAlgorithm=ed448))) == "attributes"
+    assert (
+        _verdict(_resigned(der, sk, lambda a: None, algorithm=ed448, protect=False)) == "attributes"
+    )
+    # and a digest algorithm
+    assert _verdict(_resigned(der, sk, digested, digest="sha256", protect=False)) == "attributes"
+    # a NULL for no parameters is the same algorithm
+    null = sha512 | {"parameters": x509.NULL}
+    relabelled = _changed(
+        der, lambda data: (signer(digestAlgorithm=null)(data), data.update(digestAlgorithms=[null]))
+    )
+    assert _verdict(relabelled) == "ok"
+    # the attribute is one value among what is signed, and is the signer's two algorithms
+    first, second = "300b0609608648016503040203", "06032b6570"
+    for values, told in (
+        ((value, value), "attributes"),
+        ((bytes.fromhex("0500"),), "attributes"),
+        ((bytes.fromhex("300d" + first),), "attributes"),  # a digest algorithm alone
+        (
+            (bytes.fromhex("3014" + first + "a205" + second),),
+            "attributes",
+        ),  # a MAC's, which a signer has none of
+        ((bytes.fromhex("301b" + first + "a105" + second + "a205" + second),), "attributes"),
+        (
+            (bytes.fromhex("3014" + "300b0609608648016503040201" + "a105" + second),),
+            "attributes",
+        ),  # SHA-256
+        ((), "ok"),  # a signer that writes none is held to none
+    ):
+        assert _verdict(_resigned(der, sk, with_value(*values), protect=False)) == told, values
+    unsigned = [_attribute(signed.ALGORITHM_PROTECTION, value)]
+    assert _verdict(_changed(der, signer(unsignedAttrs=unsigned))) == "attributes"
+    assert sha256 != sha512

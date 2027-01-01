@@ -43,12 +43,15 @@ CONTENT_TYPE, MESSAGE_DIGEST, SIGNING_TIME = (
     "1.2.840.113549.1.9.5",
 )
 COUNTERSIGNATURE = "1.2.840.113549.1.9.6"
+#: id-aa-CMSAlgorithmProtection (RFC 6211 §2): the signer's two algorithms, signed beside the content's digest, so that
+#: nobody gives a signature another algorithm to be verified with (RFC 8933 §4.1 has a signer write it).
+ALGORITHM_PROTECTION = "1.2.840.113549.1.9.52"
 SIGNING_CERTIFICATE, SIGNING_CERTIFICATE_V2 = (
     "1.2.840.113549.1.9.16.2.12",
     "1.2.840.113549.1.9.16.2.47",
 )
 #: The attributes that are signed, or authenticated, and nothing else, each with one value (RFC 5652 §11.1 to §11.3, RFC 8551
-#: §2.5.2 and §2.5.3, RFC 5035 §3 and §4).
+#: §2.5.2 and §2.5.3, RFC 5035 §3 and §4, RFC 6211 §2).
 _SIGNED_ALONE = {
     CONTENT_TYPE: "contentType",
     MESSAGE_DIGEST: "messageDigest",
@@ -57,6 +60,7 @@ _SIGNED_ALONE = {
     "1.2.840.113549.1.9.16.2.11": "SMIMEEncryptionKeyPreference",
     SIGNING_CERTIFICATE: "SigningCertificate",
     SIGNING_CERTIFICATE_V2: "SigningCertificateV2",
+    ALGORITHM_PROTECTION: "CMSAlgorithmProtection",
 }
 MAX_MESSAGE = 64 << 20
 #: The most signers of one message: each may ask for a digest of the whole content (one without signed attributes) and for a
@@ -207,6 +211,7 @@ class Signer:
     unsigned: dict = dataclasses.field(
         default_factory=dict
     )  # as `attributes`, vouched for by nobody
+    digest_algorithm: x509.AlgorithmId | None = None  # as it stands in the SignerInfo
 
 
 @dataclasses.dataclass
@@ -334,6 +339,7 @@ def _read_signer(index: int, node: Tlv) -> Signer:
         DIGESTS.get(oid(si["digestAlgorithm"]["algorithm"])),
         x509.AlgorithmId.read(si["signatureAlgorithm"]),
         signature=bytes(si["signature"]),
+        digest_algorithm=x509.AlgorithmId.read(si["digestAlgorithm"]),
     )
     try:
         if known.get(kind, version) != version:
@@ -503,6 +509,8 @@ class _Verification:
             raise CmsError("attributes", "the contentType attribute is not eContentType")
         if bytes(_value("MessageDigest", digest[0])) != self.digest(signer.digest):
             raise CmsError("digest", "the messageDigest is not the content's digest")
+        if ALGORITHM_PROTECTION in signer.attributes:
+            _hold_protection(signer.attributes[ALGORITHM_PROTECTION][0], signer)
         return signer.signed_attributes
 
     def candidates(self, signer: Signer) -> list:
@@ -546,6 +554,59 @@ class _Verification:
         if not chain.valid:
             return result("path", f"{chain.code}: {chain.detail}", verified=record, path=chain)
         return result("ok", verified=record, path=chain)
+
+
+_SEQUENCE, _SECOND = Tag(TagClass.UNIVERSAL, 16, True), Tag(TagClass.CONTEXT, 1, True)
+
+
+def _protection(digest: dict, signature: dict) -> bytes:
+    """A CMSAlgorithmProtection of a signer (RFC 6211 §2): its digest algorithm, and `[1] IMPLICIT` its signature's."""
+    first = decode_one(encode(modules.CMS, "DigestAlgorithmIdentifier", digest))
+    second = decode_one(encode(modules.CMS, "SignatureAlgorithmIdentifier", signature))
+    return encode_tlv(Tlv(_SEQUENCE, children=[first, Tlv(_SECOND, children=second.children)]))
+
+
+def _hold_protection(der: bytes, signer: Signer) -> None:
+    """RFC 6211 §3.1: the attribute names the SignerInfo's digest algorithm and its signature algorithm, or the signature
+    fails."""
+    try:
+        node = tree(der, "CMSAlgorithmProtection")
+        first, second = node.children
+        if node.tag != _SEQUENCE or second.tag != _SECOND:
+            raise ValueError("not the two algorithms of a signer")
+        named = [
+            x509.AlgorithmId.read(value_of(modules.CMS, name, part, name, Strictness.DER))
+            for name, part in (
+                ("DigestAlgorithmIdentifier", first),
+                ("SignatureAlgorithmIdentifier", Tlv(_SEQUENCE, children=second.children)),
+            )
+        ]
+    except (CmsError, ValueError, TypeError):
+        raise CmsError(
+            "attributes", "a CMSAlgorithmProtection of a signer is its two algorithms (RFC 6211 §2)"
+        ) from None
+    for said, used, what in zip(
+        named, (signer.digest_algorithm, signer.signature_algorithm), ("digest", "signature")
+    ):
+        if not _one_algorithm(said, used):
+            raise CmsError(
+                "attributes",
+                f"the CMSAlgorithmProtection names another {what} algorithm than the SignerInfo (RFC 6211 §3.1)",
+            )
+
+
+def _one_algorithm(a: x509.AlgorithmId, b: x509.AlgorithmId | None) -> bool:
+    """RFC 6211 §3: the same algorithm with parameters that say the same. None and a NULL are one, the choice that §3
+    leaves open; those of RSASSA-PSS are compared as values, a default written or not."""
+    if b is None or a.oid != b.oid:
+        return False
+    if a.oid == x509.RSASSA_PSS and None not in (a.parameters, b.parameters):
+        try:
+            return x509._pss(a.parameters) == x509._pss(b.parameters)
+        except x509.PkixError:
+            return a.parameters == b.parameters
+    absent = (None, x509.NULL)
+    return a.parameters == b.parameters or (a.parameters in absent and b.parameters in absent)
 
 
 def _not_for(cert: x509.Certificate, purpose: str | None) -> str | None:
@@ -670,7 +731,8 @@ def sign(
     extra_certificates=(),
 ) -> bytes:
     """A DER ContentInfo holding a SignedData of `content` by one signer, with signed
-    attributes (contentType, messageDigest and, when given, signingTime)."""
+    attributes: contentType, messageDigest, the algorithms that it is signed with (RFC 6211) and, when given,
+    signingTime."""
     alg = ALGORITHMS.get(name)
     if alg is None or alg.kind != "signature":
         raise CmsError("unsupported", f"{name} is no registered signature algorithm")
@@ -695,6 +757,8 @@ def sign(
     ]
     if signing_time is not None:
         attrs.append(_attribute(SIGNING_TIME, "SigningTime", _time(signing_time)))
+    protection = _protection(digest_id, _algorithm_id(name))
+    attrs.append({"attrType": oid_of(ALGORITHM_PROTECTION), "attrValues": [protection]})
     signed = encode(modules.CMS, "SignedAttributes", attrs)
     attrs = value_of(
         modules.CMS, "SignedAttributes", decode_one(signed), "SignedAttributes", Strictness.DER

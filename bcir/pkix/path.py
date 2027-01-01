@@ -60,6 +60,17 @@ CODES = {
 }
 
 SERVER_AUTH, CLIENT_AUTH, ANY_EKU = "1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2", "2.5.29.37.0"
+#: RFC 5280 §4.2.1.12: the key usages that are consistent with each purpose it defines.
+CONSISTENT = {
+    SERVER_AUTH: frozenset({"digitalSignature", "keyEncipherment", "keyAgreement"}),
+    CLIENT_AUTH: frozenset({"digitalSignature", "keyAgreement"}),
+    "1.3.6.1.5.5.7.3.3": frozenset({"digitalSignature"}),  # code signing
+    "1.3.6.1.5.5.7.3.4": frozenset(  # mail
+        {"digitalSignature", "nonRepudiation", "keyEncipherment", "keyAgreement"}
+    ),
+    "1.3.6.1.5.5.7.3.8": frozenset({"digitalSignature", "nonRepudiation"}),  # time stamping
+    "1.3.6.1.5.5.7.3.9": frozenset({"digitalSignature", "nonRepudiation"}),  # OCSP signing
+}
 
 
 class PathError(Refusal):
@@ -194,6 +205,10 @@ def _host_within(host: str, base: str) -> bool:
 
 
 def _email_within(mailbox: str, base: str) -> bool:
+    """RFC 5280 §4.2.1.10 as RFC 9549 §2.2 and RFC 9598 §6 have it: a constraint is a host or, with a leading period, a
+    domain, and an address is held to it by its domain alone, whichever form it has. A constraint that names one mailbox,
+    which RFC 9549 has removed, keeps its meaning: an rfc822Name may be that mailbox, and an SmtpUTF8Mailbox never is,
+    whose local part is beyond ASCII (RFC 9598 §5: the two forms never match)."""
     local, _, host = mailbox.rpartition("@")
     if "@" in base:
         b_local, _, b_host = base.rpartition("@")
@@ -219,14 +234,28 @@ _COMPARABLE = frozenset(
 )
 
 
+def _mailbox(name: GeneralName) -> str | None:
+    """The address of an SmtpUTF8Mailbox among the names of a certificate, None for any other name."""
+    if name.kind == "otherName" and name.value[0] == x509.SMTP_UTF8_MAILBOX:
+        return x509.smtp_utf8_mailbox(name.value[1])
+    return None
+
+
+def _constrained_as(name: GeneralName) -> str:
+    """The form whose constraints hold a name: an SmtpUTF8Mailbox is held to those on rfc822Name (RFC 9598 §6)."""
+    return "rfc822Name" if _mailbox(name) is not None else name.kind
+
+
 def _within(name: GeneralName, base: GeneralName, *, excluded: bool) -> bool:
     if name.kind == "dNSName":
         return (_dns_excluded if excluded else _dns_permitted)(name.value, base.value)
     if name.kind == "rfc822Name":
         return _email_within(name.value, base.value)
+    if name.kind == "otherName":
+        return _email_within(_mailbox(name), base.value)
     if name.kind == "uniformResourceIdentifier":
         host = x509.uri_host(name.value)
-        return host is not None and not host.startswith("[") and _host_within(host, base.value)
+        return host is not None and _host_within(host, base.value)
     if name.kind == "iPAddress":
         return _ip_within(name.value, base.value)
     if name.kind == "directoryName":
@@ -254,20 +283,22 @@ class Constraints:
             self.excluded.extend(t.base for t in cert.excluded)
 
     def check(self, name: GeneralName) -> str | None:
+        kind = _constrained_as(name)
+        bases = [b for subtrees in self.permitted for b in subtrees if b.kind == kind]
+        bases += [b for b in self.excluded if b.kind == kind]
+        if bases and kind not in _COMPARABLE:
+            return f"a {kind} name under a constraint on that form, which this implementation cannot compare"
+        if bases and kind == "uniformResourceIdentifier" and x509.uri_host(name.value) is None:
+            # §4.2.1.10: whether the constraint permits or excludes
+            return (
+                f"{name.text()} is under a constraint on URIs and has no host that is a domain name"
+            )
         for subtrees in self.permitted:
-            same = [b for b in subtrees if b.kind == name.kind]
-            if not same:
-                continue
-            if name.kind not in _COMPARABLE:
-                return f"a {name.kind} name under a constraint on that form, which this implementation cannot compare"
-            if not any(_within(name, b, excluded=False) for b in same):
+            same = [b for b in subtrees if b.kind == kind]
+            if same and not any(_within(name, b, excluded=False) for b in same):
                 return f"{name.text()} is outside the permitted subtrees"
         for base in self.excluded:
-            if base.kind != name.kind:
-                continue
-            if name.kind not in _COMPARABLE:
-                return f"a {name.kind} name under a constraint on that form, which this implementation cannot compare"
-            if _within(name, base, excluded=True):
+            if base.kind == kind and _within(name, base, excluded=True):
                 return f"{name.text()} is inside the excluded subtree {base.text()}"
         return None
 
@@ -416,6 +447,8 @@ def _validate(path: tuple, anchor: Certificate, inputs: Inputs, verifier: Verifi
     n = len(path)
     if n == 0:
         raise PathError("no-path", "an empty path")
+    if len({cert.der for cert in path}) != n:
+        raise PathError("no-path", "a certificate appears twice in the path (§6.1)")
     when = floor_time(inputs.time)
     _anchor_checks(anchor, when)
     # §6.1.2: initialization
@@ -600,7 +633,16 @@ _CRL_PROCESSED = frozenset(
         x509.FRESHEST_CRL,
     }
 )
-_ENTRY_PROCESSED = frozenset({REASON_CODE, INVALIDITY_DATE, HOLD_INSTRUCTION})
+#: Of the entry extensions the reason is processed, and the date of invalidity, which says nothing about the status. The
+#: hold instruction of RFC 3280 is none of RFC 5280's, and a certificate's issuer (an indirect CRL) is refused by name.
+#: The reasons of a ReasonFlags (§4.2.1.13) by their bits; bit 0 is unused.
+ALL_REASONS = frozenset(range(1, 9))
+
+
+def _reasons(flags) -> frozenset:
+    octets = bytes(flags.octets)
+    bits = 8 * len(octets) - getattr(flags, "unused", 0)
+    return frozenset(i for i in range(1, min(bits, 9)) if octets[i // 8] >> (7 - i % 8) & 1)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -620,7 +662,8 @@ class Crl:
     only_ca: bool = False
     only_attribute: bool = False
     indirect: bool = False
-    partial_reasons: bool = False
+    #: the issuingDistributionPoint's onlySomeReasons, or None where the CRL is of every reason
+    reasons: frozenset | None = None
     delta: bool = False
     #: the issuingDistributionPoint's names, or None when it names none
     idp_names: tuple | None = None
@@ -650,16 +693,36 @@ def read_crl(der: bytes) -> Crl:
         if ext.oid in extensions:
             raise PkixError("profile", f"the CRL extension {ext.oid} appears twice")
         extensions[ext.oid] = ext
-    if extensions and int(tbs.get("version", 0)) != 1:
+    v2 = int(tbs.get("version", 0)) == 1
+    if "version" in tbs and not v2:
+        raise PkixError("profile", "a CRL's version, where it has one, is v2 (§5.1.2.1)")
+    if extensions and not v2:
         raise PkixError("profile", "CRL extensions need v2 (§5.1.2.1)")
+    idp = {}
+    if ISSUING_DISTRIBUTION_POINT in extensions:
+        if extensions[ISSUING_DISTRIBUTION_POINT].value == b"\x30\x00":
+            raise PkixError("profile", "an issuingDistributionPoint that says nothing (§5.2.5)")
+        idp = x509._ext_value(
+            "IssuingDistributionPoint",
+            extensions[ISSUING_DISTRIBUTION_POINT].value,
+            "issuingDistributionPoint",
+        )
+        only = ("onlyContainsUserCerts", "onlyContainsCACerts", "onlyContainsAttributeCerts")
+        if sum(bool(idp.get(field)) for field in only) > 1:
+            raise PkixError("profile", "an issuingDistributionPoint of more than one kind (§5.2.5)")
+    if "revokedCertificates" in tbs and not tbs["revokedCertificates"]:
+        raise PkixError("profile", "an empty list of revoked certificates (§5.1.2.6: absent)")
     revoked: dict = {}
     entry_critical = []
     for entry in tbs.get("revokedCertificates") or ():
         serial = int(entry["userCertificate"])
-        if serial in revoked:
+        if serial in revoked and not idp.get("indirectCRL"):
+            # in an indirect CRL two issuers may have given one number (§5.3.3)
             raise PkixError("profile", f"the serial number {serial} is listed twice")
         reason = None
         seen = set()
+        if "crlEntryExtensions" in entry and not v2:
+            raise PkixError("profile", "CRL entry extensions need v2 (§5.1.2.1)")
         for item in entry.get("crlEntryExtensions") or ():
             ext_oid = x509.oid(item["extnID"])
             if ext_oid in seen:
@@ -667,23 +730,18 @@ def read_crl(der: bytes) -> Crl:
             seen.add(ext_oid)
             if ext_oid == REASON_CODE:
                 reason = int(x509._ext_value("CRLReason", bytes(item["extnValue"]), "reasonCode"))
+            elif ext_oid == INVALIDITY_DATE:
+                _invalidity_date(bytes(item["extnValue"]))
             elif ext_oid == CERTIFICATE_ISSUER:
                 entry_critical.append((serial, "certificateIssuer (an indirect CRL)"))
-            elif item.get("critical") and ext_oid not in _ENTRY_PROCESSED:
+            elif item.get("critical"):
                 entry_critical.append((serial, ext_oid))
-        revoked[serial] = (x509.time(entry["revocationDate"], "revocationDate"), reason)
+        revoked.setdefault(serial, (x509.time(entry["revocationDate"], "revocationDate"), reason))
     number = None
     if CRL_NUMBER in extensions:
         if extensions[CRL_NUMBER].critical:
             raise PkixError("profile", "cRLNumber is marked critical (§5.2.3)")
         number = int(x509._ext_value("CRLNumber", extensions[CRL_NUMBER].value, "cRLNumber"))
-    idp = {}
-    if ISSUING_DISTRIBUTION_POINT in extensions:
-        idp = x509._ext_value(
-            "IssuingDistributionPoint",
-            extensions[ISSUING_DISTRIBUTION_POINT].value,
-            "issuingDistributionPoint",
-        )
     sig_bits = value["signature"]
     idp_names = (
         _dp_names(idp.get("distributionPoint"), issuer) if "distributionPoint" in idp else None
@@ -704,10 +762,20 @@ def read_crl(der: bytes) -> Crl:
         only_ca=bool(idp.get("onlyContainsCACerts")),
         only_attribute=bool(idp.get("onlyContainsAttributeCerts")),
         indirect=bool(idp.get("indirectCRL")),
-        partial_reasons="onlySomeReasons" in idp,
+        reasons=_reasons(idp["onlySomeReasons"]) if "onlySomeReasons" in idp else None,
         delta=DELTA_CRL_INDICATOR in extensions,
         idp_names=idp_names,
     )
+
+
+def _invalidity_date(der: bytes) -> None:
+    """§5.3.2: a GeneralizedTime in the form of §5.1.2.4."""
+    try:
+        text = x509.decode_one(der).content.decode("ascii") if der[:1] == b"\x18" else ""
+    except Exception:  # no TLV, or no text: structured below (L1)
+        text = ""
+    if not x509._GENERALIZED.match(text):
+        raise PkixError("der", "an invalidityDate is a GeneralizedTime with seconds and Z")
 
 
 def _dp_names(value, crl_issuer: Name) -> tuple:
@@ -727,36 +795,40 @@ def _spelled(name: GeneralName) -> tuple:
     return name.kind, name.value.key if name.kind == "directoryName" else name.value
 
 
-def _cert_dps(cert: Certificate) -> list:
-    """The certificate's distribution points as (names or None, cRLIssuer names or None); without
-    the extension, the default point §6.3.3 (a) names: the issuer, every reason."""
-    if not cert.crl_distribution_points:
-        return [(None, None)]
-    out = []
-    for dp in cert.crl_distribution_points:
-        names = (
-            _dp_names(dp["distributionPoint"], cert.issuer) if "distributionPoint" in dp else None
-        )
-        issuers = x509._general_names(dp["cRLIssuer"], "cRLIssuer") if "cRLIssuer" in dp else None
-        out.append((names, issuers))
-    return out
+def _cert_points(cert: Certificate) -> list:
+    """The points that a CRL of the certificate's issuer may be of, as (names, reasons or None for all): each of its
+    distribution points, and the one that the last paragraph of §6.3.3 assumes for a CRL which none of them names: the
+    issuer's name with those of the certificate's issuerAltName, every reason. (A point with a cRLIssuer is for an
+    indirect CRL, and is refused before this.)"""
+    points = [((GeneralName("directoryName", cert.issuer), *(cert.issuer_alt_names or ())), None)]
+    for dp in cert.crl_distribution_points or ():
+        if "distributionPoint" in dp:
+            reasons = _reasons(dp["reasons"]) if "reasons" in dp else None
+            points.append((_dp_names(dp["distributionPoint"], cert.issuer), reasons))
+    return points
 
 
-def _idp_covers(crl: Crl, cert: Certificate) -> bool:
-    """§6.3.3 (b)(2)(i): one of the issuingDistributionPoint's names is one of the certificate's
-    distribution point names, or, where the point names none, of its CRL issuers."""
-    if crl.idp_names is None:
-        return True
-    of_the_crl = set(map(_spelled, crl.idp_names))
-    for names, issuers in _cert_dps(cert):
-        candidates = (
-            names
-            if names is not None
-            else (issuers or (GeneralName("directoryName", cert.issuer),))
-        )
-        if not of_the_crl.isdisjoint(map(_spelled, candidates)):
-            return True
-    return False
+def _covered(crl: Crl, points: list) -> frozenset:
+    """The reasons that a CRL decides for a certificate with these points: §6.3.3 (d)'s interim mask, over every point
+    that the CRL is of. A CRL that names its distribution point is of the points that have one of its names ((b)(2)(i)),
+    one that names none is of each."""
+    of_the_crl = None if crl.idp_names is None else set(map(_spelled, crl.idp_names))
+    mask: set = set()
+    for names, reasons in points:
+        if of_the_crl is not None and of_the_crl.isdisjoint(map(_spelled, names)):
+            continue
+        if crl.reasons is None and reasons is None:
+            mask |= ALL_REASONS
+        elif crl.reasons is None or reasons is None:
+            mask |= reasons if crl.reasons is None else crl.reasons
+        else:
+            mask |= crl.reasons & reasons
+    return frozenset(mask)
+
+
+def _may_sign_crls(cert: Certificate) -> bool:
+    """§6.3.3 (f) as RFC 10007 §4 has it: a version 3 certificate has a key usage, and cRLSign in it."""
+    return cert.version != 2 or (cert.key_usage is not None and "cRLSign" in cert.key_usage)
 
 
 MAX_SIGNER_DEPTH = 2
@@ -771,8 +843,8 @@ def _revocation(
     when: datetime.datetime,
     i: int,
 ) -> None:
-    if inputs.revocation == "none":
-        return
+    if inputs.revocation == "none" or cert.no_revocation:
+        return  # RFC 9608 §4: the step is skipped for a certificate that says so
     candidates = [c for c in inputs.crls if c.issuer.matches(cert.issuer)]
     if any(c.delta for c in candidates) or (x509.FRESHEST_CRL in cert.extensions):
         # A delta CRL could revoke what the complete one does not; this implementation does not
@@ -782,35 +854,37 @@ def _revocation(
             f"certificate {i}: a delta CRL, which this implementation does not process",
             i,
         )
-    for names, issuers in _cert_dps(cert):
-        if issuers is not None:
-            raise PathError(
-                "revocation-unknown",
-                f"certificate {i}: a distribution point with a cRLIssuer (an indirect CRL)",
-                i,
-            )
-    usable = []
+    if any("cRLIssuer" in dp for dp in cert.crl_distribution_points or ()):
+        raise PathError(
+            "revocation-unknown",
+            f"certificate {i}: a distribution point with a cRLIssuer (an indirect CRL)",
+            i,
+        )
+    points = _cert_points(cert)
+    decided: frozenset = frozenset()
     problems = []
     for crl in candidates:
         why = _crl_unusable(crl, cert, issuer, anchor, inputs, verifier, when)
-        if why is None:
-            usable.append(crl)
-        else:
+        mask = _covered(crl, points) if why is None else frozenset()
+        if why is None and not mask:
+            why = "a CRL whose distribution point is none of the certificate's"
+        if why is not None:
             problems.append(why)
-    if not usable:
-        if problems:
-            raise PathError("revocation-unknown", f"certificate {i}: {problems[0]}", i)
-        if inputs.revocation == "required":
-            raise PathError("revocation-unknown", f"certificate {i}: no CRL from its issuer", i)
-        return
-    for crl in usable:
-        for serial, what in crl.entry_critical:
-            if serial == cert.serial:
-                raise PathError(
-                    "revocation-unknown", f"certificate {i}'s CRL entry has the critical {what}", i
-                )
+            continue
         if cert.serial in crl.revoked:
             raise PathError("revoked", f"certificate {i} (serial {cert.serial}) is revoked", i)
+        decided |= mask
+    if decided >= ALL_REASONS:
+        return
+    if decided:
+        # §6.3.3: the status is determined when the CRLs are of every reason between them
+        raise PathError(
+            "revocation-unknown", f"certificate {i}: its CRLs are of some reasons alone", i
+        )
+    if problems:
+        raise PathError("revocation-unknown", f"certificate {i}: {problems[0]}", i)
+    if inputs.revocation == "required":
+        raise PathError("revocation-unknown", f"certificate {i}: no CRL from its issuer", i)
 
 
 def _crl_unusable(
@@ -824,15 +898,14 @@ def _crl_unusable(
 ) -> str | None:
     if crl.indirect:
         return "an indirect CRL (this implementation reads CRLs its certificates' issuers sign)"
-    if crl.partial_reasons:
-        return "a CRL that covers only some reasons"
     if crl.only_user and cert.is_ca or crl.only_ca and not cert.is_ca or crl.only_attribute:
         return "a CRL whose scope excludes the certificate"
-    if not _idp_covers(crl, cert):
-        return "a CRL whose distribution point is none of the certificate's"
     unknown = sorted(o for o, e in crl.extensions.items() if e.critical and o not in _CRL_PROCESSED)
     if unknown:
         return f"a CRL with the critical extension {unknown}"
+    if crl.entry_critical:
+        # §5.3: such a CRL decides the status of no certificate
+        return f"a CRL with the critical entry extension {crl.entry_critical[0][1]}, which is not processed"
     if crl.number is None:
         return "a CRL without a cRLNumber (§5.2.3)"
     if crl.this_update > when:
@@ -844,8 +917,8 @@ def _crl_unusable(
             issuer.key, crl.signature_algorithm, crl.tbs, crl.signature
         )
         if verdict == "ok":
-            if issuer.key_usage is not None and "cRLSign" not in issuer.key_usage:
-                return "a CRL signed by a key whose key usage lacks cRLSign"
+            if not _may_sign_crls(issuer):
+                return "a CRL signed by a key whose certificate does not assert cRLSign (RFC 10007)"
             return None
     else:
         detail = f"the issuer's key: {issuer.key_error}"
@@ -862,8 +935,8 @@ def _crl_unusable(
             verdict, _ = verifier.check(signer.key, crl.signature_algorithm, crl.tbs, crl.signature)
             if verdict != "ok":
                 continue
-            if signer.key_usage is not None and "cRLSign" not in signer.key_usage:
-                return "a CRL signed by a key whose key usage lacks cRLSign"
+            if not _may_sign_crls(signer):
+                return "a CRL signed by a key whose certificate does not assert cRLSign (RFC 10007)"
             nested = dataclasses.replace(inputs, depth=inputs.depth + 1)
             others = [c for c in inputs.crl_signers if c.der != signer.der]
             result = verify(
@@ -889,18 +962,30 @@ class Role:
 
 
 def peer_name(kind: str, value: str) -> GeneralName:
+    """A reference identifier (RFC 9525 §6.1). A DNS name is in ASCII, an internationalized one by its A-labels (§6.3 has
+    U-labels converted before any check), and has no wildcard, which is a presented name's; a mailbox is RFC 5280's."""
     if kind == "DNS":
+        if not x509.dns_name_ok(value[:-1] if value.endswith(".") else value, wildcard=False):
+            raise PathError(
+                "peer-name",
+                f"{x509.value_shown(value)} is no DNS name in ASCII (RFC 9525 §6.3: A-labels)",
+            )
         return GeneralName("dNSName", value)
     if kind == "IP":
-        return GeneralName("iPAddress", ipaddress.ip_address(value).packed)
+        try:
+            return GeneralName("iPAddress", ipaddress.ip_address(value).packed)
+        except ValueError:
+            raise PathError("peer-name", f"{x509.value_shown(value)} is no IP address") from None
     if kind == "RFC822":
+        if not x509.mailbox_ok(value):
+            raise PathError("peer-name", f"{x509.value_shown(value)} is no mailbox (§4.2.1.6)")
         return GeneralName("rfc822Name", value)
     raise ValueError(f"unknown peer name kind {kind!r}")
 
 
 def _dns_matches(pattern: str, name: str) -> bool:
-    """RFC 6125 §6.4: a reference DNS name against a presented one; a wildcard only as the whole
-    leftmost label, standing for exactly one label."""
+    """RFC 9525 §6.3: a presented DNS name against a reference one, label for label without case; a wildcard only as
+    the whole leftmost label, standing for exactly one label."""
     pattern, name = pattern.lower().rstrip("."), name.lower().rstrip(".")
     if pattern.startswith("*."):
         head, _, rest = name.partition(".")
@@ -927,6 +1012,17 @@ def _end_entity(cert: Certificate, role: Role) -> None:
     for bit in role.key_usage:
         if cert.key_usage is not None and bit not in cert.key_usage:
             raise PathError("key-usage", f"the end entity's key usage lacks {bit}")
+    wanted = CONSISTENT.get(role.purpose)
+    if (
+        wanted is not None
+        and cert.key_usage is not None
+        and cert.ext_key_usage is not None
+        and not cert.key_usage & wanted
+    ):
+        # §4.2.1.12: a certificate with both extensions is used for what is consistent with both
+        raise PathError(
+            "key-usage", f"the end entity's key usage is consistent with no use for {role.purpose}"
+        )
     if role.peer_name is not None and not names(cert, role.peer_name):
         raise PathError("peer-name", f"the end entity does not name {role.peer_name.text()}")
 

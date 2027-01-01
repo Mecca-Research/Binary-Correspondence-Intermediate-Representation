@@ -179,6 +179,11 @@ def test_every_refusal_names_the_status_a_server_answers_with():
         "a field line outside the grammar": (_request(b"GET / HTTP/1.1", host, b"X\x01: a"), 400),
         "no Host": (_request(b"GET / HTTP/1.1"), 400),
         "two Hosts": (_request(b"GET / HTTP/1.1", host, host), 400),
+        "a Host that is no host": (_request(b"GET / HTTP/1.1", b"Host: a b"), 400),
+        "a Host with a path": (_request(b"GET / HTTP/1.1", b"Host: a/b"), 400),
+        "a Host with a user": (_request(b"GET / HTTP/1.1", b"Host: u@x"), 400),
+        "a Host whose port is no number": (_request(b"GET / HTTP/1.1", b"Host: x:y"), 400),
+        "a transfer coding in HTTP/1.0": (_request(b"POST / HTTP/1.0", b"Transfer-Encoding: chunked") + b"0\r\n\r\n", 400),
         "a request line of two parts": (_request(b"GET /", host), 400),
         "a method that is not a token": (_request(b"G(T / HTTP/1.1", host), 400),
         "an HTTP-version outside the grammar": (_request(b"GET / HTTP/1.10", host), 400),
@@ -194,7 +199,8 @@ def test_every_refusal_names_the_status_a_server_answers_with():
         "a coding this side does not read": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: gzip, chunked"), 501),
         "a chunk size outside the grammar": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"x\r\n", 400),
         "chunk data not followed by CRLF": (_request(b"POST / HTTP/1.1", host, b"Transfer-Encoding: chunked") + b"1\r\naXY", 400),
-        "a line past the bound": (b"GET /" + b"a" * 200 + b" HTTP/1.1\r\n", 400),
+        "a target past the bound": (b"GET /" + b"a" * 200 + b" HTTP/1.1\r\n", 414),
+        "a method past the bound": (b"G" * 200 + b" / HTTP/1.1\r\n", 501),
         "a field line past the bound": (b"GET / HTTP/1.1\r\nX: " + b"a" * 200, 431),
         "a header block past the bound": (b"GET / HTTP/1.1\r\n" + b"X: " + b"a" * 100 + b"\r\n" + b"Y: " + b"a" * 100 + b"\r\n" + b"Z: " + b"a" * 100 + b"\r\n" + b"W: " + b"a" * 100 + b"\r\n" + b"V: " + b"a" * 100 + b"\r\n", 431),
         "more fields than the bound": (_request(b"GET / HTTP/1.1", host, b"A: 1", b"B: 1", b"C: 1", b"D: 1"), 431),
@@ -274,3 +280,73 @@ def test_the_request_target_is_rfc_3986s():
     )
     assert form("CONNECT", b"a.example:443") == "authority" and form("CONNECT", b"/") is None
     assert form("CONNECT", b":443") is None and form("CONNECT", b"a.example:") is None
+    # RFC 9110 §9.3.6 with RFC 9931 §3: a port that is none, or no port of TCP, is rejected
+    for port, told in (
+        (b"1", "authority"),
+        (b"65535", "authority"),
+        (b"080", "authority"),
+        (b"0", None),
+        (b"000", None),
+        (b"65536", None),
+        (b"99999", None),
+        (b"9" * 5000, None),
+    ):
+        assert form("CONNECT", b"a.example:" + port) == told, port[:8]
+
+
+def test_a_recipient_keeps_to_what_rfc_9112_asks_beyond_the_grammar():
+    """§3.2: a Host is a host and a port, or empty. §3.2.2: the authority of a target in the absolute form goes before the
+    Host field. §5.2: a user agent reads a fold in a response as a space, and a server rejects one; §2.2: a line that
+    begins with white space before the first field is rejected. §6.3: a 2xx response to CONNECT has no length, whatever
+    its fields say, and what follows it is no message."""
+
+    def request(*lines):
+        [message] = Reader("request").feed(_request(*lines))
+        return message
+
+    for host in (
+        b"Host: a.example",
+        b"Host: a.example:8080",
+        b"Host: [::1]:443",
+        b"Host:",
+        b"Host: a.example:",
+    ):
+        assert request(b"GET / HTTP/1.1", host).field("host") == host[5:].strip()
+    for lines, told in (
+        ((b"GET /x HTTP/1.1", b"Host: a.example"), b"a.example"),
+        ((b"GET http://b.example:81/x HTTP/1.1", b"Host: a.example"), b"b.example:81"),
+        ((b"GET http://u@b.example/x?y HTTP/1.1", b"Host: a.example"), b"b.example"),
+        ((b"CONNECT c.example:443 HTTP/1.1", b"Host: a.example"), b"c.example:443"),
+        ((b"OPTIONS * HTTP/1.1", b"Host: a.example"), b"a.example"),
+        ((b"GET / HTTP/1.0",), None),
+    ):
+        assert request(*lines).authority == told, lines
+
+    def response(octets, method="GET"):
+        reader = Reader("response")
+        reader.expect(method)
+        return reader, reader.feed(octets)
+
+    _, [message] = response(b"HTTP/1.1 200 OK\r\nX: a\r\n\t b \r\n  c\r\nContent-Length: 0\r\n\r\n")
+    assert message.field("x") == b"a b c" and message.fields("content-length") == [b"0"]
+    for folded in (
+        b"HTTP/1.1 200 OK\r\n X: a\r\nContent-Length: 0\r\n\r\n",  # before the first field
+        b"HTTP/1.1 200 OK\r\nX: a\r\n \x01\r\nContent-Length: 0\r\n\r\n",  # no field content
+    ):
+        try:
+            response(folded)
+        except HttpError as exc:
+            assert exc.status == 400
+        else:
+            raise AssertionError(folded)
+    tunnelled = (
+        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n\x16\x03\x01"
+    )
+    reader, [message] = response(tunnelled, "CONNECT")
+    assert message.status == 200 and message.body == b"" and reader.tunnel
+    assert (
+        reader.feed(b"more\r\n\r\n") == [] and bytes(reader.buffer) == b"\x16\x03\x01more\r\n\r\n"
+    )
+    assert reader.close() == []
+    reader, [message] = response(b"HTTP/1.1 403 No\r\nContent-Length: 2\r\n\r\nno", "CONNECT")
+    assert message.body == b"no" and not reader.tunnel

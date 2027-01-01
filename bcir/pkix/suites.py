@@ -11,7 +11,7 @@ reason, never as a silent skip:
 * `DIVERGENCES`: cases this implementation decides against limbo's expectation, each with the
   reason. A divergence that stops diverging is a finding too: the list is held exact;
 * PKITS sections whose mechanism this implementation refuses rather than implements
-  (`PKITS_UNSUPPORTED`): DSA, CRLs that cover only some reasons, indirect CRLs and delta CRLs.
+  (`PKITS_UNSUPPORTED`): DSA, indirect CRLs and delta CRLs.
   Their valid paths are refused, fail closed, with an `unsupported` or `revocation-unknown` code;
   their invalid paths are refused like every other.
 """
@@ -28,7 +28,7 @@ from bcir.pkix import path, pem, x509
 EXCLUDED_FEATURES = {
     "pedantic-webpki-eku": "the CA/Browser Forum's extended key usage rules (BR 7.1.2.7.10)",
     "pedantic-webpki-subscriber-key": "the CA/Browser Forum's subscriber key rules (BR 6.1.5)",
-    "pedantic-public-suffix-wildcard": "the public suffix list, outside RFC 5280 and RFC 6125",
+    "pedantic-public-suffix-wildcard": "the public suffix list, outside RFC 5280 and RFC 9525",
     "pedantic-serial-number": "contradicted by NIST's PKITS (4.4.14, 4.4.16: such serial numbers are valid)",
 }
 
@@ -39,7 +39,7 @@ EXCLUDED_CASES = {
     "webpki::ca-as-leaf": "conflicts with rfc5280::ca-as-leaf (kept)",
 }
 
-_CABF = "the CA/Browser Forum's Baseline Requirements, not RFC 5280 or RFC 6125"
+_CABF = "the CA/Browser Forum's Baseline Requirements, not RFC 5280 or RFC 9525"
 
 #: Cases this implementation decides against limbo's expectation, and why.
 DIVERGENCES = {
@@ -59,14 +59,14 @@ DIVERGENCES = {
     "webpki::cn::case-mismatch": f"accepted: {_CABF}; names are read from the subjectAltName alone",
     "webpki::san::san-critical-with-nonempty-subject": f"accepted: RFC 5280 §4.2.1.6 says SHOULD NOT; {_CABF}",
     "webpki::ee-basicconstraints-ca": f"accepted: {_CABF} (RFC 5280 lets a CA certificate be an end entity)",
+    "rfc5280::crl::issuer-no-keyusage-extension": "refused: RFC 10007 §4 (June 2026) has a version 3 certificate of "
+    "a CRL issuer hold a key usage with cRLSign, where RFC 5280 §6.3.3 (f) asked for the bit in a key usage that is there",
 }
 
 #: PKITS tests (by id) whose mechanism this implementation refuses, and why.
 PKITS_UNSUPPORTED = {
     "40104": "DSA",
     "40105": "DSA",
-    "41418": "a CRL covering only some reasons",
-    "41419": "a CRL covering only some reasons",
     "41422": "an indirect CRL",
     "41424": "an indirect CRL",
     "41425": "an indirect CRL",

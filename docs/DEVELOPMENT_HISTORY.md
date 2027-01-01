@@ -289,6 +289,39 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2026-12-31 — IF-20, IF-21, IF-22, IF-25: certificates, CMS, mail and HTTP are held to the RFCs that have updated
+  theirs** (`bcir/pkix/{x509,path,suites}.py`, `bcir/cms/signed.py`, `bcir/smime/{mime,smime}.py`, `bcir/net/http.py`;
+  `test_pkix.py`, `test_cms.py`, `test_smime.py`, `test_http.py`).
+  - **What it is.** The RFC index was asked of every RFC that the interface code cites which later one updates or
+    replaces it, and each of those was read against the code, with every requirement sentence of RFC 5280 and of RFC
+    9112. The suites had passed all along: they hold none of what follows.
+  - **Names.** Directory strings beyond ASCII were compared octet for octet, so a legal chain was refused and an excluded
+    subtree escaped by a change of case. They are prepared as RFC 5280 §7.1 asks, by RFC 4518 with RFC 3454's tables and
+    the normalization of Unicode 3.2, which is what those RFCs are defined over and is the same on every host. A
+    constraint on mail reaches an SmtpUTF8Mailbox by its domain (RFC 9598 §6, RFC 9549). A URI is held to RFC 3986: one
+    without an authority, a `urn:` or a `sip:`, had been refused, and one whose host is an address had passed an
+    excluded subtree. A reference name is a DNS name in ASCII, a mailbox or an address (RFC 9525).
+  - **Revocation.** A CRL is signed under a certificate that has a key usage with cRLSign (RFC 10007); one without any
+    had been taken. A CRL with a critical entry extension that is not processed decides nothing (§5.3). The reasons of a
+    distribution point and of a CRL are a mask, and a status is known when the CRLs are of every reason between them
+    (§6.3.3): CRLs of some reasons, refused by name before, are read, and a point with reasons no longer counts for all.
+    A certificate with noRevAvail or ocsp-nocheck is not looked up (RFC 9608).
+  - **The profile.** issuerAltName, subjectInfoAccess and freshestCRL were called processed and never read. A critical
+    certificatePolicies is interpreted with its qualifiers or refused; a distribution point has a name or an issuer; an
+    Ed25519 CA has keyCertSign (RFC 9295); a path length needs keyCertSign; a key usage and an extended key usage are
+    consistent with the purpose (§4.2.1.12); a certificate is in a path once.
+  - **CMS.** A signer writes the two algorithms that it signs with among what it signs (RFC 6211, RFC 8933), and a
+    SignerInfo that names others fails, whoever changed it.
+  - **Mail.** A group in From or Sender is read (RFC 6854), a parameter in sections or in escapes is one value (RFC 2231),
+    and an address beyond ASCII is never folded: a certificate for U+212A was the one of `k@example.com`. Header
+    protection (RFC 9788) is not there, and the module says so.
+  - **HTTP.** A Host that is no host and port, and a transfer coding in HTTP/1.0, are refused; a fold in a response is
+    read as a space and one in a request refused (RFC 9112 §5.2); a 2xx to CONNECT has no length and ends the messages
+    (§6.3); a target that is too long is answered with 414; a CONNECT's port is one (RFC 9931).
+  - **The suites.** limbo 9,779 of 9,779 and PKITS 234 of 234: two tests with CRLs of some reasons are in the subset
+    now, and one case of limbo is a declared divergence, which expects what RFC 10007 has forbidden since.
+  - **Faults.** `pkix.json` (PP-53 to PP-106), `smime.json` (SM-97 to SM-112), `cms.json` (CM-85 to CM-92) and `http.json`
+    (HT-50 to HT-62), all RED; sixteen older rows have new anchors, and two that had gone blind have a witness again.
 - **2026-12-29 — IF-23, IF-20, IF-21, IF-25: TLS 1.3 is held to RFC 9846, which has replaced RFC 8446** (`bcir/tls/`,
   `bcir/pkix/{path,x509}.py`, `bcir/cms/{recipients,signed}.py`, `bcir/hosted/net/transport.py`, `tools/tls/interop.py`;
   `test_tls.py`, `test_transport.py`, `test_pkix.py`, `test_cms.py`).

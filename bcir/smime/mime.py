@@ -26,6 +26,7 @@ import base64
 import binascii
 import dataclasses
 import re
+import urllib.parse
 
 from bcir.refusals import Refusal, held, value_shown
 
@@ -49,7 +50,7 @@ _B64 = re.compile(rb"[A-Za-z0-9+/]*={0,2}\Z")
 
 
 class MimeError(Refusal):
-    """A refusal of the MIME layer; `code` is 'syntax' or 'bound'."""
+    """A refusal of the MIME layer; `code` is 'syntax', 'bound' or, of a character set that is not read, 'unsupported'."""
 
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(f"{code}: {detail}")
@@ -222,7 +223,70 @@ def parse_content_type(value: str) -> tuple[str, dict]:
         params[name] = value_text
         while at < end and text[at] in " \t":
             at += 1
-    return media, params
+    return media, _whole(params)
+
+
+_SECTION = re.compile(r"(?:(0|[1-9][0-9]*)(\*)?)?\Z", re.ASCII)
+_ESCAPED = re.compile(r"(?:[!#$&+\-.0-9A-Z^_`a-z{|}~]|%[0-9A-Fa-f]{2})*\Z", re.ASCII)
+#: The character sets of a parameter value in escapes that are read (RFC 2231 §4); one of no name is in ASCII.
+_CHARSETS = {"": "ascii", "us-ascii": "ascii", "utf-8": "utf-8", "iso-8859-1": "latin-1"}
+
+
+def _whole(params: dict) -> dict:
+    """RFC 2231: a value in the sections `name*0`, `name*1` and on is the one value of `name` (§3); a section, or a whole
+    value, whose name ends in `*` is in percent escapes, and the first such begins with its character set and its
+    language between apostrophes (§4)."""
+    out, sections = {}, {}
+    for name, value in params.items():
+        base, star, rest = name.partition("*")
+        m = _SECTION.match(rest)
+        if not star:
+            out[name] = value
+        elif not base or not m:
+            raise MimeError(
+                "syntax", f"the parameter {name:.80} is no section of a value (RFC 2231 §3)"
+            )
+        elif m.group(1) is not None and len(m.group(1)) > 5:
+            raise MimeError("bound", f"the parameter {base:.80} in more than 99999 sections")
+        else:
+            index = None if m.group(1) is None else int(m.group(1))
+            sections.setdefault(base, {})[index] = (value, name.endswith("*"))
+    for base, parts in sections.items():
+        order = sorted(parts, key=lambda index: -1 if index is None else index)
+        if base in out or order not in ([None], list(range(len(order)))):
+            raise MimeError(
+                "syntax",
+                f"the sections of the parameter {base:.80} are not one value (RFC 2231 §3)",
+            )
+        charset, octets = "", b""
+        for at, index in enumerate(order):
+            value, escaped = parts[index]
+            if escaped and at == 0:
+                charset, first, value = value.partition("'")
+                _, second, value = value.partition("'")
+                if not first or not second:
+                    raise MimeError(
+                        "syntax",
+                        f"the parameter {base:.80} begins with its character set and language (RFC 2231 §4)",
+                    )
+            if escaped and not _ESCAPED.match(value):
+                raise MimeError(
+                    "syntax", f"the parameter {base:.80} is in percent escapes (RFC 2231 §4)"
+                )
+            octets += (
+                urllib.parse.unquote_to_bytes(value)
+                if escaped
+                else value.encode("latin-1", "replace")
+            )
+        if charset.lower() not in _CHARSETS:
+            raise MimeError("unsupported", f"a parameter in the character set {charset:.40}")
+        try:
+            out[base] = octets.decode(_CHARSETS[charset.lower()])
+        except UnicodeDecodeError:
+            raise MimeError(
+                "syntax", f"the parameter {base:.80} is not in its character set"
+            ) from None
+    return out
 
 
 def parts(entity: Entity) -> list[Entity]:
@@ -270,17 +334,38 @@ _ADDRESS_COMMENT = re.compile(r"\\.|[()]")
 
 def mailboxes(value: str) -> list[str]:
     """The addresses of a From or Sender field, `local@domain` each (RFC 5322 §3.4), without the names and the comments
-    beside them. Of the obsolete forms, which a reader still takes (§4.4), all but a route; a group is refused."""
+    beside them, those of a group among them (RFC 6854 §2 has groups in both fields; one may be empty). Of the obsolete
+    forms, which a reader still takes (§4.4), all but a route."""
     if len(value) > MAX_ADDRESSES:
         raise MimeError("bound", f"a field of addresses of {len(value)} characters")
-    out, run = [], []
+    out, run, groups, state = (
+        [],
+        [],
+        0,
+        "apart",
+    )  # of a group: apart from one, 'within' it, 'behind' it
     for token in (*_address_tokens(value), (",", "")):
-        if token[0] != ",":
+        kind = token[0]
+        if state == "behind" and kind != ",":
+            raise MimeError("syntax", "a group ends with its semicolon (RFC 5322 §3.4)")
+        if kind == ":":
+            if state != "apart" or not run or not {k for k, _ in run} <= {"atom", "quoted", "."}:
+                raise MimeError(
+                    "syntax", "a group is a name, a colon, its mailboxes and a semicolon"
+                )
+            run, groups, state = [], groups + 1, "within"
+        elif kind in ",;":
+            if kind == ";" and state != "within":
+                raise MimeError("syntax", "a semicolon ends a group (RFC 5322 §3.4)")
+            if run:
+                out.append(_mailbox(run))
+                run = []
+            state = {";": "behind", ",": "within" if state == "within" else "apart"}[kind]
+        else:
             run.append(token)
-        elif run:
-            out.append(_mailbox(run))
-            run = []
-    if not out:
+    if state == "within":
+        raise MimeError("syntax", "a group without its semicolon (RFC 5322 §3.4)")
+    if not out and not groups:
         raise MimeError("syntax", "a field of addresses without one")
     return out
 
@@ -293,7 +378,7 @@ def _address_tokens(text: str) -> list[tuple[str, str]]:
             at += 1
         elif text[at] == "(":
             at = _comment_end(text, at)
-        elif text[at] in "<>@,.":
+        elif text[at] in "<>@,.:;":
             out.append((text[at], text[at]))
             at += 1
         else:

@@ -357,7 +357,7 @@ _PATH_ALERTS = {
 
 class PkixVerifier:
     """The peer's chain through IF-20's path validation (`bcir.pkix.path.verify`), to `anchors`,
-    for the server or client role, with the server's name or address checked as RFC 6125 asks. A
+    for the server or client role, with the server's name or address checked as RFC 9525 asks. A
     server whose name is not told is refused, unless `any_name` says that any will do. `crls`, in
     DER, are asked about each certificate that they cover; with `revocation` "required", each
     certificate has to be covered."""

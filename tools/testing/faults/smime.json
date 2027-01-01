@@ -330,8 +330,8 @@
   },
   {
    "label": "SM-45 an empty element of a list of addresses refused",
-   "old": "        elif run:\n",
-   "new": "        else:\n",
+   "old": "            if run:\n                out.append(_mailbox(run))\n                run = []\n            state =",
+   "new": "            if True:\n                out.append(_mailbox(run))\n                run = []\n            state =",
    "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
    "path": "bcir/smime/mime.py"
   },
@@ -386,7 +386,7 @@
   },
   {
    "label": "SM-53 a field of no address read",
-   "old": "    if not out:\n        raise MimeError(\"syntax\", \"a field of addresses without one\")\n",
+   "old": "    if not out and not groups:\n        raise MimeError(\"syntax\", \"a field of addresses without one\")\n",
    "new": "",
    "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
    "path": "bcir/smime/mime.py"
@@ -449,15 +449,15 @@
   },
   {
    "label": "SM-62 the addresses of a field compared by case",
-   "old": "said = {a.lower() for f in fields",
-   "new": "said = {a for f in fields",
+   "old": "\"matches\" if {address.lower() for address in said} & known else \"differs\"",
+   "new": "\"matches\" if said & known else \"differs\"",
    "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
    "path": "bcir/smime/smime.py"
   },
   {
    "label": "SM-63 the addresses of a certificate compared by case",
-   "old": "said & {a.lower() for a in known}",
-   "new": "said & known",
+   "old": "known = {address.lower() for address in known if address.isascii()}",
+   "new": "known = {address for address in known if address.isascii()}",
    "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
    "path": "bcir/smime/smime.py"
   },
@@ -470,8 +470,8 @@
   },
   {
    "label": "SM-65 every address of a field has to be the signer's",
-   "old": "\"matches\" if said & {a.lower() for a in known}",
-   "new": "\"matches\" if said <= {a.lower() for a in known}",
+   "old": "\"matches\" if {address.lower() for address in said} & known else \"differs\"",
+   "new": "\"matches\" if {address.lower() for address in said} <= known else \"differs\"",
    "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
    "path": "bcir/smime/smime.py"
   },
@@ -691,6 +691,118 @@
    "new": "return GeneralName(kind, (oid(inner[\"type-id\"]), b\"\\x0c\\x00\"))",
    "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
    "path": "bcir/pkix/x509.py"
+  },
+  {
+   "label": "SM-97 a group in a field of addresses refused",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": "        elif text[at] in \"<>@,.:;\":\n",
+   "new": "        elif text[at] in \"<>@,.\":\n"
+  },
+  {
+   "label": "SM-98 a group without its semicolon",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": "    if state == \"within\":\n        raise MimeError(\"syntax\", \"a group without its semicolon",
+   "new": "    if False:\n        raise MimeError(\"syntax\", \"a group without its semicolon"
+  },
+  {
+   "label": "SM-99 an address behind a group without a comma",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": "        if state == \"behind\" and kind != \",\":\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SM-100 a group within a group",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": "            if state != \"apart\" or not run or",
+   "new": "            if not run or"
+  },
+  {
+   "label": "SM-101 a semicolon without a group",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": "            if kind == \";\" and state != \"within\":\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SM-102 a group's name that is no phrase",
+   "expects": "test_the_addresses_of_a_field_are_read_by_their_grammar",
+   "path": "bcir/smime/mime.py",
+   "old": " or not {k for k, _ in run} <= {\"atom\", \"quoted\", \".\"}:",
+   "new": ":"
+  },
+  {
+   "label": "SM-103 an address beyond ASCII without its case",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py",
+   "old": "known = {address.lower() for address in known if address.isascii()}",
+   "new": "known = {address.lower() for address in known}"
+  },
+  {
+   "label": "SM-104 a Sender of two addresses",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py",
+   "old": "        if fields[1] is not None and len(said[-1]) > 1:\n",
+   "new": "        if False:\n"
+  },
+  {
+   "label": "SM-105 a field of nobody says nothing",
+   "expects": "test_the_sender_of_a_message_is_one_whom_the_certificate_names",
+   "path": "bcir/smime/smime.py",
+   "old": "        if not said or not certificates:\n            return None\n        said = {address for field in said for address in field}\n",
+   "new": "        said = {address for field in said for address in field}\n        if not said or not certificates:\n            return None\n"
+  },
+  {
+   "label": "SM-106 the sections of a parameter not joined",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "    return media, _whole(params)\n",
+   "new": "    return media, params\n"
+  },
+  {
+   "label": "SM-107 sections that are not 0, 1 and on",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "        if base in out or order not in ([None], list(range(len(order)))):\n",
+   "new": "        if base in out:\n"
+  },
+  {
+   "label": "SM-108 a value in sections beside the value",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "        if base in out or order not in ([None], list(range(len(order)))):\n",
+   "new": "        if order not in ([None], list(range(len(order)))):\n"
+  },
+  {
+   "label": "SM-109 a first section without its character set",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "                if not first or not second:\n",
+   "new": "                if False:\n"
+  },
+  {
+   "label": "SM-110 an escape that is none in a parameter",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "            if escaped and not _ESCAPED.match(value):\n",
+   "new": "            if False:\n"
+  },
+  {
+   "label": "SM-111 octets that are not of a parameter's character set",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "            out[base] = octets.decode(_CHARSETS[charset.lower()])\n",
+   "new": "            out[base] = octets.decode(_CHARSETS[charset.lower()], \"replace\")\n"
+  },
+  {
+   "label": "SM-112 a parameter in sections without end",
+   "expects": "test_content_type_parameters_are_tokens_or_quoted_strings",
+   "path": "bcir/smime/mime.py",
+   "old": "        elif m.group(1) is not None and len(m.group(1)) > 5:\n",
+   "new": "        elif False:\n"
   }
  ]
 }

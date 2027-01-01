@@ -89,6 +89,31 @@ def test_content_type_parameters_are_tokens_or_quoted_strings():
         "text/plain; a=1; A=2",
     ):
         assert _code(mime.parse_content_type, bad) == "syntax", bad
+    # RFC 2231: a value in sections is one value (§3), and one in percent escapes names its character set (§4)
+    for value, told in (
+        ('multipart/signed; boundary*0="ab"; boundary*1=cd; micalg=sha-256', {"micalg": "sha-256", "boundary": "abcd"}),
+        ("application/x; name*=utf-8''%E2%82%AC%20rates", {"name": "\u20ac rates"}),
+        ("application/x; name*0*=iso-8859-1'en'%E9t; name*1=e.txt; name*2*=%21", {"name": "\u00e9te.txt!"}),
+        ("application/x; name*=''plain", {"name": "plain"}),
+        ("application/x; NAME*1=b; name*0=a", {"name": "ab"}),
+    ):  # fmt: skip
+        assert mime.parse_content_type(value)[1] == told, value
+    for value, told in (
+        ("application/x; name*1=a", "syntax"),
+        ("application/x; name*0=a; name*2=b", "syntax"),
+        ("application/x; name=a; name*0=b", "syntax"),
+        ("application/x; name*0=a; name*=''b", "syntax"),
+        ("application/x; name*=utf-8'%E2", "syntax"),
+        ("application/x; name*=utf-8''%zz", "syntax"),
+        ("application/x; name*=utf-8''%FF", "syntax"),
+        ("application/x; name*=''%E9", "syntax"),
+        ("application/x; name*x=a", "syntax"),
+        ("application/x; name*01=a", "syntax"),
+        ("application/x; *0=a", "syntax"),
+        ("application/x; name*=koi8-r''%E9", "unsupported"),
+        ("application/x; name*123456=a", "bound"),
+    ):
+        assert _code(mime.parse_content_type, value) == told, value
 
 
 def test_a_multipart_splits_at_its_delimiters_and_the_crlf_before_one_is_its_own():
@@ -296,7 +321,8 @@ def test_an_entity_is_nested_and_divided_within_bounds():
 
 
 def test_the_addresses_of_a_field_are_read_by_their_grammar():
-    """RFC 5322 §3.4 with the forms of §4.4 that a reader still takes: an address is not in a name nor in a comment."""
+    """RFC 5322 §3.4 with the forms of §4.4 that a reader still takes: an address is not in a name nor in a comment. A
+    group's mailboxes are among them (RFC 6854 §2 has groups in From and Sender), and a group may have none."""
     for value, told in (
         ("a@b.c", ["a@b.c"]),
         ("John Q. Public <john.q@x.org>", ["john.q@x.org"]),
@@ -313,6 +339,11 @@ def test_the_addresses_of_a_field_are_read_by_their_grammar():
         ("a@[192.0.2.1]", ["a@[192.0.2.1]"]),
         (", a@b, ,c@d ,", ["a@b", "c@d"]),
         ("<a@b>", ["a@b"]),
+        ("friends: a@b, c@d;", ["a@b", "c@d"]),
+        ("Undisclosed recipients:;", []),
+        ('"A. Team" (the first) : Ann <a@b> ;, x@y', ["a@b", "x@y"]),
+        ("g: a@b; , h.i: ,c@d,;", ["a@b", "c@d"]),
+        ("g:;,h:;", []),
     ):
         assert mime.mailboxes(value) == told, value
     for value in (
@@ -347,7 +378,18 @@ def test_the_addresses_of_a_field_are_read_by_their_grammar():
             "a@[b",
             "a@[[b]",
         ),
-        *("friends: a@b, c@d;", "<@route,@r:a@b>", "a@b\0", "a\\@b", "a@[b].c"),
+        *("<@route,@r:a@b>", "a@b\0", "a\\@b", "a@[b].c"),
+        *(
+            "g: a@b",
+            "g:",
+            "a@b;",
+            ": a@b;",
+            "g: h: a@b;;",
+            "g: h: a@b;",
+            "g: a@b; c@d",
+            "<a@b>: c@d;",
+        ),
+        *("g: a@b;;", "a@b: c@d;", "g: a@b; <c@d>", ";"),
     ):
         assert _code(mime.mailboxes, value) == "syntax", value
     most = mime.MAX_ADDRESSES
@@ -378,8 +420,9 @@ def test_the_sender_of_a_message_is_one_whom_the_certificate_names():
     beyond = _with("beyond", **san(("otherName", international)))
     host = _with("host", **san(("dNSName", "example.com")))
     upper = _with("upper", **san(("rfc822Name", "Alice@EXAMPLE.com")))
-    # a name of another type that looks like an address is none
-    account = {"type-id": _oid("1.3.6.1.4.1.311.20.2.3"), "value": b"\x0c\x11alice@example.com"}
+    # a name of another type that looks like an address, of either form, is none
+    other = "\u00e5lice@example.com".encode()
+    account = {"type-id": _oid("1.3.6.1.4.1.311.20.2.3"), "value": bytes((12, len(other))) + other}
     account = _with("account", **san(("otherName", account)))
     assert smime.addresses(both[0]) == {"alice@example.com", "bob@example.com"}
     assert smime.addresses(beyond[0]) == {utf8.decode()} and smime.addresses(host[0]) == set()
@@ -409,6 +452,28 @@ def test_the_sender_of_a_message_is_one_whom_the_certificate_names():
     for signer in (nobody, host, account):
         assert told(signer, ours) == "no-address"
     assert told(beyond, ours) == "differs"
+    # an address beyond ASCII is itself alone: no case is folded that ASCII does not have (RFC 9598 §5), so a certificate
+    # with the Kelvin sign for a name is not the one of k@example.com
+    sign = "\u212a@example.com".encode()
+    kelvin = {"type-id": _oid(smime.SMTP_UTF8_MAILBOX), "value": bytes((12, len(sign))) + sign}
+    kelvin = _with("kelvin", **san(("otherName", kelvin)))
+    assert smime.addresses(kelvin[0]) == {"\u212a@example.com"}
+    assert told(kelvin, "From: k@example.com") == "differs"
+    assert told(kelvin, "From: K@example.com") == "differs"
+    # the mailboxes of a group are the field's (RFC 6854 §2.1); a Sender is one address
+    assert told(by_san, "From: Team: m@example.com, Alice <alice@example.com>;") == "matches"
+    assert told(by_san, "From: Team: m@example.com;") == "differs"
+    assert told(by_san, "From: Undisclosed:;") == "differs"
+    assert told(by_san, "From: m@example.com", "Sender: Desk: alice@example.com;") == "matches"
+    assert (
+        told(by_san, "From: m@example.com", "Sender: Desk: alice@example.com, m@example.com;")
+        == "unreadable"
+    )
+    assert (
+        told(by_san, "From: m@example.com", "Sender: alice@example.com, m@example.com")
+        == "unreadable"
+    )
+    assert told(nobody, "From: Undisclosed:;") == "no-address"
     # a field that cannot be read, or stands twice, says nobody
     assert told(by_san, "From: alice@example.com <") == "unreadable"
     assert told(by_san, "From: alice@example.com", "From: m@example.com") == "unreadable"

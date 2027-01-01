@@ -126,6 +126,8 @@ _HIER = (
     rf"|{_SEGMENT_NZ}(?:/{_SEGMENT})*"  # path-rootless
     r"|)"  # path-empty
 )
+#: A Host field's value (RFC 9110 §7.2): a host and, after a colon, a port; or nothing, of a target without an authority.
+_HOST_FIELD = re.compile(rf"(?:{_HOST}(?::[0-9]*)?)?")
 _FORMS = {
     "origin": re.compile(rf"(?:/{_SEGMENT})+(?:\?{_QUERY})?"),
     "absolute": re.compile(rf"[A-Za-z][A-Za-z0-9+\-.]*:{_HIER}(?:\?{_QUERY})?"),
@@ -145,12 +147,18 @@ def request_target_syntax(target: bytes) -> frozenset[str]:
 
 def request_target_form(method: str, target: bytes) -> str | None:
     """The form `method` may use for `target` (RFC 9112 §3.2.1-3.2.4), or None: CONNECT takes
-    only the authority form, with a host and a port; OPTIONS alone may take the asterisk."""
+    only the authority form, with a host and a port that is one (RFC 9110 §9.3.6, RFC 9931 §3: a server rejects an empty
+    or invalid port, and none is 0 or past 65535); OPTIONS alone may take the asterisk."""
     forms = request_target_syntax(target)
     if method == "CONNECT":
         if "authority" in forms:
             host, _, port = target.decode("ascii").rpartition(":")
-            return "authority" if host and port else None
+            port = port.lstrip("0") if port else "none"
+            return (
+                "authority"
+                if host and port.isdigit() and len(port) <= 5 and int(port) <= 65535
+                else None
+            )
         return None
     for name in ("origin", "absolute"):
         if name in forms:
@@ -182,6 +190,18 @@ class Message:
         return b", ".join(values) if values else None
 
     @property
+    def authority(self) -> bytes | None:
+        """The host, and the port where one is given, that a request is for: of a target in the absolute form its
+        authority, whatever the Host field says (RFC 9112 §3.2.2: an origin server ignores that field then); of a
+        CONNECT its target; else the Host field's value. None where the request names none."""
+        if self.target is None:
+            return None
+        if self.method == "CONNECT":
+            return self.target
+        m = re.match(rb"[A-Za-z][A-Za-z0-9+\-.]*://(?:[^@/?#]*@)?([^/?#]*)", self.target)
+        return m.group(1) if m else self.field("host")
+
+    @property
     def keep_alive(self) -> bool:
         tokens = {t.strip().lower() for v in self.fields("connection") for t in v.split(b",")}
         if self.version >= (1, 1):
@@ -209,6 +229,8 @@ class Reader:
         self.body_size = 0
         self.methods: list[str] = []
         self.closed = False
+        #: A response has made the connection a tunnel (a 2xx to CONNECT): what follows it is in `buffer`, and is no message.
+        self.tunnel = False
 
     def expect(self, method: str) -> None:
         self.methods.append(method)
@@ -233,7 +255,7 @@ class Reader:
             self.buffer.clear()
             self._reset()
             return [message]
-        if self.state != "start" or self.buffer:
+        if self.state != "start" or (self.buffer and not self.tunnel):
             raise HttpError(400, "the connection closed inside a message")
         return []
 
@@ -243,14 +265,14 @@ class Reader:
 
     def _line(self, limit: int) -> bytes | None:
         at = self.buffer.find(b"\n")
+        if at > limit or (at < 0 and len(self.buffer) > limit):
+            status = 431 if self.state == "fields" else 400
+            if self.state == "start" and self.kind == "request":
+                # RFC 9112 §3: 414 for a target that is too long, 501 for a method
+                status = 414 if b" " in self.buffer[:limit] else 501
+            raise HttpError(status, f"a line past {limit} octets")
         if at < 0:
-            if len(self.buffer) > limit:
-                raise HttpError(
-                    431 if self.state == "fields" else 400, f"a line past {limit} octets"
-                )
             return None
-        if at > limit:
-            raise HttpError(431 if self.state == "fields" else 400, f"a line past {limit} octets")
         if at == 0 or self.buffer[at - 1] != 0x0D:
             raise HttpError(400, "a line ended by a bare LF (RFC 9112 §2.2)")
         line = bytes(self.buffer[: at - 1])
@@ -258,6 +280,8 @@ class Reader:
         return line  # a bare CR inside is refused by every line's grammar
 
     def _step(self) -> Message | None:
+        if self.tunnel and self.state == "start":
+            return None
         if self.state == "start":
             for _ in range(MAX_LEADING_CRLF + 1):
                 line = self._line(self.limits.line)
@@ -323,7 +347,13 @@ class Reader:
 
     def _field(self, into: list, line: bytes) -> None:
         if line[:1] in (b" ", b"\t"):
-            raise HttpError(400, "obsolete line folding (RFC 9112 §5.2)")
+            # §5.2: a server rejects a fold or reads it as a space, and this one rejects it; a user agent reads a
+            # space for it. §2.2: a line that begins so before the first field is rejected
+            if self.kind == "request" or not into or not _holds("field-line", b"x:" + line):
+                raise HttpError(400, "obsolete line folding (RFC 9112 §5.2)")
+            name, value = into[-1]
+            into[-1] = (name, (value + b" " + line.strip(b" \t")).strip(b" "))
+            return
         if len(into) >= self.limits.fields:
             raise HttpError(431, f"more than {self.limits.fields} fields")
         if not _holds("field-line", line):
@@ -337,12 +367,21 @@ class Reader:
             hosts = m.fields("host")
             if m.version >= (1, 1) and len(hosts) != 1:
                 raise HttpError(400, "a request without exactly one Host (RFC 9112 §3.2)")
+            if not all(_HOST_FIELD.fullmatch(host.decode("latin-1")) for host in hosts):
+                raise HttpError(400, "a Host that is no host and port (RFC 9112 §3.2)")
+        coding = m.fields("transfer-encoding")
+        if coding and m.version < (1, 1):
+            # §6.1: the framing of such a message is faulty, whatever else it says of its length
+            raise HttpError(400, "a Transfer-Encoding in an HTTP/1.0 message (RFC 9112 §6.1)")
         if self.kind == "response":
             method = self.methods.pop(0) if self.methods else None
+            if method == "CONNECT" and 200 <= m.status < 300:
+                # §6.3: the connection is a tunnel after it; its length fields are ignored, and nothing more is read
+                self.state, self.tunnel = "done", True
+                return
             if method == "HEAD" or m.status < 200 or m.status in (204, 304):
                 self.state = "done"
                 return
-        coding = m.fields("transfer-encoding")
         length = m.fields("content-length")
         if coding:
             if length:

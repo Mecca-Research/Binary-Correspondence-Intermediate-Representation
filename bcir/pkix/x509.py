@@ -17,7 +17,10 @@ from __future__ import annotations
 import dataclasses
 import datetime
 import functools
+import ipaddress
 import re
+import stringprep
+import unicodedata
 
 from bcir.asn1.codec import Strictness
 from bcir.asn1.tlv import decode_one, encode_tlv
@@ -91,7 +94,34 @@ _DIRECTORY_TAGS = {
     0x1A: "visible",
 }
 _PRINTABLE = re.compile(r"[A-Za-z0-9 '()+,\-./:=?]*\Z")
-_WS = re.compile(r"\s+")
+
+
+def _points(*ranges: tuple[int, int]) -> frozenset[int]:
+    return frozenset(cp for first, last in ranges for cp in range(first, last + 1))
+
+
+#: RFC 4518 §2.2: the code points that are mapped to nothing (the variation selectors as its verified erratum 860 has
+#: them, U+FE00 to U+FE0F), and those that are mapped to a space.
+_TO_NOTHING = _points(
+    (0x00AD, 0x00AD), (0x1806, 0x1806), (0x034F, 0x034F), (0x180B, 0x180D), (0xFE00, 0xFE0F), (0xFFFC, 0xFFFC),
+    (0x0000, 0x0008), (0x000E, 0x001F), (0x007F, 0x0084), (0x0086, 0x009F), (0x06DD, 0x06DD), (0x070F, 0x070F),
+    (0x180E, 0x180E), (0x200C, 0x200F), (0x202A, 0x202E), (0x2060, 0x2063), (0x206A, 0x206F), (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB), (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0x200B, 0x200B),
+)  # fmt: skip
+_TO_SPACE = _points(
+    (0x0009, 0x000D), (0x0085, 0x0085), (0x0020, 0x0020), (0x00A0, 0x00A0), (0x1680, 0x1680), (0x2000, 0x200A),
+    (0x2028, 0x2029), (0x202F, 0x202F), (0x205F, 0x205F), (0x3000, 0x3000),
+)  # fmt: skip
+_ASCII_PREPARED = {
+    cp: None if cp in _TO_NOTHING else " " for cp in range(128) if cp in _TO_NOTHING | _TO_SPACE
+}
+_PROHIBITED = (
+    stringprep.in_table_a1,
+    stringprep.in_table_c8,
+    stringprep.in_table_c3,
+    stringprep.in_table_c4,
+    stringprep.in_table_c5,
+)
 
 
 def _attribute_text(raw: bytes) -> str | None:
@@ -120,9 +150,40 @@ def _attribute_text(raw: bytes) -> str | None:
     return text
 
 
-def _normal(text: str) -> str:
-    text = _WS.sub(" ", text).strip(" ")
-    return text.lower() if text.isascii() else text
+def prepared(text: str) -> str | None:
+    """A directory string as RFC 5280 §7.1 compares it: the six steps of RFC 4518 for caseIgnoreMatch on a stored value, with
+    the case folding of RFC 3454's table B.2 and the normalization of Unicode 3.2, which is RFC 3454's. None where the fourth
+    step refuses a code point (one not assigned then, of private use, a non-character, U+FFFD and the like): such a value
+    matches its own text alone."""
+    if text.isascii():
+        return " ".join(part for part in text.translate(_ASCII_PREPARED).lower().split(" ") if part)
+    mapped = []
+    for ch in text:
+        if ord(ch) not in _TO_NOTHING:
+            mapped.append(" " if ord(ch) in _TO_SPACE else stringprep.map_table_b2(ch))
+    text = unicodedata.ucd_3_2_0.normalize("NFKC", "".join(mapped))
+    if any(ch == "\ufffd" or any(table(ch) for table in _PROHIBITED) for ch in text):
+        return None
+    # §2.6.1: a space is a SPACE that no combining mark follows. Those at the ends go, and a run of them is one.
+    out, gap = [], False
+    for i, ch in enumerate(text):
+        marked = i + 1 < len(text) and unicodedata.ucd_3_2_0.category(text[i + 1])[0] == "M"
+        if ch == " " and not marked:
+            gap = bool(out)
+            continue
+        if gap:
+            out.append(" ")
+            gap = False
+        out.append(ch)
+    return "".join(out)
+
+
+def _matched(raw: bytes, text: str | None) -> tuple:
+    """What two attribute values have alike when they match."""
+    if text is None:
+        return "der", raw
+    again = prepared(text)
+    return ("unprepared", text) if again is None else ("text", again)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -134,11 +195,7 @@ class Name:
     @functools.cached_property
     def key(self) -> tuple:
         return tuple(
-            frozenset(
-                (t, ("text", _normal(text)) if text is not None else ("der", raw))
-                for t, raw, text in rdn
-            )
-            for rdn in self.rdns
+            frozenset((t, _matched(raw, text)) for t, raw, text in rdn) for rdn in self.rdns
         )
 
     def matches(self, other: Name) -> bool:
@@ -260,8 +317,36 @@ def _general_names(values, what: str) -> tuple[GeneralName, ...]:
     return tuple(_general_name(v) for v in values)
 
 
+#: id-on-SmtpUTF8Mailbox, the otherName of a mail address whose local part is beyond ASCII (RFC 9598 §3).
+SMTP_UTF8_MAILBOX = "1.3.6.1.5.5.7.8.9"
+
+
+def smtp_utf8_mailbox(der: bytes) -> str | None:
+    """The address in the value of an SmtpUTF8Mailbox, or None where it is not one as RFC 9598 §3 has it: a UTF8String
+    without a byte order mark, whose local part has a character beyond ASCII (an address without one is an rfc822Name), and
+    whose domain is LDH labels in lower case, A-labels where the name is an internationalized one."""
+    if not der or der[0] != 0x0C:
+        return None
+    try:
+        text = decode_one(der).content.decode("utf-8")
+    except Exception:  # no TLV, or no UTF-8: not a mailbox
+        return None
+    local, at, domain = text.rpartition("@")
+    if (
+        not at
+        or "\ufeff" in text
+        or local.isascii()
+        or any(ch <= " " or ch == "\x7f" for ch in local)
+    ):
+        return None
+    if not dns_name_ok(domain, wildcard=False) or domain != domain.lower():
+        return None
+    return text
+
+
 def san_ok(name: GeneralName) -> bool:
-    """A subjectAltName entry in the syntax RFC 5280 §4.2.1.6 requires of its form."""
+    """A subjectAltName entry in the syntax RFC 5280 §4.2.1.6 requires of its form: none is empty, a URI is an absolute
+    one by RFC 3986 whose authority, where it has one, has a host; an SmtpUTF8Mailbox is RFC 9598's."""
     if name.kind == "dNSName":
         return dns_name_ok(name.value, wildcard=True)
     if name.kind == "iPAddress":
@@ -269,16 +354,79 @@ def san_ok(name: GeneralName) -> bool:
     if name.kind == "rfc822Name":
         return mailbox_ok(name.value)
     if name.kind == "uniformResourceIdentifier":
-        return uri_host(name.value) is not None
+        return uri_ok(name.value)
+    if name.kind == "directoryName":
+        return not name.value.empty
+    if name.kind == "otherName" and name.value[0] == SMTP_UTF8_MAILBOX:
+        return smtp_utf8_mailbox(name.value[1]) is not None
     return True
 
 
-def uri_host(uri: str) -> str | None:
-    """The host of an absolute URI with an authority (RFC 3986), or None."""
-    m = re.match(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)", uri)
-    if not m or not m.group(1):
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:", re.ASCII)
+_PCHAR = r"[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2}"
+_URI_PATH = re.compile(rf"(?:{_PCHAR}|/)*\Z", re.ASCII)
+_URI_QUERY = re.compile(rf"(?:{_PCHAR}|[/?])*\Z", re.ASCII)
+_URI_USER = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=:]|%[0-9A-Fa-f]{2})*\Z", re.ASCII)
+_URI_NAME = re.compile(r"(?:[A-Za-z0-9\-._~!$&'()*+,;=]|%[0-9A-Fa-f]{2})*\Z", re.ASCII)
+
+
+def uri_parts(uri: str) -> tuple[str, str | None] | None:
+    """(scheme, host) of a URI by RFC 3986 §3, the host None where the URI has no authority and empty where the authority
+    names none; None for what is no URI with a scheme and something after it (RFC 5280 §4.2.1.6: no relative reference)."""
+    m = _URI_SCHEME.match(uri)
+    if not m or not uri.isascii():
         return None
-    return m.group(1)
+    rest, _, fragment = uri[m.end() :].partition("#")
+    hier, _, query = rest.partition("?")
+    if not rest or not _URI_QUERY.match(query) or not _URI_QUERY.match(fragment):
+        return None
+    if not hier.startswith("//"):
+        return (m.group()[:-1], None) if _URI_PATH.match(hier) else None
+    authority, slash, path = hier[2:].partition("/")
+    user, _, host = authority.rpartition("@")
+    if host.startswith("["):
+        host, bracket, port = host.partition("]")
+        if not bracket or (port and not port.startswith(":")):
+            return None
+        host, port = host + "]", port[1:]
+    else:
+        host, _, port = host.partition(":")
+        if not _URI_NAME.match(host):
+            return None
+    if (
+        not (port == "" or port.isdigit())
+        or not _URI_USER.match(user)
+        or not _URI_PATH.match(slash + path)
+    ):
+        return None
+    return m.group()[:-1], host
+
+
+def _address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host[1:-1] if host.startswith("[") else host)
+    except ValueError:
+        return False
+    return host.startswith("[") == (":" in host)
+
+
+def uri_ok(uri: str) -> bool:
+    """RFC 5280 §4.2.1.6: a URI with a scheme and what follows it, whose authority, where it has one, has a fully qualified
+    domain name or an IP address as its host."""
+    parts = uri_parts(uri)
+    if parts is None:
+        return False
+    host = parts[1]
+    return host is None or _address(host) or dns_name_ok(host, wildcard=False)
+
+
+def uri_host(uri: str) -> str | None:
+    """The host of a URI where that is a domain name; None where the URI has no authority, or an address or nothing as
+    its host: the URIs that §4.2.1.10 has rejected under a constraint on URIs."""
+    parts = uri_parts(uri)
+    if parts is None or not parts[1]:
+        return None
+    return parts[1] if dns_name_ok(parts[1], wildcard=False) else None
 
 
 # --- times ----------------------------------------------------------------------------------
@@ -553,6 +701,12 @@ CRL_DISTRIBUTION_POINTS, FRESHEST_CRL, AUTHORITY_INFO_ACCESS = (
 )
 SUBJECT_INFO_ACCESS, SUBJECT_DIRECTORY_ATTRIBUTES = "1.3.6.1.5.5.7.1.11", "2.5.29.9"
 ANY_POLICY = "2.5.29.32.0"
+#: The two policy qualifiers that RFC 5280 §4.2.1.4 defines: a pointer to a practice statement, and a user notice.
+QT_CPS, QT_UNOTICE = "1.3.6.1.5.5.7.2.1", "1.3.6.1.5.5.7.2.2"
+#: No revocation information is published for the certificate (RFC 9608), or none is asked of a responder's (RFC 6960
+#: §4.2.2.2.1): a NULL each.
+NO_REV_AVAIL, OCSP_NOCHECK = "2.5.29.56", "1.3.6.1.5.5.7.48.1.5"
+AD_OCSP = "1.3.6.1.5.5.7.48.1"
 KEY_USAGE_BITS = (
     "digitalSignature",
     "nonRepudiation",
@@ -584,6 +738,8 @@ PROCESSED = frozenset(
         FRESHEST_CRL,
         AUTHORITY_INFO_ACCESS,
         SUBJECT_INFO_ACCESS,
+        NO_REV_AVAIL,
+        OCSP_NOCHECK,
     }
 )
 
@@ -650,6 +806,13 @@ def _subtrees(values, what: str) -> tuple[Subtree, ...]:
                 raise PkixError(
                     "profile", f"{what}: an iPAddress constraint's mask is not contiguous"
                 )
+        if base.kind == "uniformResourceIdentifier" and not dns_name_ok(
+            base.value[1:] if base.value.startswith(".") else base.value, wildcard=False
+        ):
+            raise PkixError(
+                "profile",
+                f"{what}: the URI constraint {base.value!r} is no host and no domain (§4.2.1.10)",
+            )
         if base.kind == "rfc822Name" and not _email_constraint_ok(base.value):
             raise PkixError(
                 "profile", f"{what}: the rfc822Name constraint {base.value!r} is malformed"
@@ -685,6 +848,7 @@ class Certificate:
     key_usage: frozenset | None = None
     ext_key_usage: frozenset | None = None
     subject_alt_names: tuple | None = None
+    issuer_alt_names: tuple | None = None
     permitted: tuple | None = None
     excluded: tuple | None = None
     policies: tuple | None = None
@@ -695,6 +859,8 @@ class Certificate:
     authority_key_id: bytes | None = None
     subject_key_id: bytes | None = None
     crl_distribution_points: tuple | None = None
+    #: RFC 9608 §4: the certificate says that its revocation is not to be looked up (noRevAvail, or ocsp-nocheck).
+    no_revocation: bool = False
     #: Rules of §4 that bind the issuing CA and that RFC 5280 asks certificate users to tolerate:
     #: a serial number that is not positive or is past 20 octets (§4.1.2.2: "gracefully handle"),
     #: a GeneralizedTime before 2050 (§4.1.2.5: "MUST be able to process" either encoding).
@@ -717,8 +883,9 @@ class Certificate:
 
 
 def read_certificate(der: bytes) -> Certificate:
-    """A certificate from its DER, every profile rule of RFC 5280 §4 that a certificate alone can
-    break checked; a refusal is a `PkixError`."""
+    """A certificate from its DER, held to the rules of RFC 5280 §4 that it can break alone and that this reader
+    knows: the fields, each extension of `PROCESSED` in its syntax and its criticality, and what one extension asks of
+    another. A refusal is a `PkixError`. Rules that bind the CA and that §4 asks a user to tolerate are `notes`."""
     node, value = _der((EXPLICIT, "Certificate"), der, "Certificate")
     tbs_node = node.children[0]
     tbs_der = encode_tlv(tbs_node)
@@ -827,6 +994,18 @@ def _extensions(exts: dict, subject: Name) -> dict:
                     "profile", f"the subjectAltName {name.text()!r} is malformed (§4.2.1.6)"
                 )
         fields["subject_alt_names"] = names
+    ian = get(ISSUER_ALT_NAME)
+    if ian:
+        # §4.2.1.7: encoded as subjectAltName is
+        names = _general_names(
+            _ext_value("GeneralNames", ian.value, "issuerAltName"), "issuerAltName"
+        )
+        for name in names:
+            if not san_ok(name):
+                raise PkixError(
+                    "profile", f"the issuerAltName {name.text()!r} is malformed (§4.2.1.7)"
+                )
+        fields["issuer_alt_names"] = names
     nc = get(NAME_CONSTRAINTS)
     if nc:
         v = _ext_value("NameConstraints", nc.value, "nameConstraints")
@@ -849,6 +1028,21 @@ def _extensions(exts: dict, subject: Name) -> dict:
         seen = [oid(p["policyIdentifier"]) for p in v]
         if len(set(seen)) != len(seen):
             raise PkixError("profile", "a policy appears twice in certificatePolicies (§4.2.1.4)")
+        if cp.critical:
+            # §4.2.1.4: a critical one is interpreted with its qualifiers, or the certificate is rejected
+            for policy in v:
+                for q in policy.get("policyQualifiers", ()):
+                    kind, value = oid(q["policyQualifierId"]), bytes(q.get("qualifier", b""))
+                    if kind == QT_CPS:
+                        _ext_value("CPSuri", value, "a policy's CPS pointer")
+                    elif kind == QT_UNOTICE:
+                        _ext_value("UserNotice", value, "a policy's user notice")
+                    else:
+                        raise PkixError(
+                            "unsupported",
+                            f"a critical certificatePolicies with the qualifier {kind}, which is not "
+                            "interpreted (§4.2.1.4)",
+                        )
         fields["policies"] = tuple(
             (
                 oid(p["policyIdentifier"]),
@@ -897,22 +1091,67 @@ def _extensions(exts: dict, subject: Name) -> dict:
         )
     cdp = get(CRL_DISTRIBUTION_POINTS)
     if cdp:
-        v = _ext_value("CRLDistributionPoints", cdp.value, "cRLDistributionPoints")
+        fields["crl_distribution_points"] = _distribution_points(cdp.value, "cRLDistributionPoints")
+    fresh = get(FRESHEST_CRL)
+    if fresh:
+        _distribution_points(fresh.value, "freshestCRL")  # §4.2.1.15: the same syntax
+    methods = set()
+    for ext, type_name, what in (
+        (get(AUTHORITY_INFO_ACCESS), "AuthorityInfoAccessSyntax", "authorityInfoAccess"),
+        (get(SUBJECT_INFO_ACCESS), "SubjectInfoAccessSyntax", "subjectInfoAccess"),
+    ):
+        if not ext:
+            continue
+        v = _ext_value(type_name, ext.value, what)
         if not v:
-            raise PkixError("profile", "an empty cRLDistributionPoints")
-        fields["crl_distribution_points"] = tuple(v)
-    aia = get(AUTHORITY_INFO_ACCESS)
-    if aia:
-        v = _ext_value("AuthorityInfoAccessSyntax", aia.value, "authorityInfoAccess")
-        if not v:
-            raise PkixError("profile", "an empty authorityInfoAccess")
+            raise PkixError("profile", f"an empty {what}")
         for item in v:
             name = _general_name(item["accessLocation"])
-            if name.kind == "uniformResourceIdentifier" and uri_host(name.value) is None:
-                raise PkixError(
-                    "profile", f"an authorityInfoAccess location {name.value!r} is no URI"
-                )
+            if name.kind == "uniformResourceIdentifier" and uri_parts(name.value) is None:
+                raise PkixError("profile", f"an {what} location {name.value!r} is no URI")
+            if ext.oid == AUTHORITY_INFO_ACCESS:
+                methods.add(oid(item["accessMethod"]))
+    for marker, what in ((NO_REV_AVAIL, "noRevAvail"), (OCSP_NOCHECK, "ocsp-nocheck")):
+        ext = get(marker)
+        if ext and ext.value != b"\x05\x00":
+            raise PkixError("der", f"{what} is a NULL")
+        fields["no_revocation"] = fields.get("no_revocation", False) or bool(ext)
+    if get(NO_REV_AVAIL):
+        # RFC 9608 §3: "the relying party MUST consider the certificate invalid"
+        for broken, what in (
+            (fields.get("ca") is True, "is a CA's"),
+            (bool(cdp), "has cRLDistributionPoints"),
+            (bool(fresh), "has a freshestCRL"),
+            (AD_OCSP in methods, "names an OCSP responder"),
+        ):
+            if broken:
+                raise PkixError("profile", f"a certificate with noRevAvail {what} (RFC 9608 §3)")
     return fields
+
+
+def _distribution_points(der: bytes, what: str) -> tuple:
+    """§4.2.1.13: one point or more, each with a name or a cRLIssuer; a name relative to the CRL issuer where at most
+    one such issuer is named."""
+    points = _ext_value("CRLDistributionPoints", der, what)
+    if not points:
+        raise PkixError("profile", f"an empty {what}")
+    for point in points:
+        if "distributionPoint" not in point and "cRLIssuer" not in point:
+            raise PkixError(
+                "profile",
+                f"{what}: a distribution point without a name and a cRLIssuer (§4.2.1.13)",
+            )
+        issuers = _general_names(point["cRLIssuer"], "cRLIssuer") if "cRLIssuer" in point else ()
+        if "distributionPoint" in point:
+            kind, inner = point["distributionPoint"]
+            if kind == "fullName":
+                _general_names(inner, "a distribution point's fullName")
+            elif len(issuers) > 1:
+                raise PkixError(
+                    "profile",
+                    f"{what}: a name relative to the CRL issuer beside more than one cRLIssuer (§4.2.1.13)",
+                )
+    return tuple(points)
 
 
 _SIGNING_ONLY = frozenset({"digitalSignature", "nonRepudiation", "keyCertSign", "cRLSign"})
@@ -926,9 +1165,11 @@ def _profile(cert: Certificate) -> None:
         (AUTHORITY_INFO_ACCESS, "authorityInfoAccess"),
         (SUBJECT_INFO_ACCESS, "subjectInfoAccess"),
         (SUBJECT_DIRECTORY_ATTRIBUTES, "subjectDirectoryAttributes"),
+        (FRESHEST_CRL, "freshestCRL"),
+        (NO_REV_AVAIL, "noRevAvail"),
     ):
         if oid_ in exts and exts[oid_].critical:
-            raise PkixError("profile", f"{label} is marked critical (§4.2)")
+            raise PkixError("profile", f"{label} is marked critical (§4.2, RFC 9608 §2)")
     # nameConstraints MUST be critical (§4.2.1.10). policyConstraints and inhibitAnyPolicy carry
     # the same rule for conforming CAs, but §6.1.4 processes them whatever their criticality and
     # NIST's PKITS holds paths through non-critical ones valid (4.8, 4.10, 4.12): they are read.
@@ -943,6 +1184,15 @@ def _profile(cert: Certificate) -> None:
     if cert.key_usage is not None:
         if "keyCertSign" in cert.key_usage and cert.ca is not True:
             raise PkixError("profile", "keyCertSign without cA (§4.2.1.3)")
+        if cert.path_length is not None and "keyCertSign" not in cert.key_usage:
+            raise PkixError("profile", "pathLenConstraint without keyCertSign (§4.2.1.9)")
+        if (
+            cert.key is not None
+            and cert.key.kind == "ed25519"
+            and cert.ca is True
+            and "keyCertSign" not in cert.key_usage
+        ):
+            raise PkixError("profile", "an Ed25519 CA's key usage lacks keyCertSign (RFC 9295 §3)")
         if (
             cert.key is not None
             and cert.key.kind in ("ed25519", "ml-dsa")
@@ -950,7 +1200,7 @@ def _profile(cert: Certificate) -> None:
         ):
             raise PkixError(
                 "profile",
-                f"a {cert.key.kind} key asserts a key usage it cannot have (RFC 8410 §5, RFC 9881)",
+                f"a {cert.key.kind} key asserts a key usage it cannot have (RFC 9295 §3, RFC 9881)",
             )
         if (
             cert.key is not None
@@ -963,14 +1213,14 @@ def _profile(cert: Certificate) -> None:
             raise PkixError(
                 "profile",
                 "an X25519 key asserts keyAgreement and nothing beside it but "
-                "encipherOnly or decipherOnly (RFC 8410 §5)",
+                "encipherOnly or decipherOnly (RFC 9295 §3)",
             )
         if (
             cert.key is not None
             and cert.key.kind == "ec"
             and cert.key_usage & {"keyEncipherment", "dataEncipherment"}
         ):
-            raise PkixError("profile", "an EC key asserts encipherment (RFC 5480 §3)")
+            raise PkixError("profile", "an EC key asserts encipherment (RFC 8813 §3)")
         if cert.key is not None and cert.key.name == "rsa-pss":
             signs = _SIGNING_ONLY if cert.ca else {"digitalSignature", "nonRepudiation"}
             if not cert.key_usage & signs:
