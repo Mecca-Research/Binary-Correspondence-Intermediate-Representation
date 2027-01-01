@@ -34,7 +34,8 @@
 >   follow-up of 2027-01-01. The law's oracle twin is `ecn_defined.py` with `ecn_spec.py` and `ecn_plan.py`: the
 >   enumerations have the codec's words in its order, and each rule has the fixture that trips it and a text that the
 >   codec refuses for the same reason (`test_asn1_ecn_law_parity`). `BCIR-FrameHeader.ecn` is X.692's notation, written
->   and read by `ecn_plan.frame_header_codec`, every value of it as the layout gives it by hand (`test_asn1_ecn_frame`).
+>   and read by `ecn_plan.frame_header_codec`, every value of it as the layout gives it by hand (`test_asn1_ecn_frame`),
+>   and by the codec's compiled tables in C (`test_cgen_ecn_frame`).
 >   The five points where the two rails read X.692 otherwise are settled against the text. `test-range` compares the
 >   upper bound less the lower one (E.12, the only word that X.692 has for a range), and the rail before the codec,
 >   which counted one more, is repaired. Nothing else is set beside `REPLACE STRUCTURE`; beside a replacement of

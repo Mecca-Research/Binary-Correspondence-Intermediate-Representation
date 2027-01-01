@@ -361,7 +361,10 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     - *The frame header.* `BCIR-FrameHeader.ecn` is X.692's notation, with the set that is applied.
       `ecn_plan.frame_header_codec` writes and reads it: each of the 256 values gives the octets that the layout
       gives by hand, and comes back. The older reader keeps its own text as `BCIR-FrameHeader-before.ecn`, which
-      lists the four places; the older rail gives the same octets from it for every value.
+      lists the four places; the older rail gives the same octets from it for every value. The generated C of the
+      codec does the same from compiled tables: `test_cgen_ecn_frame` asks the program beside the oracle for every
+      value, for what a field has no room for, and for octets that are short or have other bits where the header
+      carries nothing.
   - **Known and not fixed.** The rail before the codec is still in the tree, with `cgen_ecn.py` over
     `runtime/c/bcir_ecn.c`. Nothing but its own tests stands on it, and it is not removed here: the owner decides.
     A decoder of the header passes over its reserved bits and over what fills its last octet, as 23.12.4.2 and

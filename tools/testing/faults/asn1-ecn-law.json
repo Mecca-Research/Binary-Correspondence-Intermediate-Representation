@@ -30,6 +30,11 @@
   "bcir.tests.test_asn1_ecn_frame:test_the_rail_before_the_codec_writes_the_same_octets",
   "bcir.tests.test_asn1_ecn_frame:test_the_text_is_x692s_notation_where_the_earlier_text_is_not",
   "bcir.tests.test_asn1_ecn_frame:test_a_set_without_an_object_that_the_header_needs_is_refused",
+  "bcir.tests.test_cgen_ecn_frame:test_the_program_writes_aa_00_and_reads_it_back",
+  "bcir.tests.test_cgen_ecn_frame:test_every_value_by_compiled_tables_is_the_oracles",
+  "bcir.tests.test_cgen_ecn_frame:test_what_the_header_refuses_the_program_refuses",
+  "bcir.tests.test_cgen_ecn_frame:test_what_stands_behind_the_header_is_not_read_as_part_of_it",
+  "bcir.tests.test_cgen_ecn_frame:test_the_program_passes_over_the_bits_that_carry_nothing",
   "bcir.tests.test_asn1_ecn_user:test_a_range_is_the_upper_bound_less_the_lower_one"
  ],
  "faults": [
@@ -200,6 +205,20 @@
    "path": "mlir/test/passes/verify_ecn.mlir",
    "old": "    encoding_class = @Version, space_size = 3 : i64, space_unit = 1 : i64\n  } { }\n  bcir.ecn.object @urgentFlag",
    "new": "    encoding_class = @Version, space_size = 4 : i64, space_unit = 1 : i64\n  } { }\n  bcir.ecn.object @urgentFlag"
+  },
+  {
+   "label": "EL-25 the frame header's version in four bits, by compiled tables",
+   "expects": "test_the_program_writes_aa_00_and_reads_it_back",
+   "path": "bcir/asn1/BCIR-FrameHeader.ecn",
+   "old": "      ENCODING-SPACE SIZE 3 MULTIPLE OF bit\n",
+   "new": "      ENCODING-SPACE SIZE 4 MULTIPLE OF bit\n"
+  },
+  {
+   "label": "EL-26 the tables written of another structure than the frame header's",
+   "expects": "test_every_value_by_compiled_tables_is_the_oracles",
+   "path": "bcir/tests/test_cgen_ecn_frame.py",
+   "old": "    spec = link(module_source(text))\n",
+   "new": "    spec = link(module_source(text).replace(\"TRUE-PATTERN bits:'0'B\", \"TRUE-PATTERN bits:'1'B\").replace(\"FALSE-PATTERN bits:'1'B\", \"FALSE-PATTERN bits:'0'B\"))\n"
   }
  ]
 }
