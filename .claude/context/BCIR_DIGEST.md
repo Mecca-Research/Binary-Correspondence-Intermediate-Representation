@@ -321,7 +321,7 @@ describes and is out of the hook's scope by declaration.
 
 ## Generated inventory (do not edit — rebuild with build_digest.py)
 
-Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
+Top-level: ./bcir ./channels ./cmake ./database ./docs ./mlir ./runtime ./tools
 
 ### STATUS.md counts (generated source of truth)
 | Metric | Value |
@@ -368,7 +368,7 @@ Top-level: ./bcir ./channels ./cmake ./docs ./mlir ./runtime ./tools ./training
 - **docs/BCIR_QUALIFICATION.md** (300L): The model: BCIR-Docs-860K · The pipeline and its checks · Results · Reproduce · What is not claimed
 - **docs/BCIR_Repo_Structure.md** (239L): 1. Top-level ownership · 2. Oracle package (`bcir/`) · 3. Law rail (`mlir/`) · 4. C and C++ runtime classes · 5. Contract ownership · 6. Documentation taxonomy · 7. Build and validation entry points · 8. Change-placement rules
 - **docs/BCIR_TARGET_ACCESS.md** (133L): 1. Privilege is not capability · 2. What the two available hosts actually provide · 3. What each open phase needs · 4. The bare-metal targets that would unblock it · 5. How to record a new host
-- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (308L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
+- **docs/BCIR_UNICODE_DATABASE_SLM_ROADMAP.md** (309L): 1. What happened to the original documents · 2. Interface boundary · 3. Delivery sequence · 4. Model selection and the next handoff
 - **docs/BCIR_UNIVERSAL_INTERFACE_ROADMAP.md** (628L): 1. Reuse the implemented foundation · 2. Four compatibility contracts · 3. Interface description and registry design · 4. Provider and frontend portfolio · 5. IPC: the service contract above the selected transport · 6. ABNF and internet protocol interfaces · 7. Cryptographic syntax and provider integration · 8. Compiler, ML and TMSAO integration · 9. Gateable implementation order · 10. Conformance and performance qualification · 11. The 2026-12-11 blueprint: feature import, tiers and mini · Source ledger
 - **docs/BCIR_WIKIPEDIA_ROADMAP.md** (89L): Delivery order · Storage design and cost · Query, training and evaluation
 - **docs/DEVELOPMENT_HISTORY.md** (15490L): 1. The development method · 2. The PR arc (eras) · 3. Condensed dated changelog · 4. Capability closure ledger migrated from the former master · 5. Where the detailed notes live now
