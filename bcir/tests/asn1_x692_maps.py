@@ -88,9 +88,10 @@ MAPPED = (
           ("0001", "0 is outside the")), types="Load ::= ENUMERATED { one (1), nine (9) }"),
     Coded("24.8.8", onto("#BITS (SIZE (5))", "TRANSFORMS { { INT-TO-BITS AS positive-int SIZE fixed-to-max } }"),
           ((3, "00011"), (20, "10100")), types="Load ::= INTEGER (0..20)"),
-    Coded("24.16", onto("#OCTETS (SIZE (2))", "TRANSFORMS { { OCTETS-TO-COMPOSITE-BITS }, { BITS-TO-BITS SOURCE-LIST { '01'H, '0F'H } "
-                        "RESULT-LIST { '80'H, 'F0'H } }, { COMPOSITE-BITS-TO-OCTETS } }"),
+    Coded("24.16", onto("#OCTETS (SIZE (2))", "TRANSFORMS { { OCTETS-TO-COMPOSITE-BITS }, { BITS-TO-BITS SOURCE-LIST { '01'H, '0F'H, "
+                        "'1111'B } RESULT-LIST { '80'H, 'F0'H, '11'H } }, { COMPOSITE-BITS-TO-OCTETS } }"),
           ((b"\x01\x0f", "10000000 11110000"),), ((b"\x01\xff", "'11111111' is not in the list"),),
+          (("00010001 10000000", "12 bits are no whole number of octets"), ("00010001 00010001", "is no result of the transform")),
           types="Load ::= OCTET STRING (SIZE (2))"),
     Coded("24.17", onto("#CHARS (SIZE (2))", "TRANSFORMS { { OCTETS-TO-COMPOSITE-BITS }, { BITS-TO-CHAR }, { COMPOSITE-CHAR-TO-CHARS } }"),
           ((b"ab", "00000010 01100001 01100010"),), types="Load ::= OCTET STRING (SIZE (2))"),

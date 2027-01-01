@@ -28,7 +28,7 @@ for level in O0 O3; do
 done
 if ! cmp -s "${tmp}/O0.txt" "${tmp}/O3.txt"; then
   echo "  FAIL: the ECN codecs answer otherwise at -O3 than at -O0"
-  diff "${tmp}/O0.txt" "${tmp}/O3.txt" | head -6; exit 1
+  diff "${tmp}/O0.txt" "${tmp}/O3.txt" | sed -n '1,6p'; exit 1
 fi
 # The status is the third field, also where a message of no octets leaves the second one empty.
 read -r values refusals < <(awk -F'[ ]' '$3 == 0 { v++ } $3 == 1 { r++ } END { print v + 0, r + 0 }' "${tmp}/O0.txt")
