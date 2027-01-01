@@ -157,8 +157,8 @@ BY_PER = (
     # `op`, `parts-1` and `member-1` are what the tables themselves are called
     Asked("names that are one in C", _PER, "Load ::= SEQUENCE { a SEQUENCE { b-c NULL, b SEQUENCE { c NULL } }, a-b SEQUENCE { c NULL }, op NULL, parts-1 NULL, "
           "member-1 BOOLEAN }", ({"a": {"b-c": NULL, "b": {"c": NULL}}, "a-b": {"c": NULL}, "op": NULL, "parts-1": NULL, "member-1": True},)),
-    Asked("values of another kind", _PER, _PLAIN, (_FINE, *_WRONG)),
-    Asked("the same part by part", _in_parts("STRUCTURED WITH line", _LINE), _PLAIN, (_FINE, *_WRONG)),
+    Asked("values of another kind", _PER, _PLAIN, (_FINE, *_WRONG), scratch=1 << 22),
+    Asked("the same part by part", _in_parts("STRUCTURED WITH line", _LINE), _PLAIN, (_FINE, *_WRONG), scratch=1 << 22),
     Asked("a list within itself", _PER, "Load ::= SEQUENCE OF Load",
           ([], [[]], [[], [[]]], *([_within(3), _within(n)] for n in (62, 63, 64)), [_within(60), _within(63)])),
     Asked("a DEFAULT in a DEFAULT", _PER, "Load ::= SEQUENCE { a SEQUENCE { b INTEGER DEFAULT 3, c INTEGER } DEFAULT { c 5 } }", _NESTED),
@@ -727,6 +727,10 @@ def _partly(space: str, more: str = "") -> Asked:
 
 
 SPACES = (
+    *(Asked(f"a truth of any other pattern, leaning {lean}", row(
+        "v #Flag, w #INT (0..3)", "#Flag ::= #BOOL flag #Flag ::= { ENCODING-SPACE SIZE 4 TRUE-PATTERN different:any FALSE-PATTERN bits:'01'B VALUE-PADDING "
+        f"JUSTIFIED {lean} PRE-PADDING one POST-PADDING one UNUSED BITS DETERMINED BY not-needed }}", "", "v flag"), "", ({"v": True, "w": 1}, {"v": False, "w": 2}),
+        ("1101 01 00", "0111 01 00", "1100 01 00", "1011 01 00", "1001 01 00")) for lean in ("left:0", "right:0", "right:1")),
     Asked("the last of a list has a space that ends behind the end of the whole", dock(
         f"#Load ::= #CONCATENATION {{ n #INT (0..3), s #REPETITION {{ #Part }} }} #Part ::= #CONCATENATION {{ p #BOOL, m #INT (0..7) {_MAY} }} {_THERE} "
         f"{{ PRESENCE {_SET} }} part #Part ::= {{ ENCODE STRUCTURE {{ m USE-SET OPTIONAL-ENCODING there {{< p >}} STRUCTURED WITH {{ ENCODING-SPACE "

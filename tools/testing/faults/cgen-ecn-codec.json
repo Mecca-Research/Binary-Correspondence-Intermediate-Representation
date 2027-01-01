@@ -1365,6 +1365,13 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY - (uint32_t)many)\n",
    "new": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY + 1u - (uint32_t)many)\n"
+  },
+  {
+   "label": "CX-192 any other pattern than that of FALSE looked for where the space begins (23.3.3.1)",
+   "expects": "test_spaces_by_compiled_tables",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    is = !is_repeated(&m->run, at + before, at + before + size, &other->bits);\n",
+   "new": "    is = !is_repeated(&m->run, at, at + size, &other->bits);\n"
   }
  ]
 }

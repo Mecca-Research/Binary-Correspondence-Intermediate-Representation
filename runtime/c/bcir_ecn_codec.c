@@ -3979,11 +3979,11 @@ static void read_per_integer(machine *m, const op_t *op, uint64_t end) {
       return;
     }
   }
-  if (some > 8u + (p->least && number == 0u)) {
+  if (some > 8u) {
     out_of_range(m, name);
     return;
   }
-  number = take(r, m->pos + 8u * (some > 8u ? some - 8u : 0u), some > 8u ? 64u : (unsigned)(8u * some));
+  number = take(r, m->pos, (unsigned)(8u * some));
   m->pos += 8u * some;
   if (p->least) {
     if (number > (uint64_t)INT64_MAX - (uint64_t)p->low) {
