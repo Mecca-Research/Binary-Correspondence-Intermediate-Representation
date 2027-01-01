@@ -1083,8 +1083,9 @@ struct bcir_tensor_pool {
   bcir_tensor_task_fn fn; pool_task_w fnw; void *ctx; size_t tasks,head;
   unsigned char pad_dispatch[BCIR_POOL_LINE];
   unsigned pending;
-  size_t next;
   unsigned char pad_pending[BCIR_POOL_LINE];
+  size_t next;
+  unsigned char pad_next[BCIR_POOL_LINE];
   unsigned waiters;
   unsigned char pad_waiters[BCIR_POOL_LINE];
   unsigned main_waiting;
@@ -1214,9 +1215,12 @@ static void pool_tasks(bcir_tensor_pool *p, unsigned id) {
 #if defined(BCIR_POOL_ATOMIC)
   {
     bcir_tensor_task_fn fn=p->fn; pool_task_w fnw=p->fnw; void *ctx=p->ctx; size_t head=p->head; unsigned k;
+    if (head) {
     while ((t=__atomic_fetch_add(&p->next,(size_t)1,__ATOMIC_RELAXED))<head) {
       if (fnw) fnw(ctx,t,id); else fn(ctx,t);
     }
+    }
+    if (head<p->tasks) {
     for (k=0;k<workers;k++) {
       pool_block *b=&p->blocks[(id+k)%workers];
 #ifdef BCIR_TENSOR_POOL_PROBE
@@ -1226,6 +1230,7 @@ static void pool_tasks(bcir_tensor_pool *p, unsigned id) {
       while ((t=__atomic_fetch_add(&b->next,(size_t)1,__ATOMIC_RELAXED))<b->end) {
         if (fnw) fnw(ctx,t,id); else fn(ctx,t);
       }
+    }
     }
   }
 #else
@@ -1418,7 +1423,7 @@ static void pool_dispatch(bcir_tensor_pool *p, bcir_tensor_task_fn fn, pool_task
   }
 #if defined(BCIR_POOL_ATOMIC)
   __atomic_store_n(&p->pending,p->threads-1,__ATOMIC_RELAXED);
-  __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
+  if (p->head) __atomic_store_n(&p->next,(size_t)0,__ATOMIC_RELAXED);
   __atomic_store_n(&p->generation,__atomic_load_n(&p->generation,__ATOMIC_RELAXED)+1,__ATOMIC_SEQ_CST);
   if (__atomic_load_n(&p->waiters,__ATOMIC_SEQ_CST)!=0u) {
     POOL_LOCK(p);

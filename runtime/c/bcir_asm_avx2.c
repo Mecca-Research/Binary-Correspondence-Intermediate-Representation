@@ -70,6 +70,17 @@ int bcir_asm_thp_advise(void *ptr, size_t bytes) {
 #endif
 }
 
+int bcir_asm_thp_nohuge(void *ptr, size_t bytes) {
+#if defined(__linux__) && defined(MADV_NOHUGEPAGE) && !defined(__BCIR_CC__)
+    if (ptr == NULL || bytes == 0u) return -1;
+    return madvise(ptr, bytes, MADV_NOHUGEPAGE);
+#else
+    (void)ptr;
+    (void)bytes;
+    return -1;
+#endif
+}
+
 static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT] = {
     { BCIR_ASM_KERN_SGEMM_6X16_KBLOCK,     "sgemm_6x16_kblock",     BCIR_ASM_CAP_AVX2_FMA,
       16u, 45u, 32u, 20480u, "0-ULP vs bcir_tensor_mm_kblock_pool; 0-bit 1T==NT" },
@@ -88,7 +99,7 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_F16C_GEMV_4ROW,        "f16c_gemv_4row",        BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
       12u, 28u, 64u,  8192u, "rel_L2<2e-3 vs FP64; 64B chunks; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_GQA_HM_F16C_DECODE,    "gqa_hm_f16c_decode",    BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
-      14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 exp2 F16C online softmax; 0-bit 1T==NT" },
+      14u,  0u, 64u, 16384u, "head-major fused-vcvtph2ps Bc=16 exp2 F16C online softmax; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_MLA_L1PIN_F16C_DECODE, "mla_l1pin_f16c_decode", BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
       14u,  0u, 64u, 24576u, "L1d-pinned loop-inverted absorbed MLA F16C; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_MLA_L1PIN_Q8_DECODE,   "mla_l1pin_q8_decode",   BCIR_ASM_CAP_AVX2_FMA | BCIR_ASM_CAP_F16C,
@@ -98,21 +109,25 @@ static const bcir_asm_kernel_desc g_bcir_asm_kernel_registry[BCIR_ASM_KERN_COUNT
     { BCIR_ASM_KERN_HASHEVICT_POPCNT64,    "hashevict_popcnt64",    BCIR_ASM_CAP_POPCNT,
        0u,  8u, 64u, 16384u, "exact 0-diff 64-bit Hamming similarity vs portable SWAR" },
     { BCIR_ASM_KERN_CE_LOSS_F32_FP64,      "ce_loss_f32_fp64",      BCIR_ASM_CAP_AVX2_FMA,
-      14u,  0u, 32u, 16384u, "single-pass AVX2 exp256 + FP64 row sum (rel<1e-6); 0-bit 1T==NT" },
+      14u,  0u, 32u, 16384u, "2x8 magic-bias Estrin exp2 + FP64 row sum + in-place; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_MPK_SCAN_FP64_AVX2,    "mpk_scan_fp64_avx2",    BCIR_ASM_CAP_AVX2_FMA,
-      14u,  0u, 32u, 20480u, "FP64 4-wide AVX2 full-Markov MPK fwd+bwd (rel<1e-12); 0-bit 1T==NT" },
+      14u,  0u, 32u, 20480u, "FP64 4-wide AVX2 Markov MPK + tropical >=37.5 bypass (rel<1e-12); 0-bit 1T==NT" },
     { BCIR_ASM_KERN_WEDGE_GLOBAL_AVX2,     "wedge_global_avx2",     BCIR_ASM_CAP_AVX2_FMA,
       12u,  0u, 32u,  8192u, "FP64 prefix/norm + AVX2 Plucker wedge fwd+bwd; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_FLASH_GQA_AVX2,        "flash_gqa_avx2",        BCIR_ASM_CAP_AVX2_FMA,
-      16u, 45u, 32u, 24576u, "Br=6xBc=16 exp2 zero-pack strided ASM GQA fwd+bwd (O(T) mem); 0-bit 1T==NT" },
+      16u, 45u, 32u, 24576u, "Br=6xBc=16 tropical-pruned prepacked-K exp2 strided ASM GQA; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_Q15_TOPK_AVX2,         "q15_topk_avx2",         BCIR_ASM_CAP_AVX2_FMA,
-      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k (scalar exact)" },
+      10u,  0u, 32u, 16384u, "0-bit exact widening vpmuludq Q15 squared-L2 top-k with early-exit" },
     { BCIR_ASM_KERN_GQA_HM_FP32_DECODE,    "gqa_hm_fp32_decode",    BCIR_ASM_CAP_AVX2_FMA,
       14u,  0u, 64u, 16384u, "head-major group-shared Bc=16 exp2 AVX2 FP32 online softmax; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_Q8_GEMV_4ROW,          "q8_gemv_4row",          BCIR_ASM_CAP_AVX2_FMA,
-      14u, 36u, 64u,  8192u, "Q8_0 blk32 [-127,127] vpmaddubsw+vpmaddwd GEMV (rel_L2<1.5e-2); 0-bit 1T==NT" },
+      14u, 36u, 64u,  8192u, "Q8_0 blk32 [-127,127] pre-abs vpmaddubsw+vpmaddwd GEMV; 0-bit 1T==NT" },
     { BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE, "gemm_prepack_epilogue", BCIR_ASM_CAP_AVX2_FMA,
-      16u, 45u, 32u, 20480u, "0-ULP prepacked B KBLOCK + residual/QKV/SwiGLU/dW-gnorm epilogue; 0-bit 1T==NT" }
+      16u, 45u, 32u, 20480u, "0-ULP disp8-4x prepacked B KBLOCK + fused C/residual/QKV/SwiGLU/dW-gnorm" },
+    { BCIR_ASM_KERN_GQA_HM_Q8_DECODE,      "gqa_hm_q8_decode",      BCIR_ASM_CAP_AVX2_FMA,
+      14u,  0u, 64u, 16384u, "head-major Q8_0 blk32 KV decode (vpmaddubsw QK + Port-1 vcvtdq2ps PV); 0-bit 1T==NT" },
+    { BCIR_ASM_KERN_LMH_CE_STRIP,          "lmh_ce_strip",          BCIR_ASM_CAP_AVX2_FMA,
+      16u, 45u, 64u, 24576u, "NDT-MEM M_strip=96 L3-pinned chunked LM_Head + in-place CE + dH + dW; 0-bit 1T==NT" }
 };
 
 const bcir_asm_kernel_desc *bcir_asm_avx2_kernel_desc(bcir_asm_kernel_id id) {
@@ -207,12 +222,10 @@ static uint16_t portable_f32_to_f16(float x) {
 #define ASM_KBLOCK_AP_FLOATS ((ASM_MC / 6u) * ASM_PANEL_STRIDE(BCIR_MM_KBLOCK))
 #define ASM_FUSED_AP_FLOATS  ((ASM_MC / 6u) * ASM_PANEL_STRIDE(ASM_FUSED_KC))
 
-/* 2x K-unrolled 6x16 AVX2+FMA inline-assembly micro-kernel (45 uops/iter -> fits
- * inside Haswell's 56-uop Loop Stream Detector while staying < 4095 chars for ISO C11).
- * ap: contiguous [k][6] packed A micro-panel (32B aligned).
- * bp: contiguous [k][16] packed B micro-panel (32B aligned).
- * acc_io: [6][16] (96 floats, 32B aligned) accumulator tile.
- * init_zero: 1 -> zero ymm4..ymm15 before k-loop; 0 -> load ymm4..ymm15 from acc_io.
+/* 2x K-unrolled disp8-biased 6x16 AVX2+FMA inline-ASM micro-kernels (45 uops ->
+ * fits Haswell's 56-uop Loop Stream Detector while staying < 3000 chars ISO C11).
+ * ap/bp are pre-biased by +128B so all loads/broadcasts use compact 1-byte disp8
+ * encodings ([-128, -40]) inside Haswell's 32-byte DSB windows with dual prefetcht0.
  * Exact order: for l = 0..k-1 ascending, acc[r][j] = fmaf(ap[l*6+r], bp[l*16+j], acc[r][j]). */
 #define BCIR_ASM_STEP_K(OA, OB) \
     "vmovups " #OB "(%[bp]),%%ymm0\n" \
@@ -236,77 +249,185 @@ static uint16_t portable_f32_to_f16(float x) {
     "vfmadd231ps %%ymm0,%%ymm3,%%ymm14\n" \
     "vfmadd231ps %%ymm1,%%ymm3,%%ymm15\n"
 
+#define BCIR_ASM_INIT_OR_LOAD \
+    "testq %[acc],%[acc]\n" \
+    "jnz 10f\n" \
+    "vxorps %%ymm4,%%ymm4,%%ymm4\n" \
+    "vxorps %%ymm5,%%ymm5,%%ymm5\n" \
+    "vxorps %%ymm6,%%ymm6,%%ymm6\n" \
+    "vxorps %%ymm7,%%ymm7,%%ymm7\n" \
+    "vxorps %%ymm8,%%ymm8,%%ymm8\n" \
+    "vxorps %%ymm9,%%ymm9,%%ymm9\n" \
+    "vxorps %%ymm10,%%ymm10,%%ymm10\n" \
+    "vxorps %%ymm11,%%ymm11,%%ymm11\n" \
+    "vxorps %%ymm12,%%ymm12,%%ymm12\n" \
+    "vxorps %%ymm13,%%ymm13,%%ymm13\n" \
+    "vxorps %%ymm14,%%ymm14,%%ymm14\n" \
+    "vxorps %%ymm15,%%ymm15,%%ymm15\n" \
+    "jmp 11f\n" \
+    "10:\n" \
+    "vmovaps 0(%[acc]),%%ymm4\n" \
+    "vmovaps 32(%[acc]),%%ymm5\n" \
+    "vmovaps 64(%[acc]),%%ymm6\n" \
+    "vmovaps 96(%[acc]),%%ymm7\n" \
+    "vmovaps 128(%[acc]),%%ymm8\n" \
+    "vmovaps 160(%[acc]),%%ymm9\n" \
+    "vmovaps 192(%[acc]),%%ymm10\n" \
+    "vmovaps 224(%[acc]),%%ymm11\n" \
+    "vmovaps 256(%[acc]),%%ymm12\n" \
+    "vmovaps 288(%[acc]),%%ymm13\n" \
+    "vmovaps 320(%[acc]),%%ymm14\n" \
+    "vmovaps 352(%[acc]),%%ymm15\n" \
+    "11:\n" \
+    "testq %[k2],%[k2]\n" \
+    "jz 20f\n" \
+    ".p2align 5\n" \
+    "12:\n" \
+    "prefetcht0 256(%[bp])\n" \
+    "prefetcht0 128(%[ap])\n" \
+    BCIR_ASM_STEP_K(-128, -128) \
+    BCIR_ASM_STEP_K(-104, -64) \
+    "addq $48,%[ap]\n" \
+    "addq $128,%[bp]\n" \
+    "subq $1,%[k2]\n" \
+    "jnz 12b\n" \
+    "20:\n" \
+    "testq %[kr],%[kr]\n" \
+    "jz 22f\n" \
+    BCIR_ASM_STEP_K(-128, -128) \
+    "22:\n"
+
 __attribute__((noinline, target("avx2,fma")))
 static void asm_micro_6x16_acc(const float *ap, const float *bp, size_t k,
                                float *acc_io, int init_zero) {
     size_t k2 = k >> 1;
     size_t krem = k & 1u;
+    const unsigned char *apb = (const unsigned char *)ap + 128;
+    const unsigned char *bpb = (const unsigned char *)bp + 128;
+    const float *acc_in = init_zero ? NULL : acc_io;
     __asm__ __volatile__(
-        "testl %[iz],%[iz]\n"
-        "jz 10f\n"
-        "vxorps %%ymm4,%%ymm4,%%ymm4\n"
-        "vxorps %%ymm5,%%ymm5,%%ymm5\n"
-        "vxorps %%ymm6,%%ymm6,%%ymm6\n"
-        "vxorps %%ymm7,%%ymm7,%%ymm7\n"
-        "vxorps %%ymm8,%%ymm8,%%ymm8\n"
-        "vxorps %%ymm9,%%ymm9,%%ymm9\n"
-        "vxorps %%ymm10,%%ymm10,%%ymm10\n"
-        "vxorps %%ymm11,%%ymm11,%%ymm11\n"
-        "vxorps %%ymm12,%%ymm12,%%ymm12\n"
-        "vxorps %%ymm13,%%ymm13,%%ymm13\n"
-        "vxorps %%ymm14,%%ymm14,%%ymm14\n"
-        "vxorps %%ymm15,%%ymm15,%%ymm15\n"
-        "jmp 11f\n"
-        "10:\n"
-        "vmovaps 0(%[acc]),%%ymm4\n"
-        "vmovaps 32(%[acc]),%%ymm5\n"
-        "vmovaps 64(%[acc]),%%ymm6\n"
-        "vmovaps 96(%[acc]),%%ymm7\n"
-        "vmovaps 128(%[acc]),%%ymm8\n"
-        "vmovaps 160(%[acc]),%%ymm9\n"
-        "vmovaps 192(%[acc]),%%ymm10\n"
-        "vmovaps 224(%[acc]),%%ymm11\n"
-        "vmovaps 256(%[acc]),%%ymm12\n"
-        "vmovaps 288(%[acc]),%%ymm13\n"
-        "vmovaps 320(%[acc]),%%ymm14\n"
-        "vmovaps 352(%[acc]),%%ymm15\n"
-        "11:\n"
-        "testq %[k2],%[k2]\n"
-        "jz 20f\n"
-        ".p2align 5\n"
-        "12:\n"
-        "prefetcht0 384(%[bp])\n"
-        BCIR_ASM_STEP_K(0, 0)
-        BCIR_ASM_STEP_K(24, 64)
-        "addq $48,%[ap]\n"
-        "addq $128,%[bp]\n"
-        "subq $1,%[k2]\n"
-        "jnz 12b\n"
-        "20:\n"
-        "testq %[kr],%[kr]\n"
-        "jz 22f\n"
-        BCIR_ASM_STEP_K(0, 0)
-        "22:\n"
-        "vmovaps %%ymm4,0(%[acc])\n"
-        "vmovaps %%ymm5,32(%[acc])\n"
-        "vmovaps %%ymm6,64(%[acc])\n"
-        "vmovaps %%ymm7,96(%[acc])\n"
-        "vmovaps %%ymm8,128(%[acc])\n"
-        "vmovaps %%ymm9,160(%[acc])\n"
-        "vmovaps %%ymm10,192(%[acc])\n"
-        "vmovaps %%ymm11,224(%[acc])\n"
-        "vmovaps %%ymm12,256(%[acc])\n"
-        "vmovaps %%ymm13,288(%[acc])\n"
-        "vmovaps %%ymm14,320(%[acc])\n"
-        "vmovaps %%ymm15,352(%[acc])\n"
-        : [ap] "+r"(ap), [bp] "+r"(bp), [k2] "+r"(k2)
-        : [acc] "r"(acc_io), [iz] "r"(init_zero), [kr] "r"(krem)
+        BCIR_ASM_INIT_OR_LOAD
+        "vmovaps %%ymm4,0(%[out])\n"
+        "vmovaps %%ymm5,32(%[out])\n"
+        "vmovaps %%ymm6,64(%[out])\n"
+        "vmovaps %%ymm7,96(%[out])\n"
+        "vmovaps %%ymm8,128(%[out])\n"
+        "vmovaps %%ymm9,160(%[out])\n"
+        "vmovaps %%ymm10,192(%[out])\n"
+        "vmovaps %%ymm11,224(%[out])\n"
+        "vmovaps %%ymm12,256(%[out])\n"
+        "vmovaps %%ymm13,288(%[out])\n"
+        "vmovaps %%ymm14,320(%[out])\n"
+        "vmovaps %%ymm15,352(%[out])\n"
+        : [ap] "+r"(apb), [bp] "+r"(bpb), [k2] "+r"(k2)
+        : [acc] "r"(acc_in), [out] "r"(acc_io), [kr] "r"(krem)
         : "ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7",
           "ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14","ymm15",
           "cc","memory"
     );
 }
 
+/* Fused 0-ULP direct-to-C store (alpha==1, first_block && beta==0): C = +0.0f + acc.
+ * acc_in == NULL starts from 0; non-NULL reloads partial acc_strip (2nd half of nl>256). */
+__attribute__((noinline, target("avx2,fma")))
+static void asm_micro_6x16_store_c0(const float *ap, const float *bp, size_t k,
+                                    const float *acc_in, float *c_base,
+                                    size_t ldc_bytes) {
+    size_t k2 = k >> 1;
+    size_t krem = k & 1u;
+    const unsigned char *apb = (const unsigned char *)ap + 128;
+    const unsigned char *bpb = (const unsigned char *)bp + 128;
+    unsigned char *cp = (unsigned char *)c_base;
+    __asm__ __volatile__(
+        BCIR_ASM_INIT_OR_LOAD
+        "vxorps %%ymm0,%%ymm0,%%ymm0\n"
+        "vaddps %%ymm0,%%ymm4,%%ymm4\n"
+        "vaddps %%ymm0,%%ymm5,%%ymm5\n"
+        "vmovups %%ymm4,0(%[cp])\n"
+        "vmovups %%ymm5,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps %%ymm0,%%ymm6,%%ymm6\n"
+        "vaddps %%ymm0,%%ymm7,%%ymm7\n"
+        "vmovups %%ymm6,0(%[cp])\n"
+        "vmovups %%ymm7,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps %%ymm0,%%ymm8,%%ymm8\n"
+        "vaddps %%ymm0,%%ymm9,%%ymm9\n"
+        "vmovups %%ymm8,0(%[cp])\n"
+        "vmovups %%ymm9,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps %%ymm0,%%ymm10,%%ymm10\n"
+        "vaddps %%ymm0,%%ymm11,%%ymm11\n"
+        "vmovups %%ymm10,0(%[cp])\n"
+        "vmovups %%ymm11,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps %%ymm0,%%ymm12,%%ymm12\n"
+        "vaddps %%ymm0,%%ymm13,%%ymm13\n"
+        "vmovups %%ymm12,0(%[cp])\n"
+        "vmovups %%ymm13,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps %%ymm0,%%ymm14,%%ymm14\n"
+        "vaddps %%ymm0,%%ymm15,%%ymm15\n"
+        "vmovups %%ymm14,0(%[cp])\n"
+        "vmovups %%ymm15,32(%[cp])\n"
+        : [ap] "+r"(apb), [bp] "+r"(bpb), [k2] "+r"(k2), [cp] "+r"(cp)
+        : [acc] "r"(acc_in), [ldc] "r"(ldc_bytes), [kr] "r"(krem)
+        : "ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7",
+          "ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14","ymm15",
+          "cc","memory"
+    );
+}
+
+/* Fused 0-ULP direct-to-C accumulate (alpha==1, lb>0 or beta==1): C = C + acc. */
+__attribute__((noinline, target("avx2,fma")))
+static void asm_micro_6x16_store_c1(const float *ap, const float *bp, size_t k,
+                                    const float *acc_in, float *c_base,
+                                    size_t ldc_bytes) {
+    size_t k2 = k >> 1;
+    size_t krem = k & 1u;
+    const unsigned char *apb = (const unsigned char *)ap + 128;
+    const unsigned char *bpb = (const unsigned char *)bp + 128;
+    unsigned char *cp = (unsigned char *)c_base;
+    __asm__ __volatile__(
+        BCIR_ASM_INIT_OR_LOAD
+        "vaddps 0(%[cp]),%%ymm4,%%ymm4\n"
+        "vaddps 32(%[cp]),%%ymm5,%%ymm5\n"
+        "vmovups %%ymm4,0(%[cp])\n"
+        "vmovups %%ymm5,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps 0(%[cp]),%%ymm6,%%ymm6\n"
+        "vaddps 32(%[cp]),%%ymm7,%%ymm7\n"
+        "vmovups %%ymm6,0(%[cp])\n"
+        "vmovups %%ymm7,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps 0(%[cp]),%%ymm8,%%ymm8\n"
+        "vaddps 32(%[cp]),%%ymm9,%%ymm9\n"
+        "vmovups %%ymm8,0(%[cp])\n"
+        "vmovups %%ymm9,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps 0(%[cp]),%%ymm10,%%ymm10\n"
+        "vaddps 32(%[cp]),%%ymm11,%%ymm11\n"
+        "vmovups %%ymm10,0(%[cp])\n"
+        "vmovups %%ymm11,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps 0(%[cp]),%%ymm12,%%ymm12\n"
+        "vaddps 32(%[cp]),%%ymm13,%%ymm13\n"
+        "vmovups %%ymm12,0(%[cp])\n"
+        "vmovups %%ymm13,32(%[cp])\n"
+        "addq %[ldc],%[cp]\n"
+        "vaddps 0(%[cp]),%%ymm14,%%ymm14\n"
+        "vaddps 32(%[cp]),%%ymm15,%%ymm15\n"
+        "vmovups %%ymm14,0(%[cp])\n"
+        "vmovups %%ymm15,32(%[cp])\n"
+        : [ap] "+r"(apb), [bp] "+r"(bpb), [k2] "+r"(k2), [cp] "+r"(cp)
+        : [acc] "r"(acc_in), [ldc] "r"(ldc_bytes), [kr] "r"(krem)
+        : "ymm0","ymm1","ymm2","ymm3","ymm4","ymm5","ymm6","ymm7",
+          "ymm8","ymm9","ymm10","ymm11","ymm12","ymm13","ymm14","ymm15",
+          "cc","memory"
+    );
+}
+
+#undef BCIR_ASM_INIT_OR_LOAD
 #undef BCIR_ASM_STEP_K
 
 /* Zero-pack direct strided P[6][16] @ V[k][16] inline-ASM micro-kernel for Flash GQA:
@@ -607,6 +728,49 @@ static void asm_pack_a_block(int ta, const float *a, size_t lda,
                 const float *a4 = a + (i0 + r0 + 4u) * lda + lb;
                 const float *a5 = a + (i0 + r0 + 5u) * lda + lb;
                 size_t l = 0u;
+                __m256 va8 = _mm256_set1_ps(alpha);
+                for (; l + 8u <= nl; l += 8u) {
+                    __m256 w0 = _mm256_loadu_ps(a0 + l);
+                    __m256 w1 = _mm256_loadu_ps(a1 + l);
+                    __m256 w2 = _mm256_loadu_ps(a2 + l);
+                    __m256 w3 = _mm256_loadu_ps(a3 + l);
+                    __m256 w4 = _mm256_loadu_ps(a4 + l);
+                    __m256 w5 = _mm256_loadu_ps(a5 + l);
+                    if (scale_alpha) {
+                        w0 = _mm256_mul_ps(w0, va8); w1 = _mm256_mul_ps(w1, va8);
+                        w2 = _mm256_mul_ps(w2, va8); w3 = _mm256_mul_ps(w3, va8);
+                        w4 = _mm256_mul_ps(w4, va8); w5 = _mm256_mul_ps(w5, va8);
+                    }
+                    __m256 t0 = _mm256_unpacklo_ps(w0, w1);
+                    __m256 t1 = _mm256_unpackhi_ps(w0, w1);
+                    __m256 t2 = _mm256_unpacklo_ps(w2, w3);
+                    __m256 t3 = _mm256_unpackhi_ps(w2, w3);
+                    __m256 p0 = _mm256_shuffle_ps(t0, t2, 0x44); /* l+0 (lo), l+4 (hi) */
+                    __m256 p1 = _mm256_shuffle_ps(t0, t2, 0xEE); /* l+1 (lo), l+5 (hi) */
+                    __m256 p2 = _mm256_shuffle_ps(t1, t3, 0x44); /* l+2 (lo), l+6 (hi) */
+                    __m256 p3 = _mm256_shuffle_ps(t1, t3, 0xEE); /* l+3 (lo), l+7 (hi) */
+                    __m256 q01 = _mm256_unpacklo_ps(w4, w5);
+                    __m256 q23 = _mm256_unpackhi_ps(w4, w5);
+                    float *d = dst + l * 6u;
+                    _mm_storeu_ps(d + 0u,  _mm256_castps256_ps128(p0));
+                    _mm_storel_pi((__m64 *)(void *)(d + 4u),  _mm256_castps256_ps128(q01));
+                    _mm_storeu_ps(d + 6u,  _mm256_castps256_ps128(p1));
+                    _mm_storeh_pi((__m64 *)(void *)(d + 10u), _mm256_castps256_ps128(q01));
+                    _mm_storeu_ps(d + 12u, _mm256_castps256_ps128(p2));
+                    _mm_storel_pi((__m64 *)(void *)(d + 16u), _mm256_castps256_ps128(q23));
+                    _mm_storeu_ps(d + 18u, _mm256_castps256_ps128(p3));
+                    _mm_storeh_pi((__m64 *)(void *)(d + 22u), _mm256_castps256_ps128(q23));
+                    __m128 q45 = _mm256_extractf128_ps(q01, 1);
+                    __m128 q67 = _mm256_extractf128_ps(q23, 1);
+                    _mm_storeu_ps(d + 24u, _mm256_extractf128_ps(p0, 1));
+                    _mm_storel_pi((__m64 *)(void *)(d + 28u), q45);
+                    _mm_storeu_ps(d + 30u, _mm256_extractf128_ps(p1, 1));
+                    _mm_storeh_pi((__m64 *)(void *)(d + 34u), q45);
+                    _mm_storeu_ps(d + 36u, _mm256_extractf128_ps(p2, 1));
+                    _mm_storel_pi((__m64 *)(void *)(d + 40u), q67);
+                    _mm_storeu_ps(d + 42u, _mm256_extractf128_ps(p3, 1));
+                    _mm_storeh_pi((__m64 *)(void *)(d + 46u), q67);
+                }
                 for (; l + 4u <= nl; l += 4u) {
                     __m128 v0 = _mm_loadu_ps(a0 + l);
                     __m128 v1 = _mm_loadu_ps(a1 + l);
@@ -834,6 +998,9 @@ static void asm_mm_task_kblock(void *ctx, size_t task) {
             asm_pack_a_block(j->ta, j->a, j->lda, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
 
             size_t jb;
+            size_t ldc_bytes = j->ldc * sizeof(float);
+            int fast_c0 = (lb == 0u && j->alpha == 1.0f && j->beta == 0.0f);
+            int fast_c1 = (j->alpha == 1.0f && (lb > 0u || j->beta == 1.0f));
             for (jb = j_start; jb < j_end; jb += 16u) {
                 size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
                 size_t p;
@@ -842,9 +1009,16 @@ static void asm_mm_task_kblock(void *ctx, size_t task) {
                     for (p = 0u; p < n_panels; ++p) {
                         size_t r0 = p * 6u;
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
-                        asm_micro_6x16_acc(ap_buf + p * p_stride, bt, nl, acc_strip, 1);
-                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
-                                            acc_strip, j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        float *c_dst = j->c + (i0 + r0) * j->ldc + jb;
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_buf + p * p_stride, bt, nl, NULL, c_dst, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_buf + p * p_stride, bt, nl, NULL, c_dst, ldc_bytes);
+                        } else {
+                            asm_micro_6x16_acc(ap_buf + p * p_stride, bt, nl, acc_strip, 1);
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                                acc_strip, c_dst, j->ldc);
+                        }
                     }
                 } else {
                     size_t h = nl >> 1; /* <= 224 -> bt <= 14 KiB in 32 KiB L1d */
@@ -858,9 +1032,16 @@ static void asm_mm_task_kblock(void *ctx, size_t task) {
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
                         float *ap_hi = ap_buf + p * p_stride + h * 6u;
                         float *ac = acc_strip + p * 96u;
-                        asm_micro_6x16_acc(ap_hi, bt, nl - h, ac, 0);
-                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
-                                            ac, j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        float *c_dst = j->c + (i0 + r0) * j->ldc + jb;
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_hi, bt, nl - h, ac, c_dst, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_hi, bt, nl - h, ac, c_dst, ldc_bytes);
+                        } else {
+                            asm_micro_6x16_acc(ap_hi, bt, nl - h, ac, 0);
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                                ac, c_dst, j->ldc);
+                        }
                     }
                 }
             }
@@ -2483,47 +2664,27 @@ static inline float bcir_exp2f_neg(float x2) {
     return (x2 > -86.5f) ? exp2f(x2) : 0.0f;
 }
 
-__attribute__((target("avx2,fma")))
-static inline __m256 bcir_exp256_neg(__m256 x) {
-    const __m256 cut = _mm256_set1_ps(-60.0f);
-    const __m256 mask = _mm256_cmp_ps(x, cut, _CMP_GT_OQ);
-    const __m256 l2e = _mm256_set1_ps(BCIR_LOG2E_F);
-    const __m256 ln2hi = _mm256_set1_ps(0.693359375f);
-    const __m256 ln2lo = _mm256_set1_ps(-2.12194440e-4f);
-    const __m256 one = _mm256_set1_ps(1.0f);
-    x = _mm256_max_ps(x, cut);
-    __m256 n = _mm256_round_ps(_mm256_mul_ps(x, l2e),
-                               _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-    __m256 r = _mm256_fnmadd_ps(n, ln2hi, x);
-    r = _mm256_fnmadd_ps(n, ln2lo, r);
-    __m256 p = _mm256_set1_ps(1.0f / 720.0f);
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 120.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 24.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.0f / 6.0f));
-    p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(0.5f));
-    p = _mm256_fmadd_ps(p, r, one);
-    p = _mm256_fmadd_ps(p, r, one);
-    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
-    __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
-    return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
-}
-
-/* Degree-5 minimax 2^x2 on [-86.5, 0.0] with exact c0=1.0f (max rel err 1.90e-7 = 1.60 ULP).
- * Eliminates l2e multiply and 2-step Cody-Waite fnmadd range reduction vs natural exp. */
+/* Port-5-free magic-bias + Estrin degree-5 minimax 2^x2 on [-86.5, 0.0] (1.60 ULP).
+ * Magic bias 1.5*2^23 (12582912.0f) rounds to nearest-even and places integer n
+ * directly in the low mantissa bits ((z_bits + 127) << 23 = 2^n), eliminating
+ * vroundps (Port 5) and vcvtps2dq while Estrin cuts latency to 3 FMA stages. */
 __attribute__((target("avx2,fma")))
 static inline __m256 bcir_exp2_256_neg(__m256 x2) {
     const __m256 cut = _mm256_set1_ps(-86.5f);
     const __m256 mask = _mm256_cmp_ps(x2, cut, _CMP_GT_OQ);
+    const __m256 magic = _mm256_set1_ps(12582912.0f);
     x2 = _mm256_max_ps(x2, cut);
-    __m256 n = _mm256_round_ps(x2, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m256 z = _mm256_add_ps(x2, magic);
+    __m256 n = _mm256_sub_ps(z, magic);
     __m256 f = _mm256_sub_ps(x2, n);
-    __m256 p = _mm256_set1_ps(1.326471684e-03f);
-    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(9.671495296e-03f));
-    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(5.550733581e-02f));
-    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(2.402224243e-01f));
-    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(6.931470037e-01f));
-    p = _mm256_fmadd_ps(p, f, _mm256_set1_ps(1.0f));
-    __m256i ni = _mm256_add_epi32(_mm256_cvtps_epi32(n), _mm256_set1_epi32(127));
+    __m256 f2 = _mm256_mul_ps(f, f);
+    __m256 p01 = _mm256_fmadd_ps(_mm256_set1_ps(6.931470037e-01f), f, _mm256_set1_ps(1.0f));
+    __m256 p23 = _mm256_fmadd_ps(_mm256_set1_ps(5.550733581e-02f), f, _mm256_set1_ps(2.402224243e-01f));
+    __m256 p45 = _mm256_fmadd_ps(_mm256_set1_ps(1.326471684e-03f), f, _mm256_set1_ps(9.671495296e-03f));
+    __m256 f4 = _mm256_mul_ps(f2, f2);
+    __m256 p03 = _mm256_fmadd_ps(p23, f2, p01);
+    __m256 p = _mm256_fmadd_ps(p45, f4, p03);
+    __m256i ni = _mm256_add_epi32(_mm256_castps_si256(z), _mm256_set1_epi32(127));
     __m256 pow2n = _mm256_castsi256_ps(_mm256_slli_epi32(ni, 23));
     return _mm256_and_ps(_mm256_mul_ps(p, pow2n), mask);
 }
@@ -2735,6 +2896,107 @@ static void portable_gqa_hm_f16c_task(void *ctx, size_t task) {
 
 #ifdef BCIR_ASM_X86_LINUX
 __attribute__((target("avx2,fma,f16c")))
+static inline void kv_dot4_f16_avx2(const float *q0, const float *q1,
+                                    const float *q2, const float *q3,
+                                    const uint16_t *k16, size_t n, float out4[4]) {
+    size_t i = 0u;
+    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+    for (; i + 16u <= n; i += 16u) {
+        __m256 vk0 = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i)));
+        __m256 vk1 = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i + 8u)));
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + i),      vk0, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + i),      vk0, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + i),      vk0, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + i),      vk0, a3);
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + i + 8u), vk1, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + i + 8u), vk1, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + i + 8u), vk1, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + i + 8u), vk1, a3);
+    }
+    for (; i + 8u <= n; i += 8u) {
+        __m256 vk = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i)));
+        a0 = _mm256_fmadd_ps(_mm256_loadu_ps(q0 + i), vk, a0);
+        a1 = _mm256_fmadd_ps(_mm256_loadu_ps(q1 + i), vk, a1);
+        a2 = _mm256_fmadd_ps(_mm256_loadu_ps(q2 + i), vk, a2);
+        a3 = _mm256_fmadd_ps(_mm256_loadu_ps(q3 + i), vk, a3);
+    }
+    float r0 = kv_hsum256_ps(a0), r1 = kv_hsum256_ps(a1);
+    float r2 = kv_hsum256_ps(a2), r3 = kv_hsum256_ps(a3);
+    for (; i < n; ++i) {
+        float kv = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)k16[i])));
+        r0 += q0[i] * kv; r1 += q1[i] * kv;
+        r2 += q2[i] * kv; r3 += q3[i] * kv;
+    }
+    out4[0] = r0; out4[1] = r1; out4[2] = r2; out4[3] = r3;
+}
+
+__attribute__((target("avx2,fma,f16c")))
+static inline float kv_dot_f16_avx2(const float *q, const uint16_t *k16, size_t n) {
+    size_t i = 0u;
+    __m256 s0 = _mm256_setzero_ps(), s1 = _mm256_setzero_ps();
+    for (; i + 16u <= n; i += 16u) {
+        __m256 vk0 = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i)));
+        __m256 vk1 = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i + 8u)));
+        s0 = _mm256_fmadd_ps(_mm256_loadu_ps(q + i),      vk0, s0);
+        s1 = _mm256_fmadd_ps(_mm256_loadu_ps(q + i + 8u), vk1, s1);
+    }
+    for (; i + 8u <= n; i += 8u) {
+        __m256 vk = _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(k16 + i)));
+        s0 = _mm256_fmadd_ps(_mm256_loadu_ps(q + i), vk, s0);
+    }
+    float res = kv_hsum256_ps(_mm256_add_ps(s0, s1));
+    for (; i < n; ++i) {
+        res += q[i] * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)k16[i])));
+    }
+    return res;
+}
+
+__attribute__((target("avx2,fma,f16c")))
+static inline void kv_axpy4_f16_avx2(float *acc,
+                                     float p0, const uint16_t *v0,
+                                     float p1, const uint16_t *v1,
+                                     float p2, const uint16_t *v2,
+                                     float p3, const uint16_t *v3,
+                                     size_t n) {
+    if (p0 == 0.0f && p1 == 0.0f && p2 == 0.0f && p3 == 0.0f) return;
+    size_t i = 0u;
+    __m256 vp0 = _mm256_set1_ps(p0), vp1 = _mm256_set1_ps(p1);
+    __m256 vp2 = _mm256_set1_ps(p2), vp3 = _mm256_set1_ps(p3);
+    for (; i + 8u <= n; i += 8u) {
+        __m256 a = _mm256_loadu_ps(acc + i);
+        if (p0 != 0.0f) a = _mm256_fmadd_ps(vp0, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(v0 + i))), a);
+        if (p1 != 0.0f) a = _mm256_fmadd_ps(vp1, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(v1 + i))), a);
+        if (p2 != 0.0f) a = _mm256_fmadd_ps(vp2, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(v2 + i))), a);
+        if (p3 != 0.0f) a = _mm256_fmadd_ps(vp3, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(v3 + i))), a);
+        _mm256_storeu_ps(acc + i, a);
+    }
+    for (; i < n; ++i) {
+        float a = acc[i];
+        if (p0 != 0.0f) a += p0 * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)v0[i])));
+        if (p1 != 0.0f) a += p1 * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)v1[i])));
+        if (p2 != 0.0f) a += p2 * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)v2[i])));
+        if (p3 != 0.0f) a += p3 * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)v3[i])));
+        acc[i] = a;
+    }
+}
+
+__attribute__((target("avx2,fma,f16c")))
+static inline void kv_axpy1_f16_avx2(float *acc, float p0, const uint16_t *v0, size_t n) {
+    if (p0 == 0.0f) return;
+    size_t i = 0u;
+    __m256 vp0 = _mm256_set1_ps(p0);
+    for (; i + 8u <= n; i += 8u) {
+        __m256 a = _mm256_loadu_ps(acc + i);
+        a = _mm256_fmadd_ps(vp0, _mm256_cvtph_ps(_mm_loadu_si128((const __m128i *)(const void *)(v0 + i))), a);
+        _mm256_storeu_ps(acc + i, a);
+    }
+    for (; i < n; ++i) {
+        acc[i] += p0 * _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int)v0[i])));
+    }
+}
+
+__attribute__((target("avx2,fma,f16c")))
 static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
     const kv_gqa_f16c_job *j = (const kv_gqa_f16c_job *)ctx;
     size_t g = task;
@@ -2745,8 +3007,6 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
         return;
     }
     _Alignas(32) float q_sc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
-    _Alignas(32) float kbuf[BCIR_KV_MAX_DH];
-    _Alignas(32) float vtile[16u][BCIR_KV_MAX_DH];
     _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
     float s_tile[BCIR_KV_MAX_GRP][16u];
     float p_tile[16u];
@@ -2769,23 +3029,22 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
         float m_tile[BCIR_KV_MAX_GRP];
         for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
         for (jj = 0u; jj < len; ++jj) {
+            const uint16_t *kt16 = kb16 + (t0 + jj) * dh;
             if (t0 + jj + 4u < j->ctx_len) {
                 _mm_prefetch((const char *)(const void *)(kb16 + (t0 + jj + 4u) * dh), _MM_HINT_T0);
                 _mm_prefetch((const char *)(const void *)(vb16 + (t0 + jj + 4u) * dh), _MM_HINT_T0);
             }
-            kv_unpack_f16_avx2(kb16 + (t0 + jj) * dh, dh, kbuf);
-            kv_unpack_f16_avx2(vb16 + (t0 + jj) * dh, dh, vtile[jj]);
             gi = 0u;
             for (; gi + 4u <= grp; gi += 4u) {
                 float d4[4];
-                kv_dot4_f32_avx2(q_sc[gi], q_sc[gi + 1u], q_sc[gi + 2u], q_sc[gi + 3u], kbuf, dh, d4);
+                kv_dot4_f16_avx2(q_sc[gi], q_sc[gi + 1u], q_sc[gi + 2u], q_sc[gi + 3u], kt16, dh, d4);
                 s_tile[gi][jj]      = d4[0]; if (d4[0] > m_tile[gi])      m_tile[gi]      = d4[0];
                 s_tile[gi + 1u][jj] = d4[1]; if (d4[1] > m_tile[gi + 1u]) m_tile[gi + 1u] = d4[1];
                 s_tile[gi + 2u][jj] = d4[2]; if (d4[2] > m_tile[gi + 2u]) m_tile[gi + 2u] = d4[2];
                 s_tile[gi + 3u][jj] = d4[3]; if (d4[3] > m_tile[gi + 3u]) m_tile[gi + 3u] = d4[3];
             }
             for (; gi < grp; ++gi) {
-                float sc = kv_dot_f32_avx2(q_sc[gi], kbuf, dh);
+                float sc = kv_dot_f16_avx2(q_sc[gi], kt16, dh);
                 s_tile[gi][jj] = sc;
                 if (sc > m_tile[gi]) m_tile[gi] = sc;
             }
@@ -2805,14 +3064,17 @@ static void asm_gqa_hm_f16c_task(void *ctx, size_t task) {
                 lv[gi] = l_tile;
             }
             mx[gi] = m_new;
+            if (l_tile == 0.0f) continue;
             jj = 0u;
             for (; jj + 4u <= len; jj += 4u) {
-                kv_axpy4_avx2(acc[gi],
-                              p_tile[jj], vtile[jj], p_tile[jj + 1u], vtile[jj + 1u],
-                              p_tile[jj + 2u], vtile[jj + 2u], p_tile[jj + 3u], vtile[jj + 3u], dh);
+                kv_axpy4_f16_avx2(acc[gi],
+                                  p_tile[jj],      vb16 + (t0 + jj) * dh,
+                                  p_tile[jj + 1u], vb16 + (t0 + jj + 1u) * dh,
+                                  p_tile[jj + 2u], vb16 + (t0 + jj + 2u) * dh,
+                                  p_tile[jj + 3u], vb16 + (t0 + jj + 3u) * dh, dh);
             }
             for (; jj < len; ++jj) {
-                kv_rescale_axpy_avx2(acc[gi], 1.0f, p_tile[jj], vtile[jj], dh);
+                kv_axpy1_f16_avx2(acc[gi], p_tile[jj], vb16 + (t0 + jj) * dh, dh);
             }
         }
     }
@@ -2975,8 +3237,11 @@ static void asm_gqa_hm_fp32_task(void *ctx, size_t task) {
                 lv[gi] = l_tile;
             }
             mx[gi] = m_new;
+            if (l_tile == 0.0f) continue;
             jj = 0u;
             for (; jj + 4u <= len; jj += 4u) {
+                if (p_tile[jj] == 0.0f && p_tile[jj + 1u] == 0.0f &&
+                    p_tile[jj + 2u] == 0.0f && p_tile[jj + 3u] == 0.0f) continue;
                 kv_axpy4_avx2(acc[gi],
                               p_tile[jj],      vb + (t0 + jj) * dh,
                               p_tile[jj + 1u], vb + (t0 + jj + 1u) * dh,
@@ -2984,7 +3249,9 @@ static void asm_gqa_hm_fp32_task(void *ctx, size_t task) {
                               p_tile[jj + 3u], vb + (t0 + jj + 3u) * dh, dh);
             }
             for (; jj < len; ++jj) {
-                kv_rescale_axpy_avx2(acc[gi], 1.0f, p_tile[jj], vb + (t0 + jj) * dh, dh);
+                if (p_tile[jj] != 0.0f) {
+                    kv_rescale_axpy_avx2(acc[gi], 1.0f, p_tile[jj], vb + (t0 + jj) * dh, dh);
+                }
             }
         }
     }
@@ -3495,6 +3762,7 @@ typedef struct ce_loss_ctx {
 static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
                               uint32_t target, float *d_row) {
     float mx = row[0];
+    const float target_val = row[target]; /* capture before in-place overwrite */
     size_t j;
     for (j = 1u; j < vocab; ++j) {
         if (row[j] > mx) mx = row[j];
@@ -3516,20 +3784,27 @@ static double ce_row_portable(size_t n_valid, size_t vocab, const float *row,
             sum += (double)bcir_expf_neg(row[j] - mx);
         }
     }
-    return ((double)mx - (double)row[target]) + log(sum);
+    return ((double)mx - (double)target_val) + log(sum);
 }
 
 #ifdef BCIR_ASM_X86_LINUX
 __attribute__((target("avx2,fma")))
 static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
                           uint32_t target, float *d_row) {
+    const float target_val = row[target]; /* capture before in-place overwrite */
     size_t j = 0u;
-    __m256 vmax = _mm256_set1_ps(row[0]);
-    for (; j + 8u <= vocab; j += 8u) {
-        vmax = _mm256_max_ps(vmax, _mm256_loadu_ps(row + j));
+    __m256 vmax0 = _mm256_set1_ps(row[0]);
+    __m256 vmax1 = vmax0;
+    for (; j + 16u <= vocab; j += 16u) {
+        vmax0 = _mm256_max_ps(vmax0, _mm256_loadu_ps(row + j));
+        vmax1 = _mm256_max_ps(vmax1, _mm256_loadu_ps(row + j + 8u));
     }
-    __m128 mlo = _mm256_castps256_ps128(vmax);
-    __m128 mhi = _mm256_extractf128_ps(vmax, 1);
+    vmax0 = _mm256_max_ps(vmax0, vmax1);
+    for (; j + 8u <= vocab; j += 8u) {
+        vmax0 = _mm256_max_ps(vmax0, _mm256_loadu_ps(row + j));
+    }
+    __m128 mlo = _mm256_castps256_ps128(vmax0);
+    __m128 mhi = _mm256_extractf128_ps(vmax0, 1);
     mlo = _mm_max_ps(mlo, mhi);
     mlo = _mm_max_ps(mlo, _mm_movehl_ps(mlo, mlo));
     mlo = _mm_max_ss(mlo, _mm_shuffle_ps(mlo, mlo, 1));
@@ -3538,18 +3813,33 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
         if (row[j] > mx) mx = row[j];
     }
 
-    __m256 vmx = _mm256_set1_ps(mx);
+    const __m256 vmx = _mm256_set1_ps(mx);
+    const __m256 vl2e = _mm256_set1_ps(BCIR_LOG2E_F);
     __m256d s0 = _mm256_setzero_pd();
     __m256d s1 = _mm256_setzero_pd();
+    __m256d s2 = _mm256_setzero_pd();
+    __m256d s3 = _mm256_setzero_pd();
     j = 0u;
     if (d_row != NULL) {
+        for (; j + 16u <= vocab; j += 16u) {
+            __m256 x0 = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j),      vmx), vl2e);
+            __m256 x1 = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j + 8u), vmx), vl2e);
+            __m256 e0 = bcir_exp2_256_neg(x0);
+            __m256 e1 = bcir_exp2_256_neg(x1);
+            _mm256_storeu_ps(d_row + j,      e0);
+            _mm256_storeu_ps(d_row + j + 8u, e1);
+            s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(e0)));
+            s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(e0, 1)));
+            s2 = _mm256_add_pd(s2, _mm256_cvtps_pd(_mm256_castps256_ps128(e1)));
+            s3 = _mm256_add_pd(s3, _mm256_cvtps_pd(_mm256_extractf128_ps(e1, 1)));
+        }
         for (; j + 8u <= vocab; j += 8u) {
-            __m256 ev = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx));
+            __m256 ev = bcir_exp2_256_neg(_mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx), vl2e));
             _mm256_storeu_ps(d_row + j, ev);
             s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(ev)));
             s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(ev, 1)));
         }
-        double sum = hsum256_pd(_mm256_add_pd(s0, s1));
+        double sum = hsum256_pd(_mm256_add_pd(_mm256_add_pd(s0, s1), _mm256_add_pd(s2, s3)));
         for (; j < vocab; ++j) {
             float e = bcir_expf_neg(row[j] - mx);
             d_row[j] = e;
@@ -3558,6 +3848,10 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
         float inv_sn = (float)(1.0 / (sum * (double)n_valid));
         __m256 vscale = _mm256_set1_ps(inv_sn);
         j = 0u;
+        for (; j + 16u <= vocab; j += 16u) {
+            _mm256_storeu_ps(d_row + j,      _mm256_mul_ps(_mm256_loadu_ps(d_row + j),      vscale));
+            _mm256_storeu_ps(d_row + j + 8u, _mm256_mul_ps(_mm256_loadu_ps(d_row + j + 8u), vscale));
+        }
         for (; j + 8u <= vocab; j += 8u) {
             _mm256_storeu_ps(d_row + j, _mm256_mul_ps(_mm256_loadu_ps(d_row + j), vscale));
         }
@@ -3565,18 +3859,28 @@ static double ce_row_avx2(size_t n_valid, size_t vocab, const float *row,
             d_row[j] *= inv_sn;
         }
         d_row[target] -= (float)(1.0 / (double)n_valid);
-        return ((double)mx - (double)row[target]) + log(sum);
+        return ((double)mx - (double)target_val) + log(sum);
     } else {
+        for (; j + 16u <= vocab; j += 16u) {
+            __m256 x0 = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j),      vmx), vl2e);
+            __m256 x1 = _mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j + 8u), vmx), vl2e);
+            __m256 e0 = bcir_exp2_256_neg(x0);
+            __m256 e1 = bcir_exp2_256_neg(x1);
+            s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(e0)));
+            s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(e0, 1)));
+            s2 = _mm256_add_pd(s2, _mm256_cvtps_pd(_mm256_castps256_ps128(e1)));
+            s3 = _mm256_add_pd(s3, _mm256_cvtps_pd(_mm256_extractf128_ps(e1, 1)));
+        }
         for (; j + 8u <= vocab; j += 8u) {
-            __m256 ev = bcir_exp256_neg(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx));
+            __m256 ev = bcir_exp2_256_neg(_mm256_mul_ps(_mm256_sub_ps(_mm256_loadu_ps(row + j), vmx), vl2e));
             s0 = _mm256_add_pd(s0, _mm256_cvtps_pd(_mm256_castps256_ps128(ev)));
             s1 = _mm256_add_pd(s1, _mm256_cvtps_pd(_mm256_extractf128_ps(ev, 1)));
         }
-        double sum = hsum256_pd(_mm256_add_pd(s0, s1));
+        double sum = hsum256_pd(_mm256_add_pd(_mm256_add_pd(s0, s1), _mm256_add_pd(s2, s3)));
         for (; j < vocab; ++j) {
             sum += (double)bcir_expf_neg(row[j] - mx);
         }
-        return ((double)mx - (double)row[target]) + log(sum);
+        return ((double)mx - (double)target_val) + log(sum);
     }
 }
 #endif
@@ -3614,19 +3918,20 @@ static void ce_loss_task(void *arg, size_t task) {
     if (lo < hi) ce_loss_worker(arg, lo, hi);
 }
 
-double bcir_asm_avx2_ce_loss_pool(
+double bcir_asm_avx2_ce_loss_sum_scaled_pool(
     bcir_tensor_pool *pool, size_t n_rows, size_t vocab,
-    const float *logits, const uint32_t *targets,
+    const float *logits, const uint32_t *targets, size_t global_n_valid,
     float *d_logits_out, double *row_losses_scratch) {
-    size_t i, n_valid = 0u;
+    size_t i, local_valid = 0u;
     if (n_rows == 0u || vocab == 0u || logits == NULL || targets == NULL) return 0.0;
     for (i = 0u; i < n_rows; ++i) {
-        if ((size_t)targets[i] < vocab) ++n_valid;
+        if ((size_t)targets[i] < vocab) ++local_valid;
     }
-    if (n_valid == 0u) {
+    if (local_valid == 0u) {
         if (d_logits_out != NULL) memset(d_logits_out, 0, n_rows * vocab * sizeof(float));
         return 0.0;
     }
+    size_t denom = (global_n_valid > 0u) ? global_n_valid : local_valid;
     int use_avx2 = 0;
 #ifdef BCIR_ASM_X86_LINUX
     use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
@@ -3643,18 +3948,18 @@ double bcir_asm_avx2_ce_loss_pool(
             }
             const float *row = logits + i * vocab;
 #ifdef BCIR_ASM_X86_LINUX
-            tot += use_avx2 ? ce_row_avx2(n_valid, vocab, row, t, d_row)
-                            : ce_row_portable(n_valid, vocab, row, t, d_row);
+            tot += use_avx2 ? ce_row_avx2(denom, vocab, row, t, d_row)
+                            : ce_row_portable(denom, vocab, row, t, d_row);
 #else
-            tot += ce_row_portable(n_valid, vocab, row, t, d_row);
+            tot += ce_row_portable(denom, vocab, row, t, d_row);
 #endif
         }
-        return tot / (double)n_valid;
+        return tot;
     }
     ce_loss_ctx ctx;
     ctx.n_rows = n_rows;
     ctx.vocab = vocab;
-    ctx.n_valid = n_valid;
+    ctx.n_valid = denom;
     ctx.logits = logits;
     ctx.targets = targets;
     ctx.d_logits = d_logits_out;
@@ -3668,6 +3973,24 @@ double bcir_asm_avx2_ce_loss_pool(
     }
     double tot = 0.0;
     for (i = 0u; i < n_rows; ++i) tot += row_losses_scratch[i];
+    return tot;
+}
+
+double bcir_asm_avx2_ce_loss_pool(
+    bcir_tensor_pool *pool, size_t n_rows, size_t vocab,
+    const float *logits, const uint32_t *targets,
+    float *d_logits_out, double *row_losses_scratch) {
+    size_t i, n_valid = 0u;
+    if (n_rows == 0u || vocab == 0u || logits == NULL || targets == NULL) return 0.0;
+    for (i = 0u; i < n_rows; ++i) {
+        if ((size_t)targets[i] < vocab) ++n_valid;
+    }
+    if (n_valid == 0u) {
+        if (d_logits_out != NULL) memset(d_logits_out, 0, n_rows * vocab * sizeof(float));
+        return 0.0;
+    }
+    double tot = bcir_asm_avx2_ce_loss_sum_scaled_pool(
+        pool, n_rows, vocab, logits, targets, n_valid, d_logits_out, row_losses_scratch);
     return tot / (double)n_valid;
 }
 
@@ -3754,12 +4077,26 @@ static void mpk_log_prior_step(const double *alp, const double *log_alp,
     }
     for (j = 0u; j < S; ++j) {
         double mx = log_alp[0] + log_A[j];
+        double mx2 = -1e300;
         for (i = 1u; i < S; ++i) {
             double v = log_alp[i] + log_A[i * S + j];
-            if (v > mx) mx = v;
+            if (v > mx) {
+                mx2 = mx;
+                mx = v;
+            } else if (v > mx2) {
+                mx2 = v;
+            }
+        }
+        /* Exact FP64 tropical (max,+) regime: (S-1)*exp(-42) < 0.5 ULP of 1.0 for S <= 64. */
+        if (S == 1u || (mx - mx2) >= 42.0) {
+            log_pi[j] = mx;
+            continue;
         }
         double s = 0.0;
-        for (i = 0u; i < S; ++i) s += exp((log_alp[i] + log_A[i * S + j]) - mx);
+        for (i = 0u; i < S; ++i) {
+            double d = (log_alp[i] + log_A[i * S + j]) - mx;
+            if (d > -42.0) s += exp(d);
+        }
         log_pi[j] = mx + log(s);
     }
 }
@@ -3791,21 +4128,37 @@ static void mpk_update_read_avx2(size_t S, size_t dh, const double *K, const dou
     size_t j, c;
     for (c = 0u; c < dh; ++c) yv[c] = 0.0;
     for (j = 0u; j < S; ++j) {
-        __m256d vk = _mm256_set1_pd(K[j]);
-        __m256d vw = _mm256_set1_pd(wq[j]);
+        double kj = K[j];
+        double wj = wq[j];
+        if (kj == 0.0 && wj == 0.0) continue;
         double *mj = M + j * dh;
+        if (kj == 0.0) {
+            __m256d vw = _mm256_set1_pd(wj);
+            c = 0u;
+            for (; c + 4u <= dh; c += 4u) {
+                __m256d vm = _mm256_loadu_pd(mj + c);
+                __m256d vy = _mm256_loadu_pd(yv + c);
+                _mm256_storeu_pd(yv + c, _mm256_fmadd_pd(vw, vm, vy));
+            }
+            for (; c < dh; ++c) yv[c] += wj * mj[c];
+            continue;
+        }
+        __m256d vk = _mm256_set1_pd(kj);
+        __m256d vw = _mm256_set1_pd(wj);
         c = 0u;
         for (; c + 4u <= dh; c += 4u) {
             __m256d vm = _mm256_loadu_pd(mj + c);
             __m256d vv = _mm256_cvtps_pd(_mm_loadu_ps(vt + c));
             vm = _mm256_fmadd_pd(vk, _mm256_sub_pd(vv, vm), vm);
             _mm256_storeu_pd(mj + c, vm);
-            __m256d vy = _mm256_loadu_pd(yv + c);
-            _mm256_storeu_pd(yv + c, _mm256_fmadd_pd(vw, vm, vy));
+            if (wj != 0.0) {
+                __m256d vy = _mm256_loadu_pd(yv + c);
+                _mm256_storeu_pd(yv + c, _mm256_fmadd_pd(vw, vm, vy));
+            }
         }
         for (; c < dh; ++c) {
-            mj[c] += K[j] * ((double)vt[c] - mj[c]);
-            yv[c] += wq[j] * mj[c];
+            mj[c] += kj * ((double)vt[c] - mj[c]);
+            yv[c] += wj * mj[c];
         }
     }
     for (c = 0u; c < dh; ++c) yout[c] = (float)yv[c];
@@ -3874,31 +4227,63 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                 }
             }
             lp[0] = log_pi[0] + phi[0];
-            double mx = lp[0], qmx = wq[0];
+            double mx = lp[0], mx2 = -1e300;
+            size_t win_a = 0u;
+            double qmx = wq[0], qmx2 = -1e300;
+            size_t win_q = 0u;
             for (j = 1u; j < S; ++j) {
                 lp[j] = log_pi[j] + phi[j];
-                if (lp[j] > mx) mx = lp[j];
-                if (wq[j] > qmx) qmx = wq[j];
+                if (lp[j] > mx) { mx2 = mx; mx = lp[j]; win_a = j; }
+                else if (lp[j] > mx2) { mx2 = lp[j]; }
+                if (wq[j] > qmx) { qmx2 = qmx; qmx = wq[j]; win_q = j; }
+                else if (wq[j] > qmx2) { qmx2 = wq[j]; }
             }
-            double za = 0.0, zq = 0.0;
-            for (j = 0u; j < S; ++j) {
-                alp[j] = exp(lp[j] - mx);
-                za += alp[j];
-                wq[j] = exp(wq[j] - qmx);
-                zq += wq[j];
+            if (S == 1u || (mx - mx2) >= 42.0) {
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = lp[j] - mx;
+                    log_alp[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] = (j == win_a) ? 1.0 : 0.0;
+                }
+            } else {
+                double za = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double d = lp[j] - mx;
+                    alp[j] = (d > -42.0) ? exp(d) : 0.0;
+                    za += alp[j];
+                }
+                double lza = log(za), inv_za = 1.0 / za;
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = (lp[j] - mx) - lza;
+                    log_alp[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] *= inv_za;
+                }
             }
-            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
-            min_lalp = 0.0;
+            if (S == 1u || (qmx - qmx2) >= 42.0) {
+                for (j = 0u; j < S; ++j) wq[j] = (j == win_q) ? 1.0 : 0.0;
+            } else {
+                double zq = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double d = wq[j] - qmx;
+                    wq[j] = (d > -42.0) ? exp(d) : 0.0;
+                    zq += wq[j];
+                }
+                double inv_zq = 1.0 / zq;
+                for (j = 0u; j < S; ++j) wq[j] *= inv_zq;
+            }
             for (j = 0u; j < S; ++j) {
-                double la_j = (lp[j] - mx) - lza;
-                log_alp[j] = la_j;
-                if (la_j < min_lalp) min_lalp = la_j;
-                alp[j] *= inv_za;
-                wq[j] *= inv_zq;
                 double Pb = P[j] + Q;
-                double num = alp[j] * Pb;
-                K[j] = num / (num + R);
-                P[j] = (1.0 - K[j]) * Pb;
+                if (alp[j] == 0.0) {
+                    K[j] = 0.0;
+                    P[j] = Pb;
+                } else {
+                    double num = alp[j] * Pb;
+                    K[j] = num / (num + R);
+                    P[j] = (1.0 - K[j]) * Pb;
+                }
             }
 #ifdef BCIR_ASM_X86_LINUX
             if (ctx->use_avx2) {
@@ -3909,6 +4294,7 @@ static void mpk_scan_fwd_task(void *arg, size_t lo, size_t hi) {
                 double yv[BCIR_MPK_SCAN_MAX_DH];
                 for (c = 0u; c < dh; ++c) yv[c] = 0.0;
                 for (j = 0u; j < S; ++j) {
+                    if (K[j] == 0.0 && wq[j] == 0.0) continue;
                     double *mj = M + j * dh;
                     for (c = 0u; c < dh; ++c) {
                         mj[c] += K[j] * ((double)vt[c] - mj[c]);
@@ -4142,33 +4528,65 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                 }
             }
             lp[0] = lpi[0] + phi[0];
-            double mx = lp[0], qmx = wq[0];
+            double mx = lp[0], mx2 = -1e300;
+            size_t win_a = 0u;
+            double qmx = wq[0], qmx2 = -1e300;
+            size_t win_q = 0u;
             for (j = 1u; j < S; ++j) {
                 lp[j] = lpi[j] + phi[j];
-                if (lp[j] > mx) mx = lp[j];
-                if (wq[j] > qmx) qmx = wq[j];
+                if (lp[j] > mx) { mx2 = mx; mx = lp[j]; win_a = j; }
+                else if (lp[j] > mx2) { mx2 = lp[j]; }
+                if (wq[j] > qmx) { qmx2 = qmx; qmx = wq[j]; win_q = j; }
+                else if (wq[j] > qmx2) { qmx2 = wq[j]; }
             }
-            double za = 0.0, zq = 0.0;
-            for (j = 0u; j < S; ++j) {
-                alp[j] = exp(lp[j] - mx);
-                za += alp[j];
-                wqt[j] = exp(wq[j] - qmx);
-                zq += wqt[j];
+            if (S == 1u || (mx - mx2) >= 42.0) {
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = lp[j] - mx;
+                    lalp_cur[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] = (j == win_a) ? 1.0 : 0.0;
+                }
+            } else {
+                double za = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double d = lp[j] - mx;
+                    alp[j] = (d > -42.0) ? exp(d) : 0.0;
+                    za += alp[j];
+                }
+                double lza = log(za), inv_za = 1.0 / za;
+                min_lalp = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double la_j = (lp[j] - mx) - lza;
+                    lalp_cur[j] = la_j;
+                    if (la_j < min_lalp) min_lalp = la_j;
+                    alp[j] *= inv_za;
+                }
             }
-            double lza = log(za), inv_za = 1.0 / za, inv_zq = 1.0 / zq;
-            min_lalp = 0.0;
+            if (S == 1u || (qmx - qmx2) >= 42.0) {
+                for (j = 0u; j < S; ++j) wqt[j] = (j == win_q) ? 1.0 : 0.0;
+            } else {
+                double zq = 0.0;
+                for (j = 0u; j < S; ++j) {
+                    double d = wq[j] - qmx;
+                    wqt[j] = (d > -42.0) ? exp(d) : 0.0;
+                    zq += wqt[j];
+                }
+                double inv_zq = 1.0 / zq;
+                for (j = 0u; j < S; ++j) wqt[j] *= inv_zq;
+            }
             for (j = 0u; j < S; ++j) {
-                double la_j = (lp[j] - mx) - lza;
-                lalp_cur[j] = la_j;
-                if (la_j < min_lalp) min_lalp = la_j;
-                alp[j] *= inv_za;
-                wqt[j] *= inv_zq;
                 double Pb = P_prev[j] + Q;
-                double num = alp[j] * Pb;
-                Kt[j] = num / (num + R);
-                P_cur[j] = (1.0 - Kt[j]) * Pb;
-                double *mj = M + j * dh;
-                for (c = 0u; c < dh; ++c) mj[c] += Kt[j] * ((double)vt[c] - mj[c]);
+                if (alp[j] == 0.0) {
+                    Kt[j] = 0.0;
+                    P_cur[j] = Pb;
+                } else {
+                    double num = alp[j] * Pb;
+                    Kt[j] = num / (num + R);
+                    P_cur[j] = (1.0 - Kt[j]) * Pb;
+                    double *mj = M + j * dh;
+                    for (c = 0u; c < dh; ++c) mj[c] += Kt[j] * ((double)vt[c] - mj[c]);
+                }
             }
             if (((t + 1u) % BCIR_MPK_SCAN_CHUNK) == 0u) {
                 size_t ck = (t + 1u) / BCIR_MPK_SCAN_CHUNK;
@@ -4201,7 +4619,11 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     const double *mi = m_in + j * dh;
                     double *mo = m_out + j * dh;
                     double kj = Kt[j];
-                    for (c = 0u; c < dh; ++c) mo[c] = mi[c] + kj * ((double)vt[c] - mi[c]);
+                    if (kj == 0.0) {
+                        memcpy(mo, mi, dh * sizeof(double));
+                    } else {
+                        for (c = 0u; c < dh; ++c) mo[c] = mi[c] + kj * ((double)vt[c] - mi[c]);
+                    }
                 }
             }
             for (t = clen; t > 0u; --t) {
@@ -4227,7 +4649,8 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                 double dq_d[BCIR_MPK_SCAN_MAX_DH], dk_d[BCIR_MPK_SCAN_MAX_DH], dv_d[BCIR_MPK_SCAN_MAX_DH];
 
                 for (j = 0u; j < S; ++j) {
-                    alp_t[j] = exp(lalp_t[j]);
+                    double la = lalp_t[j];
+                    alp_t[j] = (la == 0.0) ? 1.0 : ((la > -42.0) ? exp(la) : 0.0);
                     Pb[j] = P_prev[j] + Q;
                 }
 #ifdef BCIR_ASM_X86_LINUX
@@ -4329,9 +4752,13 @@ static void mpk_scan_bwd_task(void *arg, size_t lo, size_t hi) {
                     for (i = 0u; i < S; ++i) {
                         double s = 0.0;
                         for (j = 0u; j < S; ++j) {
-                            double contrib = exp((lalp_prev[i] + log_A[i * S + j]) - lpi_t[j]) * delta[j];
-                            dlog_A[i * S + j] += contrib;
-                            s += contrib;
+                            double diff = (lalp_prev[i] + log_A[i * S + j]) - lpi_t[j];
+                            double w_ij = (diff == 0.0) ? 1.0 : ((diff > -42.0) ? exp(diff) : 0.0);
+                            if (w_ij != 0.0) {
+                                double contrib = w_ij * delta[j];
+                                dlog_A[i * S + j] += contrib;
+                                s += contrib;
+                            }
                         }
                         dlog_alpha[i] = s;
                     }
@@ -4644,11 +5071,61 @@ void bcir_asm_avx2_wedge_bwd_pool(
     }
 }
 
-/* ---- KERN_16: Br=6 x Bc=16 Inline-ASM 6x16 L1d-Tiled Flash Causal GQA ---- */
-#define BCIR_FLASH_MAX_DH     128u
-#define BCIR_FLASH_MAX_CB      8u   /* BCIR_FLASH_MAX_DH / 16 */
-#define BCIR_FLASH_BC         16u
-#define BCIR_FLASH_DCACHE_MAX 4096u
+/* ---- KERN_16: Br=6 x Bc=16 Tropical-Pruned Pre-Packed Inline-ASM Flash Causal GQA ---- */
+#define BCIR_FLASH_MAX_DH       128u
+#define BCIR_FLASH_MAX_CB        8u   /* BCIR_FLASH_MAX_DH / 16 */
+#define BCIR_FLASH_BC           16u
+#define BCIR_FLASH_KSLAB_FLOATS 32768u /* 128 KiB: fits T<=512 @ dh=64, T<=256 @ dh=128 */
+#define BCIR_FLASH_MAX_KBLKS    32u
+#define BCIR_FLASH_QSLAB_FLOATS  6144u /* 24 KiB each for Q/dO -> 16 tiles (96 rows) @ dh=64, L2-resident */
+#define BCIR_FLASH_MAX_QTILES      16u
+
+static uint64_t g_flash_fwd_blocks_total  = 0u;
+static uint64_t g_flash_fwd_blocks_pruned = 0u;
+static uint64_t g_flash_bwd_blocks_total  = 0u;
+static uint64_t g_flash_bwd_blocks_pruned = 0u;
+
+#ifdef BCIR_ASM_X86_LINUX
+static inline void flash_stat_add(uint64_t *dst, uint64_t delta) {
+    if (delta == 0u) return;
+#if defined(__GNUC__) || defined(__clang__)
+    (void)__atomic_fetch_add(dst, delta, __ATOMIC_RELAXED);
+#else
+    *dst += delta;
+#endif
+}
+#endif
+
+void bcir_asm_avx2_flash_gqa_prune_stats(
+    uint64_t *fwd_total_out, uint64_t *fwd_pruned_out,
+    uint64_t *bwd_total_out, uint64_t *bwd_pruned_out,
+    int reset) {
+    uint64_t ft, fp, bt, bp;
+#if defined(__GNUC__) || defined(__clang__)
+    if (reset) {
+        ft = __atomic_exchange_n(&g_flash_fwd_blocks_total,  0u, __ATOMIC_RELAXED);
+        fp = __atomic_exchange_n(&g_flash_fwd_blocks_pruned, 0u, __ATOMIC_RELAXED);
+        bt = __atomic_exchange_n(&g_flash_bwd_blocks_total,  0u, __ATOMIC_RELAXED);
+        bp = __atomic_exchange_n(&g_flash_bwd_blocks_pruned, 0u, __ATOMIC_RELAXED);
+    } else {
+        ft = __atomic_load_n(&g_flash_fwd_blocks_total,  __ATOMIC_RELAXED);
+        fp = __atomic_load_n(&g_flash_fwd_blocks_pruned, __ATOMIC_RELAXED);
+        bt = __atomic_load_n(&g_flash_bwd_blocks_total,  __ATOMIC_RELAXED);
+        bp = __atomic_load_n(&g_flash_bwd_blocks_pruned, __ATOMIC_RELAXED);
+    }
+#else
+    ft = g_flash_fwd_blocks_total;  fp = g_flash_fwd_blocks_pruned;
+    bt = g_flash_bwd_blocks_total;  bp = g_flash_bwd_blocks_pruned;
+    if (reset) {
+        g_flash_fwd_blocks_total = 0u;  g_flash_fwd_blocks_pruned = 0u;
+        g_flash_bwd_blocks_total = 0u;  g_flash_bwd_blocks_pruned = 0u;
+    }
+#endif
+    if (fwd_total_out  != NULL) *fwd_total_out  = ft;
+    if (fwd_pruned_out != NULL) *fwd_pruned_out = fp;
+    if (bwd_total_out  != NULL) *bwd_total_out  = bt;
+    if (bwd_pruned_out != NULL) *bwd_pruned_out = bp;
+}
 
 typedef struct flash_gqa_ctx {
     size_t B, T, H, HKV, dh;
@@ -4677,6 +5154,70 @@ static inline float flash_hmax256_ps(__m256 v) {
     lo = _mm_max_ps(lo, _mm_movehl_ps(lo, lo));
     lo = _mm_max_ss(lo, _mm_shuffle_ps(lo, lo, 1));
     return _mm_cvtss_f32(lo);
+}
+
+/* Channelwise [min, max] envelope over `nrows` strided vectors (optional scale). */
+__attribute__((target("avx2,fma")))
+static inline void flash_box_envelope_avx2(const float *base, size_t stride,
+                                           size_t nrows, size_t dh, float mul,
+                                           float *vmin_out, float *vmax_out) {
+    size_t r, d = 0u;
+    const __m256 vmul = _mm256_set1_ps(mul);
+    for (; d + 8u <= dh; d += 8u) {
+        __m256 v0 = _mm256_loadu_ps(base + d);
+        if (mul != 1.0f) v0 = _mm256_mul_ps(v0, vmul);
+        __m256 vlo = v0, vhi = v0;
+        for (r = 1u; r < nrows; ++r) {
+            __m256 vr = _mm256_loadu_ps(base + r * stride + d);
+            if (mul != 1.0f) vr = _mm256_mul_ps(vr, vmul);
+            vlo = _mm256_min_ps(vlo, vr);
+            vhi = _mm256_max_ps(vhi, vr);
+        }
+        _mm256_store_ps(vmin_out + d, vlo);
+        _mm256_store_ps(vmax_out + d, vhi);
+    }
+    for (; d < dh; ++d) {
+        float v0 = base[d] * mul;
+        float lo = v0, hi = v0;
+        for (r = 1u; r < nrows; ++r) {
+            float vr = base[r * stride + d] * mul;
+            if (vr < lo) lo = vr;
+            if (vr > hi) hi = vr;
+        }
+        vmin_out[d] = lo;
+        vmax_out[d] = hi;
+    }
+}
+
+/* Exact 4-corner Tropical (max,+) bilinear upper bound on max_{r,j} (Q_r . K_j):
+ * sum_d max(q_min[d]*k_min[d], q_min[d]*k_max[d], q_max[d]*k_min[d], q_max[d]*k_max[d]).
+ * Runs in ~16 cycles for dh=64 and certifies 0-bit exact pruning when U - m_min <= -86.6f. */
+__attribute__((target("avx2,fma")))
+static inline float flash_tropical_upper_avx2(const float *q_min, const float *q_max,
+                                              const float *k_min, const float *k_max,
+                                              size_t dh) {
+    __m256 acc = _mm256_setzero_ps();
+    size_t d = 0u;
+    for (; d + 8u <= dh; d += 8u) {
+        __m256 qlo = _mm256_load_ps(q_min + d);
+        __m256 qhi = _mm256_load_ps(q_max + d);
+        __m256 klo = _mm256_load_ps(k_min + d);
+        __m256 khi = _mm256_load_ps(k_max + d);
+        __m256 c0 = _mm256_max_ps(_mm256_mul_ps(qlo, klo), _mm256_mul_ps(qlo, khi));
+        __m256 c1 = _mm256_max_ps(_mm256_mul_ps(qhi, klo), _mm256_mul_ps(qhi, khi));
+        acc = _mm256_add_ps(acc, _mm256_max_ps(c0, c1));
+    }
+    float u = flash_hsum256_ps(acc);
+    for (; d < dh; ++d) {
+        float a = q_min[d] * k_min[d];
+        float b = q_min[d] * k_max[d];
+        float c = q_max[d] * k_min[d];
+        float e = q_max[d] * k_max[d];
+        float m0 = (a > b) ? a : b;
+        float m1 = (c > e) ? c : e;
+        u += (m0 > m1) ? m0 : m1;
+    }
+    return u;
 }
 
 __attribute__((target("avx2,fma")))
@@ -4708,129 +5249,202 @@ static inline void flash_exp2_16_avx2(const float *scores2, size_t len, float sh
     *sum_out = tot;
 }
 
+/* Per-KV-head forward: packs K ONCE across all `group` query heads and all T/6 tiles,
+ * sweeps j0 descending from the causal diagonal to establish tight running maxes first,
+ * and prunes interior 6x16 tiles whose 4-corner Tropical (max,+) bound certifies 0.0f! */
 __attribute__((noinline, target("avx2,fma")))
-static void flash_gqa_fwd_avx2_head(
-    size_t T, size_t dh, size_t q_row_stride, size_t kv_row_stride,
-    float scale, const float *qb, const float *kb, const float *vb,
-    float *ob, float *lseb) {
-    size_t n_cb = (dh + 15u) / 16u;
+static void flash_gqa_fwd_avx2_kvhead(
+    const flash_gqa_ctx *ctx, size_t b, size_t kvh) {
+    size_t T = ctx->T, H = ctx->H, HKV = ctx->HKV, dh = ctx->dh;
+    size_t group = H / HKV;
+    size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
     size_t kv_stride_bytes = kv_row_stride * sizeof(float);
-    float scale2 = scale * BCIR_LOG2E_F;
+    size_t n_cb = (dh + 15u) / 16u;
+    float scale2 = ctx->scale * BCIR_LOG2E_F;
+    const float *kb = ctx->k + b * T * kv_row_stride + kvh * dh;
+    const float *vb = ctx->v + b * T * kv_row_stride + kvh * dh;
+
+    size_t n_kblks = (T + BCIR_FLASH_BC - 1u) / BCIR_FLASH_BC;
+    size_t kblk_stride = dh * 16u;
+    size_t max_kblks = BCIR_FLASH_KSLAB_FLOATS / kblk_stride;
+    if (max_kblks > BCIR_FLASH_MAX_KBLKS) max_kblks = BCIR_FLASH_MAX_KBLKS;
+    int prepack_all_k = (n_kblks <= max_kblks);
+
+    _Alignas(64) float k_slab[BCIR_FLASH_KSLAB_FLOATS];
+    _Alignas(64) float k_min[BCIR_FLASH_MAX_KBLKS][BCIR_FLASH_MAX_DH];
+    _Alignas(64) float k_max[BCIR_FLASH_MAX_KBLKS][BCIR_FLASH_MAX_DH];
     _Alignas(64) float q_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
-    _Alignas(64) float k_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
+    _Alignas(64) float q_min[BCIR_FLASH_MAX_DH];
+    _Alignas(64) float q_max[BCIR_FLASH_MAX_DH];
+    _Alignas(64) float k_pack_tmp[BCIR_FLASH_MAX_DH * 16u + 16u];
     _Alignas(64) float v_pack[16u * 16u + 16u];
     _Alignas(64) float acc[BCIR_FLASH_MAX_CB][6u * 16u];
     _Alignas(64) float s_tile[6u * 16u];
     _Alignas(64) float p_tile[6u * 16u + 8u];
-    size_t i, j0, j, r, cb, c;
 
-    memset(p_tile, 0, sizeof(p_tile));
-    for (i = 0u; i < T; i += 6u) {
-        size_t mr = (T - i < 6u) ? (T - i) : 6u;
-        float m_cur[6], l_cur[6];
-        for (r = 0u; r < 6u; ++r) { m_cur[r] = -1e30f; l_cur[r] = 0.0f; }
-        for (cb = 0u; cb < n_cb; ++cb) memset(acc[cb], 0, 96u * sizeof(float));
-        if (mr < 6u) memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+    uint64_t loc_total = 0u, loc_pruned = 0u;
+    size_t kb_i, g, i, step, j, r, cb, c;
 
-        /* Pre-scale Q by scale*log2(e) ONCE during pack -> eliminates all per-tile vscale muls! */
-        asm_pack_a_block(0, qb, q_row_stride, i, mr, 0u, dh, 1, scale2, q_pack, 0u);
-
-        size_t j_end = i + mr;
-        for (j0 = 0u; j0 < j_end; j0 += BCIR_FLASH_BC) {
-            size_t len = (j_end - j0 < BCIR_FLASH_BC) ? (j_end - j0) : BCIR_FLASH_BC;
-            int full_interior = (j0 + BCIR_FLASH_BC <= i);
-
-            /* Pack K[j0..j0+len, 0..dh]^T via AVX2 8x8 transpose -> [dh][16] */
-            asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_pack);
-            /* 100% FMA-bound 6x16 inline-ASM (Q*scale*log2e) @ K^T -> s_tile[6][16] */
-            asm_micro_6x16_acc(q_pack, k_pack, dh, s_tile, 1);
-
-            for (r = 0u; r < mr; ++r) {
-                const float *sr = s_tile + r * 16u;
-                float *pr = p_tile + r * 16u;
-                if (!full_interior && j0 > i + r) {
-                    memset(pr, 0, 16u * sizeof(float));
-                    continue;
-                }
-                size_t len_r = full_interior
-                    ? 16u
-                    : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
-                float m_new, l_tile;
-                if (len_r == 16u) {
-                    __m256 s0 = _mm256_load_ps(sr);
-                    __m256 s1 = _mm256_load_ps(sr + 8u);
-                    float m_tile = flash_hmax256_ps(_mm256_max_ps(s0, s1));
-                    m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
-                    __m256 vm = _mm256_set1_ps(m_new);
-                    __m256 e0 = bcir_exp2_256_neg(_mm256_sub_ps(s0, vm));
-                    __m256 e1 = bcir_exp2_256_neg(_mm256_sub_ps(s1, vm));
-                    _mm256_store_ps(pr,      e0);
-                    _mm256_store_ps(pr + 8u, e1);
-                    l_tile = flash_hsum256_ps(_mm256_add_ps(e0, e1));
-                } else {
-                    float m_tile = -1e30f;
-                    for (j = 0u; j < len_r; ++j) {
-                        if (sr[j] > m_tile) m_tile = sr[j];
-                    }
-                    m_new = (m_tile > m_cur[r]) ? m_tile : m_cur[r];
-                    l_tile = 0.0f;
-                    flash_exp2_16_avx2(sr, len_r, m_new, pr, &l_tile);
-                }
-                if (j0 > 0u) {
-                    if (m_new > m_cur[r]) {
-                        float alpha = bcir_exp2f_neg(m_cur[r] - m_new);
-                        __m256 va = _mm256_set1_ps(alpha);
-                        for (cb = 0u; cb < n_cb; ++cb) {
-                            float *ar = acc[cb] + r * 16u;
-                            _mm256_store_ps(ar,      _mm256_mul_ps(_mm256_load_ps(ar),      va));
-                            _mm256_store_ps(ar + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), va));
-                        }
-                        l_cur[r] = l_cur[r] * alpha + l_tile;
-                    } else {
-                        l_cur[r] += l_tile;
-                    }
-                } else {
-                    l_cur[r] = l_tile;
-                }
-                m_cur[r] = m_new;
-            }
-
-            /* Direct zero-pack inline-ASM P @ V (no p_pack transpose, no v_pack copy for nc==16!) */
-            for (cb = 0u; cb < n_cb; ++cb) {
-                size_t c0 = cb * 16u;
-                size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-                if (nc == 16u) {
-                    asm_pv_6x16_strided(p_tile, vb + j0 * kv_row_stride + c0,
-                                        kv_stride_bytes, len, acc[cb], 0);
-                } else {
-                    asm_pack_b16(0, vb, kv_row_stride, c0, nc, j0, len, v_pack);
-                    asm_pv_6x16_strided(p_tile, v_pack, 16u * sizeof(float), len, acc[cb], 0);
-                }
-            }
-        }
-
-        for (r = 0u; r < mr; ++r) {
-            float inv_l = 1.0f / l_cur[r];
-            __m256 vinv = _mm256_set1_ps(inv_l);
-            float *oi = ob + (i + r) * q_row_stride;
-            for (cb = 0u; cb < n_cb; ++cb) {
-                size_t c0 = cb * 16u;
-                size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-                const float *ar = acc[cb] + r * 16u;
-                if (nc == 16u) {
-                    _mm256_storeu_ps(oi + c0,      _mm256_mul_ps(_mm256_load_ps(ar),      vinv));
-                    _mm256_storeu_ps(oi + c0 + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), vinv));
-                } else {
-                    for (c = 0u; c < nc; ++c) oi[c0 + c] = ar[c] * inv_l;
-                }
-            }
-            /* Convert base-2 running max back to natural logsumexp for API compatibility */
-            lseb[i + r] = m_cur[r] * BCIR_LN2_F + logf(l_cur[r]);
+    if (prepack_all_k) {
+        for (kb_i = 0u; kb_i < n_kblks; ++kb_i) {
+            size_t j0 = kb_i * BCIR_FLASH_BC;
+            size_t len = (T - j0 < BCIR_FLASH_BC) ? (T - j0) : BCIR_FLASH_BC;
+            asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_slab + kb_i * kblk_stride);
+            flash_box_envelope_avx2(kb + j0 * kv_row_stride, kv_row_stride, len, dh,
+                                    1.0f, k_min[kb_i], k_max[kb_i]);
         }
     }
+
+    memset(p_tile, 0, sizeof(p_tile));
+    for (g = 0u; g < group; ++g) {
+        size_t h = kvh * group + g;
+        const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+        float *ob = ctx->o_out + b * T * q_row_stride + h * dh;
+        float *lseb = ctx->lse_out + (b * H + h) * T;
+
+        for (i = 0u; i < T; i += 6u) {
+            size_t mr = (T - i < 6u) ? (T - i) : 6u;
+            float m_cur[6], l_cur[6];
+            int row_seen[6];
+            for (r = 0u; r < 6u; ++r) { m_cur[r] = -1e30f; l_cur[r] = 0.0f; row_seen[r] = 0; }
+            for (cb = 0u; cb < n_cb; ++cb) memset(acc[cb], 0, 96u * sizeof(float));
+            if (mr < 6u) memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+
+            /* Pre-scale Q by scale*log2(e) ONCE during pack + compute Tropical Q envelope */
+            asm_pack_a_block(0, qb, q_row_stride, i, mr, 0u, dh, 1, scale2, q_pack, 0u);
+            if (prepack_all_k && i >= BCIR_FLASH_BC) {
+                flash_box_envelope_avx2(qb + i * q_row_stride, q_row_stride, mr, dh,
+                                        scale2, q_min, q_max);
+            }
+
+            size_t j_end = i + mr;
+            size_t j_diag = (j_end - 1u) / BCIR_FLASH_BC;
+            /* Sweep j0 DESCENDING from diagonal down to 0 so sharp local/diagonal keys
+             * set tight m_cur[r] immediately, maximizing Tropical (max,+) interior pruning! */
+            for (step = j_diag + 1u; step > 0u; --step) {
+                size_t jb_idx = step - 1u;
+                size_t j0 = jb_idx * BCIR_FLASH_BC;
+                size_t len = (j_end - j0 < BCIR_FLASH_BC) ? (j_end - j0) : BCIR_FLASH_BC;
+                int full_interior = (j0 + BCIR_FLASH_BC <= i);
+                ++loc_total;
+
+                if (full_interior && prepack_all_k) {
+                    float m_min = m_cur[0];
+                    for (r = 1u; r < mr; ++r) {
+                        if (m_cur[r] < m_min) m_min = m_cur[r];
+                    }
+                    float u_blk = flash_tropical_upper_avx2(
+                        q_min, q_max, k_min[jb_idx], k_max[jb_idx], dh);
+                    if (u_blk - m_min <= -86.6f) {
+                        ++loc_pruned;
+                        continue;
+                    }
+                }
+
+                const float *kp;
+                if (prepack_all_k) {
+                    kp = k_slab + jb_idx * kblk_stride;
+                } else {
+                    asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_pack_tmp);
+                    kp = k_pack_tmp;
+                }
+                asm_micro_6x16_acc(q_pack, kp, dh, s_tile, 1);
+
+                int any_nz = 0;
+                for (r = 0u; r < mr; ++r) {
+                    const float *sr = s_tile + r * 16u;
+                    float *pr = p_tile + r * 16u;
+                    if (!full_interior && j0 > i + r) {
+                        memset(pr, 0, 16u * sizeof(float));
+                        continue;
+                    }
+                    size_t len_r = full_interior
+                        ? 16u
+                        : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
+                    float m_new, l_tile;
+                    if (len_r == 16u) {
+                        __m256 s0 = _mm256_load_ps(sr);
+                        __m256 s1 = _mm256_load_ps(sr + 8u);
+                        float m_tile = flash_hmax256_ps(_mm256_max_ps(s0, s1));
+                        m_new = (row_seen[r] && m_cur[r] > m_tile) ? m_cur[r] : m_tile;
+                        __m256 vm = _mm256_set1_ps(m_new);
+                        __m256 e0 = bcir_exp2_256_neg(_mm256_sub_ps(s0, vm));
+                        __m256 e1 = bcir_exp2_256_neg(_mm256_sub_ps(s1, vm));
+                        _mm256_store_ps(pr,      e0);
+                        _mm256_store_ps(pr + 8u, e1);
+                        l_tile = flash_hsum256_ps(_mm256_add_ps(e0, e1));
+                    } else {
+                        float m_tile = -1e30f;
+                        for (j = 0u; j < len_r; ++j) {
+                            if (sr[j] > m_tile) m_tile = sr[j];
+                        }
+                        m_new = (row_seen[r] && m_cur[r] > m_tile) ? m_cur[r] : m_tile;
+                        l_tile = 0.0f;
+                        flash_exp2_16_avx2(sr, len_r, m_new, pr, &l_tile);
+                    }
+                    if (row_seen[r]) {
+                        if (m_new > m_cur[r]) {
+                            float alpha = bcir_exp2f_neg(m_cur[r] - m_new);
+                            __m256 va = _mm256_set1_ps(alpha);
+                            for (cb = 0u; cb < n_cb; ++cb) {
+                                float *ar = acc[cb] + r * 16u;
+                                _mm256_store_ps(ar,      _mm256_mul_ps(_mm256_load_ps(ar),      va));
+                                _mm256_store_ps(ar + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), va));
+                            }
+                            l_cur[r] = l_cur[r] * alpha + l_tile;
+                        } else {
+                            l_cur[r] += l_tile;
+                        }
+                    } else {
+                        l_cur[r] = l_tile;
+                        row_seen[r] = 1;
+                    }
+                    m_cur[r] = m_new;
+                    if (l_tile > 0.0f) any_nz = 1;
+                }
+
+                if (!any_nz) continue;
+
+                for (cb = 0u; cb < n_cb; ++cb) {
+                    size_t c0 = cb * 16u;
+                    size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                    if (nc == 16u) {
+                        asm_pv_6x16_strided(p_tile, vb + j0 * kv_row_stride + c0,
+                                            kv_stride_bytes, len, acc[cb], 0);
+                    } else {
+                        asm_pack_b16(0, vb, kv_row_stride, c0, nc, j0, len, v_pack);
+                        asm_pv_6x16_strided(p_tile, v_pack, 16u * sizeof(float), len, acc[cb], 0);
+                    }
+                }
+            }
+
+            for (r = 0u; r < mr; ++r) {
+                float inv_l = 1.0f / l_cur[r];
+                __m256 vinv = _mm256_set1_ps(inv_l);
+                float *oi = ob + (i + r) * q_row_stride;
+                for (cb = 0u; cb < n_cb; ++cb) {
+                    size_t c0 = cb * 16u;
+                    size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                    const float *ar = acc[cb] + r * 16u;
+                    if (nc == 16u) {
+                        _mm256_storeu_ps(oi + c0,      _mm256_mul_ps(_mm256_load_ps(ar),      vinv));
+                        _mm256_storeu_ps(oi + c0 + 8u, _mm256_mul_ps(_mm256_load_ps(ar + 8u), vinv));
+                    } else {
+                        for (c = 0u; c < nc; ++c) oi[c0 + c] = ar[c] * inv_l;
+                    }
+                }
+                lseb[i + r] = m_cur[r] * BCIR_LN2_F + logf(l_cur[r]);
+            }
+        }
+    }
+    flash_stat_add(&g_flash_fwd_blocks_total,  loc_total);
+    flash_stat_add(&g_flash_fwd_blocks_pruned, loc_pruned);
     _mm256_zeroupper();
 }
 
+/* Slab-prepacked Q/dO Tropical-pruned backward: packs Q & dO ONCE per query head slab
+ * (cutting packing 16x-32x), prunes all 5 GEMMs + exp2 on 4-corner Tropical certificate,
+ * and evaluates P = exp2(S - lse2) BEFORE dO@V^T so all-zero P tiles skip 4/5 GEMMs! */
 __attribute__((noinline, target("avx2,fma")))
 static void flash_gqa_bwd_avx2_kvhead(
     const flash_gqa_ctx *ctx, size_t b, size_t kvh,
@@ -4841,15 +5455,26 @@ static void flash_gqa_bwd_avx2_kvhead(
     size_t q_stride_bytes = q_row_stride * sizeof(float);
     size_t n_cb = (dh + 15u) / 16u;
     float scale2 = ctx->scale * BCIR_LOG2E_F;
-    int use_dcache = (group > 0u && T <= BCIR_FLASH_DCACHE_MAX / group);
-    float D_cache[BCIR_FLASH_DCACHE_MAX] = {0.0f};
+    size_t q_tile_stride = dh * 6u;
+    size_t max_qtiles = BCIR_FLASH_QSLAB_FLOATS / q_tile_stride;
+    if (max_qtiles > BCIR_FLASH_MAX_QTILES) max_qtiles = BCIR_FLASH_MAX_QTILES;
+    if (max_qtiles >= 8u) max_qtiles &= ~(size_t)7u; /* slab_rows multiple of 48 & 16 */
+    if (max_qtiles == 0u) max_qtiles = 1u;
+    size_t slab_rows = max_qtiles * 6u;
+
+    _Alignas(64) float q_slab[BCIR_FLASH_QSLAB_FLOATS];
+    _Alignas(64) float do_slab[BCIR_FLASH_QSLAB_FLOATS];
+    _Alignas(64) float q_min_s[BCIR_FLASH_MAX_QTILES][BCIR_FLASH_MAX_DH];
+    _Alignas(64) float q_max_s[BCIR_FLASH_MAX_QTILES][BCIR_FLASH_MAX_DH];
+    float lse2_min_s[BCIR_FLASH_MAX_QTILES];
+    float D_s[BCIR_FLASH_MAX_QTILES][6u];
+    _Alignas(64) float k_min[BCIR_FLASH_MAX_DH];
+    _Alignas(64) float k_max[BCIR_FLASH_MAX_DH];
     _Alignas(64) float k_t_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
     _Alignas(64) float v_t_pack[BCIR_FLASH_MAX_DH * 16u + 16u];
     _Alignas(64) float k_n_pack[BCIR_FLASH_MAX_CB][16u * 16u];
     _Alignas(64) float dk_tiles[BCIR_FLASH_MAX_CB][3u][6u * 16u];
     _Alignas(64) float dv_tiles[BCIR_FLASH_MAX_CB][3u][6u * 16u];
-    _Alignas(64) float q_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
-    _Alignas(64) float do_pack[BCIR_FLASH_MAX_DH * 6u + 16u];
     _Alignas(64) float q_n_pack[6u * 16u];
     _Alignas(64) float do_n_pack[6u * 16u];
     _Alignas(64) float s_tile[6u * 16u];
@@ -4857,160 +5482,220 @@ static void flash_gqa_bwd_avx2_kvhead(
     _Alignas(64) float p_tile[6u * 16u + 8u];
     _Alignas(64) float ds_tile[6u * 16u + 8u];
     _Alignas(64) float dq_tmp[6u * 16u];
-    __m256 vscale = _mm256_set1_ps(ctx->scale);
-    size_t g, i, j0, j, r, cb, b6, c;
+    const __m256 vscale = _mm256_set1_ps(ctx->scale);
+    const __m256 vzero = _mm256_setzero_ps();
+    uint64_t loc_total = 0u, loc_pruned = 0u;
+    size_t g, i_slab, qt, i, j0, j, r, cb, b6, c;
 
     memset(p_tile, 0, sizeof(p_tile));
     memset(ds_tile, 0, sizeof(ds_tile));
 
     for (g = 0u; g < group; ++g) {
         size_t h = kvh * group + g;
+        const float *qb = ctx->q + b * T * q_row_stride + h * dh;
         const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
         const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
+        const float *lseb = ctx->lse_fwd + (b * H + h) * T;
         float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
-        for (i = 0u; i < T; ++i) {
-            memset(dqb + i * q_row_stride, 0, dh * sizeof(float));
-            if (use_dcache) {
-                D_cache[g * T + i] = kv_dot_f32_avx2(ob + i * q_row_stride, dob + i * q_row_stride, dh);
-            }
-        }
-    }
+        for (i = 0u; i < T; ++i) memset(dqb + i * q_row_stride, 0, dh * sizeof(float));
 
-    for (j0 = 0u; j0 < T; j0 += BCIR_FLASH_BC) {
-        size_t len = (T - j0 < BCIR_FLASH_BC) ? (T - j0) : BCIR_FLASH_BC;
-        size_t n_j6 = (len + 5u) / 6u;
+        for (i_slab = 0u; i_slab < T; i_slab += slab_rows) {
+            size_t slab_end = (T - i_slab < slab_rows) ? T : (i_slab + slab_rows);
+            size_t n_qt = (slab_end - i_slab + 5u) / 6u;
 
-        asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_t_pack);
-        asm_pack_b16(1, vb, kv_row_stride, j0, len, 0u, dh, v_t_pack);
-        for (cb = 0u; cb < n_cb; ++cb) {
-            size_t c0 = cb * 16u;
-            size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-            asm_pack_b16(0, kb, kv_row_stride, c0, nc, j0, len, k_n_pack[cb]);
-            for (b6 = 0u; b6 < n_j6; ++b6) {
-                memset(dk_tiles[cb][b6], 0, 96u * sizeof(float));
-                memset(dv_tiles[cb][b6], 0, 96u * sizeof(float));
-            }
-        }
-
-        for (g = 0u; g < group; ++g) {
-            size_t h = kvh * group + g;
-            const float *qb = ctx->q + b * T * q_row_stride + h * dh;
-            const float *ob = ctx->o_fwd + b * T * q_row_stride + h * dh;
-            const float *dob = ctx->do_in + b * T * q_row_stride + h * dh;
-            const float *lseb = ctx->lse_fwd + (b * H + h) * T;
-            float *dqb = ctx->dq_out + b * T * q_row_stride + h * dh;
-
-            for (i = j0; i < T; i += 6u) {
-                size_t mr = (T - i < 6u) ? (T - i) : 6u;
-                int full_interior = (j0 + len <= i);
-                if (mr < 6u) {
-                    memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
-                    memset(ds_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
-                }
-
-                /* Pre-scale Q by scale*log2(e) for direct base-2 exp2 in s_tile */
-                asm_pack_a_block(0, qb,  q_row_stride, i, mr, 0u, dh, 1, scale2, q_pack,  0u);
-                asm_pack_a_block(0, dob, q_row_stride, i, mr, 0u, dh, 0, 1.0f,   do_pack, 0u);
-
-                asm_micro_6x16_acc(q_pack,  k_t_pack, dh, s_tile,  1);
-                asm_micro_6x16_acc(do_pack, v_t_pack, dh, dp_tile, 1);
-
+            for (qt = 0u; qt < n_qt; ++qt) {
+                i = i_slab + qt * 6u;
+                size_t mr = (slab_end - i < 6u) ? (slab_end - i) : 6u;
+                asm_pack_a_block(0, qb,  q_row_stride, i, mr, 0u, dh, 1, scale2, q_slab  + qt * q_tile_stride, 0u);
+                asm_pack_a_block(0, dob, q_row_stride, i, mr, 0u, dh, 0, 1.0f,   do_slab + qt * q_tile_stride, 0u);
+                flash_box_envelope_avx2(qb + i * q_row_stride, q_row_stride, mr, dh,
+                                        scale2, q_min_s[qt], q_max_s[qt]);
+                float lmin = lseb[i] * BCIR_LOG2E_F;
                 for (r = 0u; r < mr; ++r) {
-                    const float *sr  = s_tile  + r * 16u;
-                    const float *dpr = dp_tile + r * 16u;
-                    float *pr  = p_tile  + r * 16u;
-                    float *dsr = ds_tile + r * 16u;
-                    float Dv = use_dcache
-                        ? D_cache[g * T + i + r]
-                        : kv_dot_f32_avx2(ob + (i + r) * q_row_stride, dob + (i + r) * q_row_stride, dh);
-                    float lse2_r = lseb[i + r] * BCIR_LOG2E_F;
-                    size_t len_r = full_interior
-                        ? len
-                        : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
-
-                    if (len_r == 16u) {
-                        __m256 vl2 = _mm256_set1_ps(lse2_r);
-                        __m256 p0 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr),      vl2));
-                        __m256 p1 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr + 8u), vl2));
-                        _mm256_store_ps(pr,      p0);
-                        _mm256_store_ps(pr + 8u, p1);
-                        __m256 vD = _mm256_set1_ps(Dv);
-                        __m256 d0 = _mm256_mul_ps(_mm256_mul_ps(p0, _mm256_sub_ps(_mm256_load_ps(dpr),      vD)), vscale);
-                        __m256 d1 = _mm256_mul_ps(_mm256_mul_ps(p1, _mm256_sub_ps(_mm256_load_ps(dpr + 8u), vD)), vscale);
-                        _mm256_store_ps(dsr,      d0);
-                        _mm256_store_ps(dsr + 8u, d1);
-                    } else {
-                        float dummy_sum = 0.0f;
-                        flash_exp2_16_avx2(sr, len_r, lse2_r, pr, &dummy_sum);
-                        for (j = 0u; j < len_r; ++j) {
-                            dsr[j] = pr[j] * (dpr[j] - Dv) * ctx->scale;
-                        }
-                        for (; j < 16u; ++j) { pr[j] = 0.0f; dsr[j] = 0.0f; }
-                    }
+                    float l2 = lseb[i + r] * BCIR_LOG2E_F;
+                    if (l2 < lmin) lmin = l2;
+                    D_s[qt][r] = kv_dot_f32_avx2(ob + (i + r) * q_row_stride,
+                                                 dob + (i + r) * q_row_stride, dh);
                 }
-
-                /* Zero-pack dQ, dV, dK: eliminates ds_pack, p_t_pack, ds_t_pack, do_n_pack, q_n_pack! */
-                for (cb = 0u; cb < n_cb; ++cb) {
-                    size_t c0 = cb * 16u;
-                    size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-
-                    asm_pv_6x16_strided(ds_tile, k_n_pack[cb], 16u * sizeof(float), len, dq_tmp, 1);
-                    for (r = 0u; r < mr; ++r) {
-                        float *dq_dst = dqb + (i + r) * q_row_stride + c0;
-                        const float *dqt = dq_tmp + r * 16u;
-                        if (nc == 16u) {
-                            _mm256_storeu_ps(dq_dst,      _mm256_add_ps(_mm256_loadu_ps(dq_dst),      _mm256_load_ps(dqt)));
-                            _mm256_storeu_ps(dq_dst + 8u, _mm256_add_ps(_mm256_loadu_ps(dq_dst + 8u), _mm256_load_ps(dqt + 8u)));
-                        } else {
-                            for (c = 0u; c < nc; ++c) dq_dst[c] += dqt[c];
-                        }
-                    }
-
-                    if (nc == 16u) {
-                        const float *do_p = dob + i * q_row_stride + c0;
-                        const float *q_p  = qb  + i * q_row_stride + c0;
-                        for (b6 = 0u; b6 < n_j6; ++b6) {
-                            size_t jb = b6 * 6u;
-                            asm_ptv_6x16_strided(p_tile + jb,  do_p, q_stride_bytes, mr, dv_tiles[cb][b6]);
-                            asm_ptv_6x16_strided(ds_tile + jb, q_p,  q_stride_bytes, mr, dk_tiles[cb][b6]);
-                        }
-                    } else {
-                        asm_pack_b16(0, dob, q_row_stride, c0, nc, i, mr, do_n_pack);
-                        asm_pack_b16(0, qb,  q_row_stride, c0, nc, i, mr, q_n_pack);
-                        for (b6 = 0u; b6 < n_j6; ++b6) {
-                            size_t jb = b6 * 6u;
-                            asm_ptv_6x16_strided(p_tile + jb,  do_n_pack, 16u * sizeof(float), mr, dv_tiles[cb][b6]);
-                            asm_ptv_6x16_strided(ds_tile + jb, q_n_pack,  16u * sizeof(float), mr, dk_tiles[cb][b6]);
-                        }
-                    }
-                }
+                lse2_min_s[qt] = lmin;
             }
-        }
 
-        for (cb = 0u; cb < n_cb; ++cb) {
-            size_t c0 = cb * 16u;
-            size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
-            for (j = 0u; j < len; ++j) {
-                size_t b6_idx = j / 6u;
-                size_t j_rem  = j % 6u;
-                const float *dks = dk_tiles[cb][b6_idx] + j_rem * 16u;
-                const float *dvs = dv_tiles[cb][b6_idx] + j_rem * 16u;
-                float *dk_dst = dkb + (j0 + j) * kv_row_stride + c0;
-                float *dv_dst = dvb + (j0 + j) * kv_row_stride + c0;
-                if (nc == 16u) {
-                    _mm256_storeu_ps(dk_dst,      _mm256_load_ps(dks));
-                    _mm256_storeu_ps(dk_dst + 8u, _mm256_load_ps(dks + 8u));
-                    _mm256_storeu_ps(dv_dst,      _mm256_load_ps(dvs));
-                    _mm256_storeu_ps(dv_dst + 8u, _mm256_load_ps(dvs + 8u));
-                } else {
-                    for (c = 0u; c < nc; ++c) {
-                        dk_dst[c] = dks[c];
-                        dv_dst[c] = dvs[c];
+            for (j0 = 0u; j0 < slab_end; j0 += BCIR_FLASH_BC) {
+                size_t len = (slab_end - j0 < BCIR_FLASH_BC) ? (slab_end - j0) : BCIR_FLASH_BC;
+                size_t n_j6 = (len + 5u) / 6u;
+                size_t qt_start = (j0 > i_slab) ? ((j0 - i_slab) / 6u) : 0u;
+                int k_packed = 0;
+                int v_packed = 0;
+
+                flash_box_envelope_avx2(kb + j0 * kv_row_stride, kv_row_stride, len, dh,
+                                        1.0f, k_min, k_max);
+
+                for (qt = qt_start; qt < n_qt; ++qt) {
+                    i = i_slab + qt * 6u;
+                    size_t mr = (slab_end - i < 6u) ? (slab_end - i) : 6u;
+                    if (j0 >= i + mr) continue;
+                    int full_interior = (j0 + len <= i);
+                    ++loc_total;
+
+                    /* Exact 4-corner Tropical (max,+) certificate skips ALL 5 GEMMs + exp2! */
+                    if (full_interior) {
+                        float u_blk = flash_tropical_upper_avx2(
+                            q_min_s[qt], q_max_s[qt], k_min, k_max, dh);
+                        if (u_blk - lse2_min_s[qt] <= -86.6f) {
+                            ++loc_pruned;
+                            continue;
+                        }
+                    }
+
+                    if (!k_packed) {
+                        asm_pack_b16(1, kb, kv_row_stride, j0, len, 0u, dh, k_t_pack);
+                        for (cb = 0u; cb < n_cb; ++cb) {
+                            size_t c0 = cb * 16u;
+                            size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                            asm_pack_b16(0, kb, kv_row_stride, c0, nc, j0, len, k_n_pack[cb]);
+                        }
+                        k_packed = 1;
+                    }
+
+                    /* Evaluate S = Q_scaled @ K^T and P = exp2(S - lse2) BEFORE dO @ V^T! */
+                    asm_micro_6x16_acc(q_slab + qt * q_tile_stride, k_t_pack, dh, s_tile, 1);
+
+                    int p_any_nz = 0;
+                    if (mr < 6u) {
+                        memset(p_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+                        memset(ds_tile + mr * 16u, 0, (6u - mr) * 16u * sizeof(float));
+                    }
+                    for (r = 0u; r < mr; ++r) {
+                        const float *sr = s_tile + r * 16u;
+                        float *pr = p_tile + r * 16u;
+                        if (!full_interior && j0 > i + r) {
+                            memset(pr, 0, 16u * sizeof(float));
+                            continue;
+                        }
+                        float lse2_r = lseb[i + r] * BCIR_LOG2E_F;
+                        size_t len_r = full_interior
+                            ? len
+                            : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
+                        if (len_r == 16u) {
+                            __m256 vl2 = _mm256_set1_ps(lse2_r);
+                            __m256 p0 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr),      vl2));
+                            __m256 p1 = bcir_exp2_256_neg(_mm256_sub_ps(_mm256_load_ps(sr + 8u), vl2));
+                            _mm256_store_ps(pr,      p0);
+                            _mm256_store_ps(pr + 8u, p1);
+                            if (_mm256_movemask_ps(_mm256_cmp_ps(_mm256_or_ps(p0, p1), vzero, _CMP_NEQ_OQ)) != 0) {
+                                p_any_nz = 1;
+                            }
+                        } else {
+                            float psum = 0.0f;
+                            flash_exp2_16_avx2(sr, len_r, lse2_r, pr, &psum);
+                            if (psum > 0.0f) p_any_nz = 1;
+                        }
+                    }
+                    if (!p_any_nz) continue;
+
+                    if (!v_packed) {
+                        asm_pack_b16(1, vb, kv_row_stride, j0, len, 0u, dh, v_t_pack);
+                        for (cb = 0u; cb < n_cb; ++cb) {
+                            for (b6 = 0u; b6 < n_j6; ++b6) {
+                                memset(dk_tiles[cb][b6], 0, 96u * sizeof(float));
+                                memset(dv_tiles[cb][b6], 0, 96u * sizeof(float));
+                            }
+                        }
+                        v_packed = 1;
+                    }
+
+                    asm_micro_6x16_acc(do_slab + qt * q_tile_stride, v_t_pack, dh, dp_tile, 1);
+
+                    for (r = 0u; r < mr; ++r) {
+                        const float *pr  = p_tile  + r * 16u;
+                        const float *dpr = dp_tile + r * 16u;
+                        float *dsr = ds_tile + r * 16u;
+                        if (!full_interior && j0 > i + r) {
+                            memset(dsr, 0, 16u * sizeof(float));
+                            continue;
+                        }
+                        float Dv = D_s[qt][r];
+                        size_t len_r = full_interior
+                            ? len
+                            : ((i + r + 1u - j0 < len) ? (i + r + 1u - j0) : len);
+                        if (len_r == 16u) {
+                            __m256 vD = _mm256_set1_ps(Dv);
+                            __m256 d0 = _mm256_mul_ps(_mm256_mul_ps(_mm256_load_ps(pr),      _mm256_sub_ps(_mm256_load_ps(dpr),      vD)), vscale);
+                            __m256 d1 = _mm256_mul_ps(_mm256_mul_ps(_mm256_load_ps(pr + 8u), _mm256_sub_ps(_mm256_load_ps(dpr + 8u), vD)), vscale);
+                            _mm256_store_ps(dsr,      d0);
+                            _mm256_store_ps(dsr + 8u, d1);
+                        } else {
+                            for (j = 0u; j < len_r; ++j) dsr[j] = pr[j] * (dpr[j] - Dv) * ctx->scale;
+                            for (; j < 16u; ++j) dsr[j] = 0.0f;
+                        }
+                    }
+
+                    for (cb = 0u; cb < n_cb; ++cb) {
+                        size_t c0 = cb * 16u;
+                        size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+
+                        asm_pv_6x16_strided(ds_tile, k_n_pack[cb], 16u * sizeof(float), len, dq_tmp, 1);
+                        for (r = 0u; r < mr; ++r) {
+                            float *dq_dst = dqb + (i + r) * q_row_stride + c0;
+                            const float *dqt = dq_tmp + r * 16u;
+                            if (nc == 16u) {
+                                _mm256_storeu_ps(dq_dst,      _mm256_add_ps(_mm256_loadu_ps(dq_dst),      _mm256_load_ps(dqt)));
+                                _mm256_storeu_ps(dq_dst + 8u, _mm256_add_ps(_mm256_loadu_ps(dq_dst + 8u), _mm256_load_ps(dqt + 8u)));
+                            } else {
+                                for (c = 0u; c < nc; ++c) dq_dst[c] += dqt[c];
+                            }
+                        }
+
+                        if (nc == 16u) {
+                            const float *do_p = dob + i * q_row_stride + c0;
+                            const float *q_p  = qb  + i * q_row_stride + c0;
+                            for (b6 = 0u; b6 < n_j6; ++b6) {
+                                size_t jb = b6 * 6u;
+                                asm_ptv_6x16_strided(p_tile + jb,  do_p, q_stride_bytes, mr, dv_tiles[cb][b6]);
+                                asm_ptv_6x16_strided(ds_tile + jb, q_p,  q_stride_bytes, mr, dk_tiles[cb][b6]);
+                            }
+                        } else {
+                            asm_pack_b16(0, dob, q_row_stride, c0, nc, i, mr, do_n_pack);
+                            asm_pack_b16(0, qb,  q_row_stride, c0, nc, i, mr, q_n_pack);
+                            for (b6 = 0u; b6 < n_j6; ++b6) {
+                                size_t jb = b6 * 6u;
+                                asm_ptv_6x16_strided(p_tile + jb,  do_n_pack, 16u * sizeof(float), mr, dv_tiles[cb][b6]);
+                                asm_ptv_6x16_strided(ds_tile + jb, q_n_pack,  16u * sizeof(float), mr, dk_tiles[cb][b6]);
+                            }
+                        }
+                    }
+                }
+
+                if (v_packed) {
+                    for (cb = 0u; cb < n_cb; ++cb) {
+                        size_t c0 = cb * 16u;
+                        size_t nc = (dh - c0 < 16u) ? (dh - c0) : 16u;
+                        for (j = 0u; j < len; ++j) {
+                            size_t b6_idx = j / 6u;
+                            size_t j_rem  = j % 6u;
+                            const float *dks = dk_tiles[cb][b6_idx] + j_rem * 16u;
+                            const float *dvs = dv_tiles[cb][b6_idx] + j_rem * 16u;
+                            float *dk_dst = dkb + (j0 + j) * kv_row_stride + c0;
+                            float *dv_dst = dvb + (j0 + j) * kv_row_stride + c0;
+                            if (nc == 16u) {
+                                _mm256_storeu_ps(dk_dst,      _mm256_add_ps(_mm256_loadu_ps(dk_dst),      _mm256_load_ps(dks)));
+                                _mm256_storeu_ps(dk_dst + 8u, _mm256_add_ps(_mm256_loadu_ps(dk_dst + 8u), _mm256_load_ps(dks + 8u)));
+                                _mm256_storeu_ps(dv_dst,      _mm256_add_ps(_mm256_loadu_ps(dv_dst),      _mm256_load_ps(dvs)));
+                                _mm256_storeu_ps(dv_dst + 8u, _mm256_add_ps(_mm256_loadu_ps(dv_dst + 8u), _mm256_load_ps(dvs + 8u)));
+                            } else {
+                                for (c = 0u; c < nc; ++c) {
+                                    dk_dst[c] += dks[c];
+                                    dv_dst[c] += dvs[c];
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+    flash_stat_add(&g_flash_bwd_blocks_total,  loc_total);
+    flash_stat_add(&g_flash_bwd_blocks_pruned, loc_pruned);
     _mm256_zeroupper();
 }
 #endif
@@ -5022,61 +5707,63 @@ static void flash_gqa_fwd_worker(void *arg, size_t lo, size_t hi) {
     size_t q_row_stride = H * dh, kv_row_stride = HKV * dh;
     size_t task;
     for (task = lo; task < hi; ++task) {
-        size_t b = task / H, h = task % H, kvh = h / group;
-        const float *qb = ctx->q + b * T * q_row_stride + h * dh;
-        const float *kb = ctx->k + b * T * kv_row_stride + kvh * dh;
-        const float *vb = ctx->v + b * T * kv_row_stride + kvh * dh;
-        float *ob = ctx->o_out + b * T * q_row_stride + h * dh;
-        float *lseb = ctx->lse_out + (b * H + h) * T;
-        size_t i = 0u, j0, j, c;
+        size_t b = task / HKV, kvh = task % HKV;
 #ifdef BCIR_ASM_X86_LINUX
         if (ctx->use_avx2) {
-            flash_gqa_fwd_avx2_head(T, dh, q_row_stride, kv_row_stride,
-                                    ctx->scale, qb, kb, vb, ob, lseb);
+            flash_gqa_fwd_avx2_kvhead(ctx, b, kvh);
             continue;
         }
 #endif
-        for (i = 0u; i < T; ++i) {
-            const float *qi = qb + i * q_row_stride;
-            float acc[BCIR_FLASH_MAX_DH];
-            for (c = 0u; c < dh; ++c) acc[c] = 0.0f;
-            float m_cur = -1e30f;
-            float l_cur = 0.0f;
-            for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
-                size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
-                float s_tile[BCIR_FLASH_BC];
-                float p_tile[BCIR_FLASH_BC];
-                float m_tile = -1e30f;
-                for (j = 0u; j < len; ++j) {
-                    const float *kj = kb + (j0 + j) * kv_row_stride;
-                    float dot = 0.0f;
-                    for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
-                    float sc = dot * ctx->scale;
-                    s_tile[j] = sc;
-                    if (sc > m_tile) m_tile = sc;
+        const float *kb = ctx->k + b * T * kv_row_stride + kvh * dh;
+        const float *vb = ctx->v + b * T * kv_row_stride + kvh * dh;
+        size_t g, i, j0, j, c;
+        for (g = 0u; g < group; ++g) {
+            size_t h = kvh * group + g;
+            const float *qb = ctx->q + b * T * q_row_stride + h * dh;
+            float *ob = ctx->o_out + b * T * q_row_stride + h * dh;
+            float *lseb = ctx->lse_out + (b * H + h) * T;
+            for (i = 0u; i < T; ++i) {
+                const float *qi = qb + i * q_row_stride;
+                float acc[BCIR_FLASH_MAX_DH];
+                for (c = 0u; c < dh; ++c) acc[c] = 0.0f;
+                float m_cur = -1e30f;
+                float l_cur = 0.0f;
+                for (j0 = 0u; j0 <= i; j0 += BCIR_FLASH_BC) {
+                    size_t len = (i + 1u - j0 < BCIR_FLASH_BC) ? (i + 1u - j0) : BCIR_FLASH_BC;
+                    float s_tile[BCIR_FLASH_BC];
+                    float p_tile[BCIR_FLASH_BC];
+                    float m_tile = -1e30f;
+                    for (j = 0u; j < len; ++j) {
+                        const float *kj = kb + (j0 + j) * kv_row_stride;
+                        float dot = 0.0f;
+                        for (c = 0u; c < dh; ++c) dot += qi[c] * kj[c];
+                        float sc = dot * ctx->scale;
+                        s_tile[j] = sc;
+                        if (sc > m_tile) m_tile = sc;
+                    }
+                    float m_new = (m_tile > m_cur) ? m_tile : m_cur;
+                    float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur - m_new);
+                    float l_tile = 0.0f;
+                    for (j = 0u; j < len; ++j) {
+                        p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
+                        l_tile += p_tile[j];
+                    }
+                    if (j0 > 0u) {
+                        for (c = 0u; c < dh; ++c) acc[c] *= alpha;
+                    }
+                    for (j = 0u; j < len; ++j) {
+                        const float *vj = vb + (j0 + j) * kv_row_stride;
+                        float pj = p_tile[j];
+                        for (c = 0u; c < dh; ++c) acc[c] += pj * vj[c];
+                    }
+                    l_cur = l_cur * alpha + l_tile;
+                    m_cur = m_new;
                 }
-                float m_new = (m_tile > m_cur) ? m_tile : m_cur;
-                float alpha = (j0 == 0u) ? 0.0f : bcir_expf_neg(m_cur - m_new);
-                float l_tile = 0.0f;
-                for (j = 0u; j < len; ++j) {
-                    p_tile[j] = bcir_expf_neg(s_tile[j] - m_new);
-                    l_tile += p_tile[j];
-                }
-                if (j0 > 0u) {
-                    for (c = 0u; c < dh; ++c) acc[c] *= alpha;
-                }
-                for (j = 0u; j < len; ++j) {
-                    const float *vj = vb + (j0 + j) * kv_row_stride;
-                    float pj = p_tile[j];
-                    for (c = 0u; c < dh; ++c) acc[c] += pj * vj[c];
-                }
-                l_cur = l_cur * alpha + l_tile;
-                m_cur = m_new;
+                float inv_l = 1.0f / l_cur;
+                float *oi = ob + i * q_row_stride;
+                for (c = 0u; c < dh; ++c) oi[c] = acc[c] * inv_l;
+                lseb[i] = m_cur + logf(l_cur);
             }
-            float inv_l = 1.0f / l_cur;
-            float *oi = ob + i * q_row_stride;
-            for (c = 0u; c < dh; ++c) oi[c] = acc[c] * inv_l;
-            lseb[i] = m_cur + logf(l_cur);
         }
     }
 }
@@ -5102,7 +5789,7 @@ void bcir_asm_avx2_flash_gqa_fwd_pool(
 #ifdef BCIR_ASM_X86_LINUX
     ctx.use_avx2 = ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0);
 #endif
-    size_t tasks = B * H;
+    size_t tasks = B * HKV;
     if (pool != NULL && tasks > 1u) {
         bcir_tensor_pool_run(pool, flash_gqa_fwd_one, &ctx, tasks);
     } else {
@@ -5214,7 +5901,7 @@ void bcir_asm_avx2_flash_gqa_bwd_pool(
     }
 }
 
-/* ---- KERN_17: Exact Widening-Integer AVX2 Pre-Masked Q15 Top-K ---- */
+/* ---- KERN_17: Exact Widening-Integer AVX2 Pre-Masked Q15 Top-K (Early-Exit) ---- */
 #define BCIR_Q15_MAX_PATTERNS  65536u
 #define BCIR_Q15_MAX_DIMENSION 4096u
 #define BCIR_Q15_MAX_TOP_K     1024u
@@ -5226,35 +5913,52 @@ static inline int q15_match_less(const bcir_asm_q15_match *a, const bcir_asm_q15
     return a->index < b->index;
 }
 
-static inline uint64_t q15_dist_portable(const int16_t *query, const int16_t *pat, size_t dim) {
+static inline uint64_t q15_dist_bounded_portable(const int16_t *query, const int16_t *pat,
+                                                 size_t dim, uint64_t bound) {
     uint64_t dist = 0u;
     size_t c;
     for (c = 0u; c < dim; ++c) {
         int32_t diff = (int32_t)query[c] - (int32_t)pat[c];
         uint64_t mag = diff < 0 ? (uint64_t)(-(int64_t)diff) : (uint64_t)diff;
         dist += mag * mag;
+        if (dist >= bound) return dist;
     }
     return dist;
 }
 
 #ifdef BCIR_ASM_X86_LINUX
+/* 0-bit exact monotonic partial-sum early-exit: since squared terms are >= 0 and
+ * pattern indices strictly increase, any partial sum >= bound (current k-th worst)
+ * cannot beat matches[top_k - 1] even on a tie -> early abort every 64 elements! */
 __attribute__((target("avx2")))
-static uint64_t q15_dist_avx2(const int16_t *query, const int16_t *pat, size_t dim) {
+static uint64_t q15_dist_bounded_avx2(const int16_t *query, const int16_t *pat,
+                                      size_t dim, uint64_t bound) {
     __m256i acc0 = _mm256_setzero_si256();
     __m256i acc1 = _mm256_setzero_si256();
     size_t c = 0u;
-    for (; c + 8u <= dim; c += 8u) {
-        __m256i vq = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(query + c)));
-        __m256i vp = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(pat + c)));
-        __m256i ad = _mm256_abs_epi32(_mm256_sub_epi32(vq, vp));
-        __m256i ad_hi = _mm256_srli_epi64(ad, 32);
-        acc0 = _mm256_add_epi64(acc0, _mm256_mul_epu32(ad, ad));
-        acc1 = _mm256_add_epi64(acc1, _mm256_mul_epu32(ad_hi, ad_hi));
+    while (c + 8u <= dim) {
+        size_t chunk_end = c + 64u;
+        if (chunk_end > dim) chunk_end = dim & ~(size_t)7u;
+        for (; c < chunk_end; c += 8u) {
+            __m256i vq = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(query + c)));
+            __m256i vp = _mm256_cvtepi16_epi32(_mm_loadu_si128((const __m128i *)(const void *)(pat + c)));
+            __m256i ad = _mm256_abs_epi32(_mm256_sub_epi32(vq, vp));
+            __m256i ad_hi = _mm256_srli_epi64(ad, 32);
+            acc0 = _mm256_add_epi64(acc0, _mm256_mul_epu32(ad, ad));
+            acc1 = _mm256_add_epi64(acc1, _mm256_mul_epu32(ad_hi, ad_hi));
+        }
+        if (bound != UINT64_MAX && c < dim) {
+            __m256i tot = _mm256_add_epi64(acc0, acc1);
+            uint64_t lanes[4];
+            _mm256_storeu_si256((__m256i *)(void *)lanes, tot);
+            uint64_t partial = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+            if (partial >= bound) return partial;
+        }
     }
     __m256i tot = _mm256_add_epi64(acc0, acc1);
     uint64_t lanes[4];
     _mm256_storeu_si256((__m256i *)(void *)lanes, tot);
-    uint64_t dist = lanes[0] + lanes[1] + lanes[2] + lanes[3];
+    uint64_t dist = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
     for (; c < dim; ++c) {
         int32_t diff = (int32_t)query[c] - (int32_t)pat[c];
         uint64_t mag = diff < 0 ? (uint64_t)(-(int64_t)diff) : (uint64_t)diff;
@@ -5296,13 +6000,14 @@ int bcir_asm_avx2_q15_topk(
         size_t pos;
         if (eligible != NULL && eligible[p] == 0u) continue;
         const int16_t *pat = patterns + p * dimension;
+        uint64_t bound = (count == top_k) ? matches[count - 1u].squared_distance : UINT64_MAX;
 #ifdef BCIR_ASM_X86_LINUX
-        uint64_t dist = use_avx2 ? q15_dist_avx2(query, pat, dimension)
-                                 : q15_dist_portable(query, pat, dimension);
+        uint64_t dist = use_avx2 ? q15_dist_bounded_avx2(query, pat, dimension, bound)
+                                 : q15_dist_bounded_portable(query, pat, dimension, bound);
 #else
-        uint64_t dist = q15_dist_portable(query, pat, dimension);
+        uint64_t dist = q15_dist_bounded_portable(query, pat, dimension, bound);
 #endif
-        if (count == top_k && dist > matches[count - 1u].squared_distance) {
+        if (count == top_k && dist >= bound) {
             continue;
         }
         cand.index = (uint32_t)p;
@@ -5412,43 +6117,78 @@ static float q8_dot_portable(const int8_t *wq, const float *wsc,
     return (float)acc;
 }
 
+static void q8_fill_abs(size_t nb, const int8_t *xq, uint8_t *x_abs) {
+    size_t n_bytes = nb * BCIR_ASM_Q8_BLK;
+    size_t i = 0u;
+    for (; i < n_bytes; ++i) {
+        int v = (int)xq[i];
+        x_abs[i] = (uint8_t)(v < 0 ? -v : v);
+    }
+}
+
 #ifdef BCIR_ASM_X86_LINUX
-/* 4-row-unrolled AVX2 Q8_0 block-32 GEMV using abs(x) + sign(w,x) + vpmaddubsw + vpmaddwd.
- * Weights and activations lie in [-127, 127], so adjacent pair sums <= 2*127^2 = 32258 < 32767
- * (zero signed int16 saturation, exact integer dot products!). */
+/* 4-row-unrolled 2x-block-unrolled AVX2 Q8_0 GEMV using pre-computed abs(x_q).
+ * Weights & activations lie in [-127, 127] -> adjacent pair sums <= 32258 < 32767
+ * (zero signed int16 saturation, exact integer dot products with zero vpabsb in loop!). */
 __attribute__((noinline, target("avx2,fma")))
 static void asm_q8_gemv_4rows(const int8_t *w0, const float *s0,
                               const int8_t *w1, const float *s1,
                               const int8_t *w2, const float *s2,
                               const int8_t *w3, const float *s3,
-                              const int8_t *xq, const float *xsc,
-                              size_t nb, float out4[4]) {
+                              const int8_t *xq, const uint8_t *xabs,
+                              const float *xsc, size_t nb, float out4[4]) {
     const __m256i ones16 = _mm256_set1_epi16(1);
     __m256 a0 = _mm256_setzero_ps();
     __m256 a1 = _mm256_setzero_ps();
     __m256 a2 = _mm256_setzero_ps();
     __m256 a3 = _mm256_setzero_ps();
-    size_t b;
-    for (b = 0u; b < nb; ++b) {
+    size_t b = 0u;
+    for (; b + 2u <= nb; b += 2u) {
+        size_t off0 = b * BCIR_ASM_Q8_BLK;
+        size_t off1 = off0 + BCIR_ASM_Q8_BLK;
+        if (b + 4u < nb) {
+            size_t pf = (b + 4u) * BCIR_ASM_Q8_BLK;
+            _mm_prefetch((const char *)(const void *)(w0 + pf), _MM_HINT_T0);
+            _mm_prefetch((const char *)(const void *)(w1 + pf), _MM_HINT_T0);
+            _mm_prefetch((const char *)(const void *)(w2 + pf), _MM_HINT_T0);
+            _mm_prefetch((const char *)(const void *)(w3 + pf), _MM_HINT_T0);
+        }
+        __m256i vx0 = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off0));
+        __m256i ax0 = _mm256_loadu_si256((const __m256i *)(const void *)(xabs + off0));
+        float xs0 = xsc[b];
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax0, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w0 + off0)), vx0)), ones16);
+        __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax0, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w1 + off0)), vx0)), ones16);
+        __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax0, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w2 + off0)), vx0)), ones16);
+        __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax0, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w3 + off0)), vx0)), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b] * xs0), _mm256_cvtepi32_ps(p0), a0);
+        a1 = _mm256_fmadd_ps(_mm256_set1_ps(s1[b] * xs0), _mm256_cvtepi32_ps(p1), a1);
+        a2 = _mm256_fmadd_ps(_mm256_set1_ps(s2[b] * xs0), _mm256_cvtepi32_ps(p2), a2);
+        a3 = _mm256_fmadd_ps(_mm256_set1_ps(s3[b] * xs0), _mm256_cvtepi32_ps(p3), a3);
+
+        __m256i vx1 = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off1));
+        __m256i ax1 = _mm256_loadu_si256((const __m256i *)(const void *)(xabs + off1));
+        float xs1 = xsc[b + 1u];
+        __m256i q0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax1, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w0 + off1)), vx1)), ones16);
+        __m256i q1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax1, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w1 + off1)), vx1)), ones16);
+        __m256i q2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax1, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w2 + off1)), vx1)), ones16);
+        __m256i q3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax1, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w3 + off1)), vx1)), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b + 1u] * xs1), _mm256_cvtepi32_ps(q0), a0);
+        a1 = _mm256_fmadd_ps(_mm256_set1_ps(s1[b + 1u] * xs1), _mm256_cvtepi32_ps(q1), a1);
+        a2 = _mm256_fmadd_ps(_mm256_set1_ps(s2[b + 1u] * xs1), _mm256_cvtepi32_ps(q2), a2);
+        a3 = _mm256_fmadd_ps(_mm256_set1_ps(s3[b + 1u] * xs1), _mm256_cvtepi32_ps(q3), a3);
+    }
+    for (; b < nb; ++b) {
         size_t off = b * BCIR_ASM_Q8_BLK;
         __m256i vx = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off));
-        __m256i ax = _mm256_abs_epi8(vx);
+        __m256i ax = _mm256_loadu_si256((const __m256i *)(const void *)(xabs + off));
         float xs = xsc[b];
-
-        __m256i vw0 = _mm256_loadu_si256((const __m256i *)(const void *)(w0 + off));
-        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw0, vx)), ones16);
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w0 + off)), vx)), ones16);
+        __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w1 + off)), vx)), ones16);
+        __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w2 + off)), vx)), ones16);
+        __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(_mm256_loadu_si256((const __m256i *)(const void *)(w3 + off)), vx)), ones16);
         a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b] * xs), _mm256_cvtepi32_ps(p0), a0);
-
-        __m256i vw1 = _mm256_loadu_si256((const __m256i *)(const void *)(w1 + off));
-        __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw1, vx)), ones16);
         a1 = _mm256_fmadd_ps(_mm256_set1_ps(s1[b] * xs), _mm256_cvtepi32_ps(p1), a1);
-
-        __m256i vw2 = _mm256_loadu_si256((const __m256i *)(const void *)(w2 + off));
-        __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw2, vx)), ones16);
         a2 = _mm256_fmadd_ps(_mm256_set1_ps(s2[b] * xs), _mm256_cvtepi32_ps(p2), a2);
-
-        __m256i vw3 = _mm256_loadu_si256((const __m256i *)(const void *)(w3 + off));
-        __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw3, vx)), ones16);
         a3 = _mm256_fmadd_ps(_mm256_set1_ps(s3[b] * xs), _mm256_cvtepi32_ps(p3), a3);
     }
     out4[0] = kv_hsum256_ps(a0);
@@ -5459,14 +6199,15 @@ static void asm_q8_gemv_4rows(const int8_t *w0, const float *s0,
 
 __attribute__((target("avx2,fma")))
 static float asm_q8_gemv_1row(const int8_t *w0, const float *s0,
-                              const int8_t *xq, const float *xsc, size_t nb) {
+                              const int8_t *xq, const uint8_t *xabs,
+                              const float *xsc, size_t nb) {
     const __m256i ones16 = _mm256_set1_epi16(1);
     __m256 a0 = _mm256_setzero_ps();
     size_t b;
     for (b = 0u; b < nb; ++b) {
         size_t off = b * BCIR_ASM_Q8_BLK;
         __m256i vx = _mm256_loadu_si256((const __m256i *)(const void *)(xq + off));
-        __m256i ax = _mm256_abs_epi8(vx);
+        __m256i ax = _mm256_loadu_si256((const __m256i *)(const void *)(xabs + off));
         __m256i vw = _mm256_loadu_si256((const __m256i *)(const void *)(w0 + off));
         __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ax, _mm256_sign_epi8(vw, vx)), ones16);
         a0 = _mm256_fmadd_ps(_mm256_set1_ps(s0[b] * xsc[b]), _mm256_cvtepi32_ps(p0), a0);
@@ -5485,6 +6226,7 @@ typedef struct v3_q8_gemv_job {
     const int8_t *w_q8;
     const float *w_sc;
     const int8_t *x_q8_pre; /* non-NULL when nb <= BCIR_Q8_STACK_BLKS */
+    const uint8_t *x_abs_pre;
     const float *x_sc_pre;
     const float *x_fp32;
     float *y;
@@ -5492,7 +6234,8 @@ typedef struct v3_q8_gemv_job {
 
 static void v3_q8_gemv_eval_chunk(const v3_q8_gemv_job *j, size_t r0, size_t r1,
                                   size_t b_off, size_t nb_chunk,
-                                  const int8_t *xq, const float *xsc, int first_chunk) {
+                                  const int8_t *xq, const uint8_t *xabs,
+                                  const float *xsc, int first_chunk) {
     size_t row_q8 = j->nb * BCIR_ASM_Q8_BLK;
     size_t r = r0;
 #ifdef BCIR_ASM_X86_LINUX
@@ -5504,7 +6247,7 @@ static void v3_q8_gemv_eval_chunk(const v3_q8_gemv_job *j, size_t r0, size_t r1,
                 j->w_q8 + (r + 1u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 1u) * j->nb + b_off,
                 j->w_q8 + (r + 2u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 2u) * j->nb + b_off,
                 j->w_q8 + (r + 3u) * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + (r + 3u) * j->nb + b_off,
-                xq, xsc, nb_chunk, out4);
+                xq, xabs, xsc, nb_chunk, out4);
             if (first_chunk && !j->add_y) {
                 j->y[r + 0u] = out4[0]; j->y[r + 1u] = out4[1];
                 j->y[r + 2u] = out4[2]; j->y[r + 3u] = out4[3];
@@ -5516,11 +6259,13 @@ static void v3_q8_gemv_eval_chunk(const v3_q8_gemv_job *j, size_t r0, size_t r1,
         for (; r < r1; ++r) {
             float v = asm_q8_gemv_1row(
                 j->w_q8 + r * row_q8 + b_off * BCIR_ASM_Q8_BLK, j->w_sc + r * j->nb + b_off,
-                xq, xsc, nb_chunk);
+                xq, xabs, xsc, nb_chunk);
             j->y[r] = (first_chunk && !j->add_y) ? v : (j->y[r] + v);
         }
         return;
     }
+#else
+    (void)xabs;
 #endif
     for (; r < r1; ++r) {
         float v = q8_dot_portable(
@@ -5535,10 +6280,11 @@ static void v3_q8_gemv_task(void *ctx, size_t task) {
     size_t r0 = task * j->row_chunk;
     size_t r1 = (r0 + j->row_chunk < j->out_rows) ? (r0 + j->row_chunk) : j->out_rows;
     if (j->x_q8_pre != NULL) {
-        v3_q8_gemv_eval_chunk(j, r0, r1, 0u, j->nb, j->x_q8_pre, j->x_sc_pre, 1);
+        v3_q8_gemv_eval_chunk(j, r0, r1, 0u, j->nb, j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, 1);
         return;
     }
     _Alignas(32) int8_t xq_buf[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    _Alignas(32) uint8_t xabs_buf[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
     float xsc_buf[BCIR_Q8_STACK_BLKS];
     size_t b0;
     for (b0 = 0u; b0 < j->nb; b0 += BCIR_Q8_STACK_BLKS) {
@@ -5547,7 +6293,8 @@ static void v3_q8_gemv_task(void *ctx, size_t task) {
         size_t elems = (j->in_cols - elem0 < nb_c * BCIR_ASM_Q8_BLK)
             ? (j->in_cols - elem0) : (nb_c * BCIR_ASM_Q8_BLK);
         q8_quantize_vec_blk32(elems, j->x_fp32 + elem0, xq_buf, xsc_buf);
-        v3_q8_gemv_eval_chunk(j, r0, r1, b0, nb_c, xq_buf, xsc_buf, b0 == 0u);
+        q8_fill_abs(nb_c, xq_buf, xabs_buf);
+        v3_q8_gemv_eval_chunk(j, r0, r1, b0, nb_c, xq_buf, xabs_buf, xsc_buf, b0 == 0u);
     }
 }
 
@@ -5563,6 +6310,7 @@ static void q8_gemv_dispatch(bcir_tensor_pool *pool, size_t out_rows, size_t in_
     size_t nb = bcir_asm_q8_blocks_per_row(in_cols);
     size_t chunk = (out_rows < 128u) ? 16u : 64u;
     _Alignas(32) int8_t xq_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    _Alignas(32) uint8_t xabs_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
     float xsc_pre[BCIR_Q8_STACK_BLKS];
     v3_q8_gemv_job job;
     job.out_rows = out_rows;
@@ -5580,10 +6328,13 @@ static void q8_gemv_dispatch(bcir_tensor_pool *pool, size_t out_rows, size_t in_
     job.y = y;
     if (nb <= BCIR_Q8_STACK_BLKS) {
         q8_quantize_vec_blk32(in_cols, x_fp32, xq_pre, xsc_pre);
+        q8_fill_abs(nb, xq_pre, xabs_pre);
         job.x_q8_pre = xq_pre;
+        job.x_abs_pre = xabs_pre;
         job.x_sc_pre = xsc_pre;
     } else {
         job.x_q8_pre = NULL;
+        job.x_abs_pre = NULL;
         job.x_sc_pre = NULL;
     }
     bcir_tensor_pool_run(pool, v3_q8_gemv_task, &job, (out_rows + chunk - 1u) / chunk);
@@ -5714,6 +6465,7 @@ typedef struct v3_swiglu_gemv_job {
     const int8_t *wg_q8, *wu_q8;
     const float *wg_sc, *wu_sc;
     const int8_t *x_q8_pre;
+    const uint8_t *x_abs_pre;
     const float *x_sc_pre;
     const float *x;
     float *h_out;
@@ -5797,27 +6549,27 @@ static void v3_swiglu_gemv_task(void *ctx, size_t task) {
                               j->wg_q8 + (r + 1u) * rq, j->wg_sc + (r + 1u) * j->nb,
                               j->wg_q8 + (r + 2u) * rq, j->wg_sc + (r + 2u) * j->nb,
                               j->wg_q8 + (r + 3u) * rq, j->wg_sc + (r + 3u) * j->nb,
-                              j->x_q8_pre, j->x_sc_pre, j->nb, g8);
+                              j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb, g8);
             asm_q8_gemv_4rows(j->wg_q8 + (r + 4u) * rq, j->wg_sc + (r + 4u) * j->nb,
                               j->wg_q8 + (r + 5u) * rq, j->wg_sc + (r + 5u) * j->nb,
                               j->wg_q8 + (r + 6u) * rq, j->wg_sc + (r + 6u) * j->nb,
                               j->wg_q8 + (r + 7u) * rq, j->wg_sc + (r + 7u) * j->nb,
-                              j->x_q8_pre, j->x_sc_pre, j->nb, g8 + 4u);
+                              j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb, g8 + 4u);
             asm_q8_gemv_4rows(j->wu_q8 + (r + 0u) * rq, j->wu_sc + (r + 0u) * j->nb,
                               j->wu_q8 + (r + 1u) * rq, j->wu_sc + (r + 1u) * j->nb,
                               j->wu_q8 + (r + 2u) * rq, j->wu_sc + (r + 2u) * j->nb,
                               j->wu_q8 + (r + 3u) * rq, j->wu_sc + (r + 3u) * j->nb,
-                              j->x_q8_pre, j->x_sc_pre, j->nb, u8);
+                              j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb, u8);
             asm_q8_gemv_4rows(j->wu_q8 + (r + 4u) * rq, j->wu_sc + (r + 4u) * j->nb,
                               j->wu_q8 + (r + 5u) * rq, j->wu_sc + (r + 5u) * j->nb,
                               j->wu_q8 + (r + 6u) * rq, j->wu_sc + (r + 6u) * j->nb,
                               j->wu_q8 + (r + 7u) * rq, j->wu_sc + (r + 7u) * j->nb,
-                              j->x_q8_pre, j->x_sc_pre, j->nb, u8 + 4u);
+                              j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb, u8 + 4u);
             v3_silu_mul_8_avx2(g8, u8, j->h_out + r);
         }
         for (; r < r1; ++r) {
-            float g = asm_q8_gemv_1row(j->wg_q8 + r * rq, j->wg_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
-            float u = asm_q8_gemv_1row(j->wu_q8 + r * rq, j->wu_sc + r * j->nb, j->x_q8_pre, j->x_sc_pre, j->nb);
+            float g = asm_q8_gemv_1row(j->wg_q8 + r * rq, j->wg_sc + r * j->nb, j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb);
+            float u = asm_q8_gemv_1row(j->wu_q8 + r * rq, j->wu_sc + r * j->nb, j->x_q8_pre, j->x_abs_pre, j->x_sc_pre, j->nb);
             j->h_out[r] = v3_silu_mul_scalar(g, u);
         }
         return;
@@ -5915,6 +6667,7 @@ void bcir_asm_avx2_q8_swiglu_gemv_pool(bcir_tensor_pool *pool, size_t ff_rows,
     size_t nb = bcir_asm_q8_blocks_per_row(d_cols);
     size_t chunk = (ff_rows < 128u) ? 16u : 64u;
     _Alignas(32) int8_t xq_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
+    _Alignas(32) uint8_t xabs_pre[BCIR_Q8_STACK_BLKS * BCIR_ASM_Q8_BLK];
     float xsc_pre[BCIR_Q8_STACK_BLKS];
     v3_swiglu_gemv_job job;
     memset(&job, 0, sizeof(job));
@@ -5927,7 +6680,9 @@ void bcir_asm_avx2_q8_swiglu_gemv_pool(bcir_tensor_pool *pool, size_t ff_rows,
 #endif
     if (nb <= BCIR_Q8_STACK_BLKS) {
         q8_quantize_vec_blk32(d_cols, x_fp32, xq_pre, xsc_pre);
+        q8_fill_abs(nb, xq_pre, xabs_pre);
         job.x_q8_pre = xq_pre;
+        job.x_abs_pre = xabs_pre;
         job.x_sc_pre = xsc_pre;
     }
     bcir_tensor_pool_run(pool, v3_swiglu_gemv_task, &job, (ff_rows + chunk - 1u) / chunk);
@@ -6108,6 +6863,9 @@ static void asm_mm_prepacked_task(void *ctx, size_t task) {
             asm_pack_a_block(j->ta, j->a, j->lda, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
 
             size_t jb;
+            size_t ldc_bytes = j->ldc * sizeof(float);
+            int fast_c0 = (!j->has_residual && lb == 0u && j->alpha == 1.0f && j->beta == 0.0f);
+            int fast_c1 = (!j->has_residual && j->alpha == 1.0f && (lb > 0u || j->beta == 1.0f));
             for (jb = j_start; jb < j_end; jb += 16u) {
                 size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
                 const float *bp = b_kb + (jb / 16u) * nl * 16u;
@@ -6116,14 +6874,21 @@ static void asm_mm_prepacked_task(void *ctx, size_t task) {
                     for (p = 0u; p < n_panels; ++p) {
                         size_t r0 = p * 6u;
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
-                        asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
-                        if (j->has_residual) {
-                            asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, acc_strip,
-                                                    j->residual + (i0 + r0) * j->ldc + jb,
-                                                    j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        float *c_dst = j->c + (i0 + r0) * j->ldc + jb;
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_buf + p * p_stride, bp, nl, NULL, c_dst, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_buf + p * p_stride, bp, nl, NULL, c_dst, ldc_bytes);
                         } else {
-                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, acc_strip,
-                                                j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                            asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
+                            if (j->has_residual) {
+                                asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, acc_strip,
+                                                        j->residual + (i0 + r0) * j->ldc + jb,
+                                                        c_dst, j->ldc);
+                            } else {
+                                asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, acc_strip,
+                                                    c_dst, j->ldc);
+                            }
                         }
                     }
                 } else {
@@ -6135,14 +6900,21 @@ static void asm_mm_prepacked_task(void *ctx, size_t task) {
                         size_t r0 = p * 6u;
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
                         float *ac = acc_strip + p * 96u;
-                        asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
-                        if (j->has_residual) {
-                            asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, ac,
-                                                    j->residual + (i0 + r0) * j->ldc + jb,
-                                                    j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                        float *c_dst = j->c + (i0 + r0) * j->ldc + jb;
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, c_dst, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, c_dst, ldc_bytes);
                         } else {
-                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, ac,
-                                                j->c + (i0 + r0) * j->ldc + jb, j->ldc);
+                            asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
+                            if (j->has_residual) {
+                                asm_epilogue_kblock_res(rows, nj, lb == 0u, j->alpha, ac,
+                                                        j->residual + (i0 + r0) * j->ldc + jb,
+                                                        c_dst, j->ldc);
+                            } else {
+                                asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta, ac,
+                                                    c_dst, j->ldc);
+                            }
                         }
                     }
                 }
@@ -6216,12 +6988,12 @@ static void prepack_mm_dispatch(bcir_tensor_pool *pool, int ta, size_t m, size_t
     if (w == 0u) w = 1u;
     size_t n6 = (m + 5u) / 6u;
     size_t n16 = (n + 15u) / 16u;
-    int split_m = (n6 >= w * 2u || (n6 >= w && (m >= n || n16 < w))) ? 1
+    int split_m = (n6 >= w * 2u && (m >= n || n16 < w * 2u)) ? 1
                   : ((n16 >= w) ? 0 : (n6 > n16 ? 1 : 0));
     size_t avail = split_m ? n6 : n16;
     size_t target = (w > 1u) ? (split_m ? (w * 8u) : (w * 2u)) : 1u;
-    if (split_m && w > 1u && m >= 192u) {
-        size_t by_mc = m / 96u;
+    if (split_m && w > 1u) {
+        size_t by_mc = (m + 95u) / 96u;
         if (by_mc < w) by_mc = w;
         if (target > by_mc) target = by_mc;
     }
@@ -6421,6 +7193,7 @@ static inline void asm_qkv_run_one(const float *ap_buf, size_t p_stride,
                                    const float *w_packed, float *out,
                                    float *acc_strip) {
     const float *w_kb = w_packed + lb * n_pad;
+    size_t ldc_bytes = n_out * sizeof(float);
     size_t jb;
     for (jb = 0u; jb < n_out; jb += 16u) {
         size_t nj = (n_out - jb < 16u) ? (n_out - jb) : 16u;
@@ -6430,9 +7203,14 @@ static inline void asm_qkv_run_one(const float *ap_buf, size_t p_stride,
             for (p = 0u; p < n_panels; ++p) {
                 size_t r0 = p * 6u;
                 size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
-                asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
-                asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
-                                    acc_strip, out + (i0 + r0) * n_out + jb, n_out);
+                float *c_dst = out + (i0 + r0) * n_out + jb;
+                if (rows == 6u && nj == 16u) {
+                    if (lb == 0u) asm_micro_6x16_store_c0(ap_buf + p * p_stride, bp, nl, NULL, c_dst, ldc_bytes);
+                    else          asm_micro_6x16_store_c1(ap_buf + p * p_stride, bp, nl, NULL, c_dst, ldc_bytes);
+                } else {
+                    asm_micro_6x16_acc(ap_buf + p * p_stride, bp, nl, acc_strip, 1);
+                    asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f, acc_strip, c_dst, n_out);
+                }
             }
         } else {
             size_t h = nl >> 1;
@@ -6443,9 +7221,14 @@ static inline void asm_qkv_run_one(const float *ap_buf, size_t p_stride,
                 size_t r0 = p * 6u;
                 size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
                 float *ac = acc_strip + p * 96u;
-                asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
-                asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f,
-                                    ac, out + (i0 + r0) * n_out + jb, n_out);
+                float *c_dst = out + (i0 + r0) * n_out + jb;
+                if (rows == 6u && nj == 16u) {
+                    if (lb == 0u) asm_micro_6x16_store_c0(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, c_dst, ldc_bytes);
+                    else          asm_micro_6x16_store_c1(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, c_dst, ldc_bytes);
+                } else {
+                    asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bp + h * 16u, nl - h, ac, 0);
+                    asm_epilogue_kblock(rows, nj, lb == 0u, 1.0f, 0.0f, ac, c_dst, n_out);
+                }
             }
         }
     }
@@ -6622,6 +7405,9 @@ static void asm_dw_gnorm_task(void *ctx, size_t task) {
             asm_pack_a_block(j->ta, j->a, j->lda, i0, mr, lb, nl, 0, 1.0f, ap_buf, p_stride);
 
             size_t jb;
+            size_t ldc_bytes = j->ldc * sizeof(float);
+            int fast_c0 = (lb == 0u && j->alpha == 1.0f && j->beta == 0.0f);
+            int fast_c1 = (j->alpha == 1.0f && (lb > 0u || j->beta == 1.0f));
             for (jb = j_start; jb < j_end; jb += 16u) {
                 size_t nj = (j_end - jb < 16u) ? (j_end - jb) : 16u;
                 size_t p;
@@ -6631,9 +7417,15 @@ static void asm_dw_gnorm_task(void *ctx, size_t task) {
                         size_t r0 = p * 6u;
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
                         float *c_tile = j->c + (i0 + r0) * j->ldc + jb;
-                        asm_micro_6x16_acc(ap_buf + p * p_stride, bt, nl, acc_strip, 1);
-                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
-                                            acc_strip, c_tile, j->ldc);
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_buf + p * p_stride, bt, nl, NULL, c_tile, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_buf + p * p_stride, bt, nl, NULL, c_tile, ldc_bytes);
+                        } else {
+                            asm_micro_6x16_acc(ap_buf + p * p_stride, bt, nl, acc_strip, 1);
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                                acc_strip, c_tile, j->ldc);
+                        }
                         if (last_k) local_sq += asm_tile_sq_fp64(c_tile, j->ldc, rows, nj);
                     }
                 } else {
@@ -6648,9 +7440,15 @@ static void asm_dw_gnorm_task(void *ctx, size_t task) {
                         size_t rows = (mr - r0 >= 6u) ? 6u : (mr - r0);
                         float *c_tile = j->c + (i0 + r0) * j->ldc + jb;
                         float *ac = acc_strip + p * 96u;
-                        asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bt, nl - h, ac, 0);
-                        asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
-                                            ac, c_tile, j->ldc);
+                        if (rows == 6u && nj == 16u && fast_c0) {
+                            asm_micro_6x16_store_c0(ap_buf + p * p_stride + h * 6u, bt, nl - h, ac, c_tile, ldc_bytes);
+                        } else if (rows == 6u && nj == 16u && fast_c1) {
+                            asm_micro_6x16_store_c1(ap_buf + p * p_stride + h * 6u, bt, nl - h, ac, c_tile, ldc_bytes);
+                        } else {
+                            asm_micro_6x16_acc(ap_buf + p * p_stride + h * 6u, bt, nl - h, ac, 0);
+                            asm_epilogue_kblock(rows, nj, lb == 0u, j->alpha, j->beta,
+                                                ac, c_tile, j->ldc);
+                        }
                         if (last_k) local_sq += asm_tile_sq_fp64(c_tile, j->ldc, rows, nj);
                     }
                 }
@@ -6759,4 +7557,368 @@ void bcir_asm_avx2_mm_kblock_dw_gnorm_pool(
         for (t = 0u; t < nt; ++t) tot += partial[t];
         *sq_norm_out = tot;
     }
+}
+
+/* ============================================================================
+ * 13. Haswell-EP v4 KERN_21 (Head-Major Q8_0 KV-Cache Decode) &
+ *     KERN_22 (NDT-MEM M_strip=96 L3-Pinned Chunked LM_Head + In-Place CE)
+ * ============================================================================ */
+
+void bcir_asm_avx2_q8_kv_pack_row(
+    size_t d_h, const float *row_fp32, int8_t *row_q8, float *row_scales) {
+    if (d_h == 0u || row_fp32 == NULL || row_q8 == NULL || row_scales == NULL) return;
+    q8_quantize_vec_blk32(d_h, row_fp32, row_q8, row_scales);
+}
+
+typedef struct kv_gqa_q8_job {
+    size_t n_heads;
+    size_t n_kv_heads;
+    size_t d_h;
+    size_t nb;
+    size_t ctx_len;
+    size_t max_ctx_stride;
+    float scale;
+    const float *q_fp32;
+    const int8_t *k_q8;
+    const float *k_scales;
+    const int8_t *v_q8;
+    const float *v_scales;
+    float *out_fp32;
+} kv_gqa_q8_job;
+
+static void portable_gqa_hm_q8_task(void *ctx, size_t task) {
+    const kv_gqa_q8_job *j = (const kv_gqa_q8_job *)ctx;
+    size_t g = task;
+    size_t grp = j->n_heads / j->n_kv_heads;
+    size_t dh = j->d_h;
+    size_t nb = j->nb;
+    size_t row_q8 = nb * BCIR_ASM_Q8_BLK;
+    size_t gbase_q8 = g * j->max_ctx_stride * row_q8;
+    size_t gbase_sc = g * j->max_ctx_stride * nb;
+    size_t gi, t, c;
+    for (gi = 0u; gi < grp; ++gi) {
+        size_t h = g * grp + gi;
+        const float *qh = j->q_fp32 + h * dh;
+        float *oh = j->out_fp32 + h * dh;
+        for (c = 0u; c < dh; ++c) oh[c] = 0.0f;
+        double mx = -1e300;
+        double lv = 0.0;
+        for (t = 0u; t < j->ctx_len; ++t) {
+            const int8_t *kt = j->k_q8 + gbase_q8 + t * row_q8;
+            const float *ks = j->k_scales + gbase_sc + t * nb;
+            const int8_t *vt = j->v_q8 + gbase_q8 + t * row_q8;
+            const float *vs = j->v_scales + gbase_sc + t * nb;
+            double dot = 0.0;
+            for (c = 0u; c < dh; ++c) {
+                dot += (double)qh[c] * ((double)kt[c] * (double)ks[c / BCIR_ASM_Q8_BLK]);
+            }
+            double sc = dot * (double)j->scale;
+            double nm = (sc > mx) ? sc : mx;
+            double ef = exp(mx - nm);
+            double ep = exp(sc - nm);
+            lv = lv * ef + ep;
+            for (c = 0u; c < dh; ++c) {
+                double vv = (double)vt[c] * (double)vs[c / BCIR_ASM_Q8_BLK];
+                oh[c] = (float)((double)oh[c] * ef + ep * vv);
+            }
+            mx = nm;
+        }
+        if (lv > 0.0) {
+            float inv = (float)(1.0 / lv);
+            for (c = 0u; c < dh; ++c) oh[c] *= inv;
+        }
+    }
+}
+
+#ifdef BCIR_ASM_X86_LINUX
+#define BCIR_KV_MAX_Q8_BLKS (BCIR_KV_MAX_DH / BCIR_ASM_Q8_BLK)
+
+/* 4-query-head Q8_0 dot product: loads k_q8 ONCE across 4 query heads using
+ * pre-abs query vectors -> zero vpabsb and half the bandwidth of F16C KV! */
+__attribute__((target("avx2,fma")))
+static inline void kv_dot4_q8_avx2(
+    const int8_t *q0, const uint8_t *qa0, const float *qs0,
+    const int8_t *q1, const uint8_t *qa1, const float *qs1,
+    const int8_t *q2, const uint8_t *qa2, const float *qs2,
+    const int8_t *q3, const uint8_t *qa3, const float *qs3,
+    const int8_t *kq, const float *ksc, size_t nb, float out4[4]) {
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t off = b * BCIR_ASM_Q8_BLK;
+        __m256i vk = _mm256_loadu_si256((const __m256i *)(const void *)(kq + off));
+        float ks = ksc[b];
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(
+            _mm256_loadu_si256((const __m256i *)(const void *)(qa0 + off)),
+            _mm256_sign_epi8(vk, _mm256_loadu_si256((const __m256i *)(const void *)(q0 + off)))), ones16);
+        __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(
+            _mm256_loadu_si256((const __m256i *)(const void *)(qa1 + off)),
+            _mm256_sign_epi8(vk, _mm256_loadu_si256((const __m256i *)(const void *)(q1 + off)))), ones16);
+        __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(
+            _mm256_loadu_si256((const __m256i *)(const void *)(qa2 + off)),
+            _mm256_sign_epi8(vk, _mm256_loadu_si256((const __m256i *)(const void *)(q2 + off)))), ones16);
+        __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(
+            _mm256_loadu_si256((const __m256i *)(const void *)(qa3 + off)),
+            _mm256_sign_epi8(vk, _mm256_loadu_si256((const __m256i *)(const void *)(q3 + off)))), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(qs0[b] * ks), _mm256_cvtepi32_ps(p0), a0);
+        a1 = _mm256_fmadd_ps(_mm256_set1_ps(qs1[b] * ks), _mm256_cvtepi32_ps(p1), a1);
+        a2 = _mm256_fmadd_ps(_mm256_set1_ps(qs2[b] * ks), _mm256_cvtepi32_ps(p2), a2);
+        a3 = _mm256_fmadd_ps(_mm256_set1_ps(qs3[b] * ks), _mm256_cvtepi32_ps(p3), a3);
+    }
+    out4[0] = kv_hsum256_ps(a0);
+    out4[1] = kv_hsum256_ps(a1);
+    out4[2] = kv_hsum256_ps(a2);
+    out4[3] = kv_hsum256_ps(a3);
+}
+
+__attribute__((target("avx2,fma")))
+static inline float kv_dot1_q8_avx2(
+    const int8_t *q0, const uint8_t *qa0, const float *qs0,
+    const int8_t *kq, const float *ksc, size_t nb) {
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    __m256 a0 = _mm256_setzero_ps();
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t off = b * BCIR_ASM_Q8_BLK;
+        __m256i vk = _mm256_loadu_si256((const __m256i *)(const void *)(kq + off));
+        __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(
+            _mm256_loadu_si256((const __m256i *)(const void *)(qa0 + off)),
+            _mm256_sign_epi8(vk, _mm256_loadu_si256((const __m256i *)(const void *)(q0 + off)))), ones16);
+        a0 = _mm256_fmadd_ps(_mm256_set1_ps(qs0[b] * ksc[b]), _mm256_cvtepi32_ps(p0), a0);
+    }
+    return kv_hsum256_ps(a0);
+}
+
+/* Port-1 int8->fp32 widening V-row AXPY (zero Port-5 vcvtph2ps stalls!). */
+__attribute__((target("avx2,fma")))
+static inline void kv_axpy1_q8_avx2(float *acc, float p,
+                                    const int8_t *vq, const float *vsc, size_t nb) {
+    size_t b;
+    for (b = 0u; b < nb; ++b) {
+        size_t off = b * BCIR_ASM_Q8_BLK;
+        __m256 ws = _mm256_set1_ps(p * vsc[b]);
+        const int8_t *vp = vq + off;
+        float *ap = acc + off;
+        __m256 f0 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(const void *)(vp + 0u))));
+        __m256 f1 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(const void *)(vp + 8u))));
+        __m256 f2 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(const void *)(vp + 16u))));
+        __m256 f3 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(const void *)(vp + 24u))));
+        _mm256_store_ps(ap + 0u,  _mm256_fmadd_ps(ws, f0, _mm256_load_ps(ap + 0u)));
+        _mm256_store_ps(ap + 8u,  _mm256_fmadd_ps(ws, f1, _mm256_load_ps(ap + 8u)));
+        _mm256_store_ps(ap + 16u, _mm256_fmadd_ps(ws, f2, _mm256_load_ps(ap + 16u)));
+        _mm256_store_ps(ap + 24u, _mm256_fmadd_ps(ws, f3, _mm256_load_ps(ap + 24u)));
+    }
+}
+
+__attribute__((target("avx2,fma")))
+static void asm_gqa_hm_q8_task(void *ctx, size_t task) {
+    const kv_gqa_q8_job *j = (const kv_gqa_q8_job *)ctx;
+    size_t g = task;
+    size_t grp = j->n_heads / j->n_kv_heads;
+    size_t dh = j->d_h;
+    size_t nb = j->nb;
+    if (grp > BCIR_KV_MAX_GRP || dh > BCIR_KV_MAX_DH || nb > BCIR_KV_MAX_Q8_BLKS) {
+        portable_gqa_hm_q8_task(ctx, task);
+        return;
+    }
+    _Alignas(32) int8_t  q_q8[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    _Alignas(32) uint8_t q_abs[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    float q_sc_blk[BCIR_KV_MAX_GRP][BCIR_KV_MAX_Q8_BLKS] = {{0}};
+    float q_tmp[BCIR_KV_MAX_DH];
+    _Alignas(32) float acc[BCIR_KV_MAX_GRP][BCIR_KV_MAX_DH];
+    float s_tile[BCIR_KV_MAX_GRP][16u];
+    float p_tile[16u];
+    float mx[BCIR_KV_MAX_GRP] = {0};
+    float lv[BCIR_KV_MAX_GRP] = {0};
+    float scale2 = j->scale * BCIR_LOG2E_F;
+    size_t row_q8 = nb * BCIR_ASM_Q8_BLK;
+    size_t gi, t0, jj, c;
+
+    for (gi = 0u; gi < grp; ++gi) {
+        const float *qh = j->q_fp32 + (g * grp + gi) * dh;
+        for (c = 0u; c < dh; ++c) q_tmp[c] = qh[c] * scale2;
+        q8_quantize_vec_blk32(dh, q_tmp, q_q8[gi], q_sc_blk[gi]);
+        q8_fill_abs(nb, q_q8[gi], q_abs[gi]);
+        mx[gi] = -1e30f;
+        lv[gi] = 0.0f;
+        memset(acc[gi], 0, row_q8 * sizeof(float));
+    }
+
+    size_t gbase_q8 = g * j->max_ctx_stride * row_q8;
+    size_t gbase_sc = g * j->max_ctx_stride * nb;
+    const int8_t *kb_q8 = j->k_q8 + gbase_q8;
+    const float  *kb_sc = j->k_scales + gbase_sc;
+    const int8_t *vb_q8 = j->v_q8 + gbase_q8;
+    const float  *vb_sc = j->v_scales + gbase_sc;
+
+    for (t0 = 0u; t0 < j->ctx_len; t0 += 16u) {
+        size_t len = (j->ctx_len - t0 < 16u) ? (j->ctx_len - t0) : 16u;
+        float m_tile[BCIR_KV_MAX_GRP] = {0};
+        for (gi = 0u; gi < grp; ++gi) m_tile[gi] = -1e30f;
+        for (jj = 0u; jj < len; ++jj) {
+            size_t slot = t0 + jj;
+            if (slot + 4u < j->ctx_len) {
+                _mm_prefetch((const char *)(const void *)(kb_q8 + (slot + 4u) * row_q8), _MM_HINT_T0);
+                _mm_prefetch((const char *)(const void *)(vb_q8 + (slot + 4u) * row_q8), _MM_HINT_T0);
+            }
+            const int8_t *kt = kb_q8 + slot * row_q8;
+            const float  *ks = kb_sc + slot * nb;
+            gi = 0u;
+            for (; gi + 4u <= grp; gi += 4u) {
+                float d4[4];
+                kv_dot4_q8_avx2(q_q8[gi],      q_abs[gi],      q_sc_blk[gi],
+                                q_q8[gi + 1u], q_abs[gi + 1u], q_sc_blk[gi + 1u],
+                                q_q8[gi + 2u], q_abs[gi + 2u], q_sc_blk[gi + 2u],
+                                q_q8[gi + 3u], q_abs[gi + 3u], q_sc_blk[gi + 3u],
+                                kt, ks, nb, d4);
+                s_tile[gi][jj]      = d4[0]; if (d4[0] > m_tile[gi])      m_tile[gi]      = d4[0];
+                s_tile[gi + 1u][jj] = d4[1]; if (d4[1] > m_tile[gi + 1u]) m_tile[gi + 1u] = d4[1];
+                s_tile[gi + 2u][jj] = d4[2]; if (d4[2] > m_tile[gi + 2u]) m_tile[gi + 2u] = d4[2];
+                s_tile[gi + 3u][jj] = d4[3]; if (d4[3] > m_tile[gi + 3u]) m_tile[gi + 3u] = d4[3];
+            }
+            for (; gi < grp; ++gi) {
+                float sc = kv_dot1_q8_avx2(q_q8[gi], q_abs[gi], q_sc_blk[gi], kt, ks, nb);
+                s_tile[gi][jj] = sc;
+                if (sc > m_tile[gi]) m_tile[gi] = sc;
+            }
+        }
+        for (gi = 0u; gi < grp; ++gi) {
+            float m_new = (m_tile[gi] > mx[gi]) ? m_tile[gi] : mx[gi];
+            float l_tile = kv_exp2_block16_avx2(s_tile[gi], len, m_new, p_tile);
+            if (t0 > 0u) {
+                if (m_new > mx[gi]) {
+                    float ef = bcir_exp2f_neg(mx[gi] - m_new);
+                    kv_scale_avx2(acc[gi], ef, row_q8);
+                    lv[gi] = lv[gi] * ef + l_tile;
+                } else {
+                    lv[gi] += l_tile;
+                }
+            } else {
+                lv[gi] = l_tile;
+            }
+            mx[gi] = m_new;
+            if (l_tile == 0.0f) continue;
+            for (jj = 0u; jj < len; ++jj) {
+                if (p_tile[jj] != 0.0f) {
+                    size_t slot = t0 + jj;
+                    kv_axpy1_q8_avx2(acc[gi], p_tile[jj],
+                                     vb_q8 + slot * row_q8, vb_sc + slot * nb, nb);
+                }
+            }
+        }
+    }
+    for (gi = 0u; gi < grp; ++gi) {
+        float *oh = j->out_fp32 + (g * grp + gi) * dh;
+        float inv = (lv[gi] > 0.0f) ? (1.0f / lv[gi]) : 0.0f;
+        for (c = 0u; c < dh; ++c) oh[c] = acc[gi][c] * inv;
+    }
+    _mm256_zeroupper();
+}
+#endif
+
+void bcir_asm_avx2_gqa_headmajor_q8_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
+    size_t ctx_len, size_t max_ctx_stride, float scale,
+    const float *q_fp32,
+    const int8_t *k_q8, const float *k_scales,
+    const int8_t *v_q8, const float *v_scales,
+    float *out_fp32) {
+    if (n_heads == 0u || n_kv_heads == 0u || d_h == 0u ||
+        (n_heads % n_kv_heads) != 0u || ctx_len > max_ctx_stride ||
+        q_fp32 == NULL || out_fp32 == NULL ||
+        (ctx_len > 0u && (k_q8 == NULL || k_scales == NULL ||
+                          v_q8 == NULL || v_scales == NULL))) {
+        return;
+    }
+    kv_gqa_q8_job job;
+    job.n_heads = n_heads;
+    job.n_kv_heads = n_kv_heads;
+    job.d_h = d_h;
+    job.nb = bcir_asm_q8_blocks_per_row(d_h);
+    job.ctx_len = ctx_len;
+    job.max_ctx_stride = max_ctx_stride;
+    job.scale = scale;
+    job.q_fp32 = q_fp32;
+    job.k_q8 = k_q8;
+    job.k_scales = k_scales;
+    job.v_q8 = v_q8;
+    job.v_scales = v_scales;
+    job.out_fp32 = out_fp32;
+#ifdef BCIR_ASM_X86_LINUX
+    if ((bcir_asm_avx2_available() & BCIR_ASM_CAP_AVX2_FMA) != 0) {
+        bcir_tensor_pool_run(pool, asm_gqa_hm_q8_task, &job, n_kv_heads);
+        return;
+    }
+#endif
+    bcir_tensor_pool_run(pool, portable_gqa_hm_q8_task, &job, n_kv_heads);
+}
+
+/* ---- KERN_22: NDT-MEM M_strip=96 L3-Pinned Chunked LM_Head + In-Place CE + dH + dW ---- */
+double bcir_asm_avx2_lmh_ce_strip_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d, size_t vocab,
+    size_t strip_rows,
+    const float *h_in,
+    const float *w_lmh_packed_t,
+    const float *w_lmh_packed_n,
+    const uint32_t *targets,
+    float *strip_buf,
+    double *row_losses_scratch,
+    float *dh_out,
+    float *dw_lmh_out,
+    double *dw_sq_norm_out) {
+    size_t i, global_n_valid = 0u;
+    if (dw_sq_norm_out != NULL) *dw_sq_norm_out = 0.0;
+    if (rows == 0u || d == 0u || vocab == 0u ||
+        h_in == NULL || w_lmh_packed_t == NULL ||
+        targets == NULL || strip_buf == NULL) {
+        return 0.0;
+    }
+    for (i = 0u; i < rows; ++i) {
+        if ((size_t)targets[i] < vocab) ++global_n_valid;
+    }
+    if (global_n_valid == 0u) {
+        if (dh_out != NULL) memset(dh_out, 0, rows * d * sizeof(float));
+        if (dw_lmh_out != NULL) memset(dw_lmh_out, 0, vocab * d * sizeof(float));
+        return 0.0;
+    }
+    size_t step = (strip_rows == 0u) ? ((vocab <= 4096u) ? 384u : 192u) : strip_rows;
+    int need_bwd = (dh_out != NULL || dw_lmh_out != NULL);
+    double loss_sum = 0.0;
+    size_t r0;
+    for (r0 = 0u; r0 < rows; r0 += step) {
+        size_t mr = (rows - r0 < step) ? (rows - r0) : step;
+        int is_last = (r0 + mr >= rows);
+        const float *h_strip = h_in + r0 * d;
+
+        /* 1. H_strip @ W_lmh^T -> L3-resident strip_buf [mr, vocab] */
+        bcir_asm_avx2_mm_kblock_prepacked_pool(
+            pool, 0, mr, vocab, d, 1.0f, h_strip, w_lmh_packed_t, 0.0f, strip_buf);
+
+        /* 2. In-place KERN_13 CE loss & dLogits_strip (normalized by global_n_valid) */
+        loss_sum += bcir_asm_avx2_ce_loss_sum_scaled_pool(
+            pool, mr, vocab, strip_buf, targets + r0, global_n_valid,
+            need_bwd ? strip_buf : NULL, row_losses_scratch);
+
+        /* 3. dH_strip = dLogits_strip @ W_lmh while strip_buf is hot in L3 */
+        if (dh_out != NULL && w_lmh_packed_n != NULL) {
+            bcir_asm_avx2_mm_kblock_prepacked_pool(
+                pool, 0, mr, d, vocab, 1.0f, strip_buf, w_lmh_packed_n, 0.0f, dh_out + r0 * d);
+        }
+
+        /* 4. dW_lmh += dLogits_strip^T @ H_strip (fused ||dW||_2^2 on final strip!) */
+        if (dw_lmh_out != NULL) {
+            float beta = (r0 == 0u) ? 0.0f : 1.0f;
+            if (is_last && dw_sq_norm_out != NULL) {
+                bcir_asm_avx2_mm_kblock_dw_gnorm_pool(
+                    pool, 1, 0, vocab, d, mr, 1.0f, strip_buf, h_strip, beta,
+                    dw_lmh_out, dw_sq_norm_out);
+            } else {
+                bcir_asm_avx2_mm_kblock_pool(
+                    pool, 1, 0, vocab, d, mr, 1.0f, strip_buf, h_strip, beta, dw_lmh_out);
+            }
+        }
+    }
+    return loss_sum / (double)global_n_valid;
 }
