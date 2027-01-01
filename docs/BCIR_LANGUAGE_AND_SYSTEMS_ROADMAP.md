@@ -705,6 +705,51 @@ change or reject; nothing in §4 depends on accepting it.
 7. **Treat C alias and lifetime analysis as the largest risk** (PTS-2, PTS-9). Plan it with the
    most margin and gate it against Clang's own analyses.
 
+### 6.1 The phase after the interface phase (the owner's direction, 2026-12-31)
+
+The owner has named the next build phase. It starts after #838 has merged, and it is a phase of experiments:
+each one ends in a measurement or a negative result, and nothing of it is built yet. The ids below are
+proposals, and so is the wording of each test.
+
+**A. Serialization without a parser.** What is stored or sent is the structure itself, and a reader takes what
+it needs from its place.
+
+| Id | The owner's term | What it means here | What there is to stand on | What the experiment has to show |
+|---|---|---|---|---|
+| PLS-1 | Direct structural encoding | An encoding whose fields have fixed places, so that reading is a load and not a decoding | `bcir/asn1/views.py`: fixed COER records and fixed arrays under UPER and COER, held to the decoder; `layout.py`; the placement record ([`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)) | The same for records with parts of varying size, behind a table of offsets: the answers of the decoder, and the cost of the table against a decoding, on both host classes |
+| PLS-2 | Zero-copy serialization | A writer fills the ring or the shard in place and a reader reads it there, with no value between them | The views' setters and `write`; borrowed views of the hand-off plane (G16); BTKS shards | A shard written and read in place keeps its digest; tokens read in a window against the native array |
+| PLS-3 | Canonical identifier resolution | A reference is an identifier that a definition has for good, not a spelling that is looked up each time | `identity.schema_identity` (two schemas are one); one meaning in any order of a module's assignments; digests of canonical octets as addresses | One identifier for one definition, whatever it is called and wherever it stands, across two front ends |
+| PLS-4 | Syntax-agnostic persistence | What is kept is the structure with its schema's identity; each notation is a projection of it | `tool.transcode` over twelve rules; DER as what is kept; canonical JER; the contract registry (IF-11) | Every projection of an artifact leads back to the same canonical octets, for artifacts of the IR as it does for ASN.1 values |
+
+**B. Compilation without a parser in its way.** A front end hands over a structure, and later stages never
+read text again.
+
+| Id | The owner's term | What it means here | What there is to stand on | What the experiment has to show |
+|---|---|---|---|---|
+| PFC-1 | Direct IR ingestion | The IR comes in as its structure, not as text that is parsed once more | The ASN.1 projections of StreamPack and the execution plan; `runtime/c/bcir_asn1_streampack.h`; lookup programs as DER (AIS-2) | The time from a front end's output to a verified plan with and without the text step, and one digest for both ways |
+| PFC-2 | Projectional and structural editing | An edit changes the structure; the text is printed from it | BCIR-GEN's grammars and the printers of the front ends (a printed module parses to itself); the delta chain; incremental re-verification; §4.2's PTS | An edit given as a delta of the structure is verified again without a parse, with the verdict of a full run |
+| PFC-3 | Multi-language front-end unification | C, ASN.1, ABNF, CSN.1, ECN and the schema languages of the peer formats lower to one structure | The front ends of the interface phase; cfront on both rails; the contract registry | Two front ends that describe one interface give one contract, by its identity |
+| PFC-4 | Deterministic verification | A verdict is a function of the structure's canonical octets, and can be replayed | R1–R25 on two rails; selection certificates and `realization.replay`; TMSAO certificates | The same digest gives the same verdict on every host, and a certificate replays it |
+
+**C. What the phase leads to.** Native kernel development (the driver roadmap's native-kernel track), and a
+first native code generator of BCIR's own. The second reopens a recorded decision:
+[`BCIR_NATIVE_OBJECT_GATE.md`](BCIR_NATIVE_OBJECT_GATE.md) defers BCIR-native instruction selection and says
+what would warrant it (G1 to G4) and what ends an experiment (S1 to S4). By the owner's direction the
+experiment is taken, and those criteria judge it:
+
+- the same plan goes through the resident path (C23 or LLVM IR, then clang and llc, which is what BCIR has
+  today) and through the native emitter;
+- what is compared is the time from a plan to runnable code, the size of the code, the time of the code that
+  runs, and parity on the differential net (G4);
+- a comparison counts as the interface phase's measurements do: on both host classes, as a paired ratio whose
+  interval excludes 1;
+- the experiment keeps to a target whose realizations are a finite table (G3), and ends where it needs general
+  register allocation or scheduling (S2).
+
+What BCIR depends on today is stated where it binds: the law rail needs one coherent LLVM and MLIR major, the
+LLVM lowering covers one elementwise claim, and `bcir-aot` is partial (`docs/BCIR_LANGREF.md`,
+`docs/PARITY.md`). The experiments are what shows which of these limits are LLVM's and which are BCIR's own.
+
 ## 7. Where the design pages and the repository disagree
 
 | Point | Design pages | Repository | How this roadmap handles it |

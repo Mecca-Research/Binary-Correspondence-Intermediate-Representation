@@ -4,17 +4,20 @@
     python3 tools/asn1/cli.py transcode -m MODULE.asn1 [-m ...] -t TYPE --from RULE --to RULE
     python3 tools/asn1/cli.py validate  -m MODULE.asn1 [-m ...] -t TYPE --rule RULE
     python3 tools/asn1/cli.py layout    -m MODULE.asn1 [-m ...] -t TYPE --rule uper|aper|coer [--json]
+    python3 tools/asn1/cli.py view      -m MODULE.asn1 [-m ...] -t TYPE [--rule uper|coer] [--prefix P]
     python3 tools/asn1/cli.py rules
 
 The input is read from stdin and the output written to stdout, as octets, or as hex text with
 `--hex`. RULE is one of der, ber (decode only), coer, boer, uper, aper, buper, baper, cxer, xer,
 cjer, jer: a canonical rule's decoder is strict, so a second spelling is refused. The JSON rules follow
 the JER encoding instructions that a module gives; XER's are EXTENDED-XER's, which is none of the rules, and a
-module with any is read without them, which stderr says.
+module with any is read without them, which stderr says. `view` writes the C header that reads a field of a type
+where it lies (`bcir/asn1/views.py`): a record's under COER, an array's under UPER or COER.
 
 Exit status (every exit a verdict):
-    0  transcoded, valid, or laid out
-    1  the input is refused: not an encoding under the rule, or a value outside its constraints
+    0  transcoded, valid, laid out, or the header written
+    1  the input is refused: not an encoding under the rule, or a value outside its constraints; or the type has
+       no fixed places, so it has no view
     2  the request could not be run: a module that does not compile, an unknown type or rule
 """
 
@@ -77,6 +80,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--rule", required=True, choices=tuple(LAYOUT_RULES))
             p.add_argument("--json", action="store_true", help="the report as JSON")
+    p = sub.add_parser("view")
+    p.add_argument("-m", "--module", action="append", required=True, help="an ASN.1 module")
+    p.add_argument("-t", "--type", required=True, help="the type whose encodings have fixed places")
+    p.add_argument("--rule", choices=("uper", "coer"), help="an array's rule; a record's is coer")
+    p.add_argument("--prefix", default="v_", help="what the header's names begin with")
     sub.add_parser("rules")
     try:
         args = parser.parse_args(argv)
@@ -94,6 +102,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"asn1: no type {args.type!r} in {', '.join(args.module)}", file=sys.stderr)
         return 2
     kind = types[args.type]
+    if args.command == "view":
+        from bcir.asn1 import views
+
+        try:
+            sys.stdout.write(
+                views.view(types, args.type, prefix=args.prefix, rule=args.rule).header
+            )
+        except Asn1Error as exc:
+            print(f"asn1: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "layout":
         report = layout(kind, args.rule, args.type)
         print(json.dumps(report.as_dict(), indent=2) if args.json else report.text())

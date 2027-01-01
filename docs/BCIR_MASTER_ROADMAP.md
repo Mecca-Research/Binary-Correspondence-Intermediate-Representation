@@ -627,15 +627,15 @@ History explains past decisions but does not reopen superseded sequencing.
 The first two tracks run concurrently. Interface status here reflects
 merged work. Check #838 for work in progress before starting an IF slice.
 
-1. **Interface track, §3.4.** IF-1, the real-world ASN.1 grammar
-   corpus, and IF-2, which closed the refusals its census found, have landed
-   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3), and so has IF-3,
-   schema-driven random values with the constraint checker and the every-rule, every-rail
-   differential; **IF-4**, the backend's constructs, is next, its work list IF-3's census (the oracle's
-   PER and OER gaps first, then cgen). IF-12 (ABNF) is expanded into ten slices with GSER as its
-   ASN.1 bridge (the interface roadmap's §3.1) and waits for IF-4 to IF-7. BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5) has
-   landed; its GEN-6 and ABNF importer go ahead of IF-12. PORT-9 (the ASN.1 host compiler in C++) has landed: the lexer, parser and printer, then the
-   lowering and IF-1's census. Of IF-1S, 3GPP's modules are in the corpus; the ITU-T's wait, deferred.
+1. **Interface track, §3.4.** With #838 the track's twenty-five slices have landed, IF-1 to IF-25
+   ([`BCIR_INTERFACE_PHASE_ROADMAP.md`](BCIR_INTERFACE_PHASE_ROADMAP.md) §3), with the audit of the ASN.1 rails
+   against the ITU-T Recommendations and BCIR-GEN's first milestone (the phase's Stage G, GEN-0 to GEN-5). Where
+   each encoding rule belongs, in drivers, in IPC and in the training of language models, is recorded in
+   [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md).
+   What the track leaves open is at the head of its roadmap: R25 and the frame header still stand on the ECN rail
+   before X.692's codec, and what is declared as not built is listed there. PORT-9 (the ASN.1 host compiler in
+   C++) has landed: the lexer, parser and printer, then the
+   lowering and IF-1's census. Of IF-1S, 3GPP's modules are in the corpus; the ITU-T's and ETSI's wait, deferred.
    Each slice is one PR with its slice id in the title and RED before GREEN. Licenses are reviewed before any corpus, test suite or comparator is used.
    UART U0–U2 and the CI work (#823, #825) have landed. Keep CI's gates green on the runner
    release its baseline toolchain comes from (Ubuntu 24.04: Clang 18, GCC 13, Python 3.12).
@@ -677,6 +677,11 @@ merged work. Check #838 for work in progress before starting an IF slice.
    its programs: the benchmark harness and coverage matrix feeding K_BCIR, A0/A1 interop, the
    simulation schemas, PTL17, RFL-L3 on ASN.1, with C alias and lifetime analysis as the largest
    risk. Items 1–7 above stand unchanged until the owner accepts it.
+9. *(The owner's direction, 2026-12-31; it starts after #838 has merged.)* A phase of experiments:
+   serialization without a parser, and compilation without one. It is recorded as proposed in the
+   [language and systems roadmap](BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md) §6.1, with what each experiment has to
+   show. It leads to native kernel development and to BCIR's first native code generation, which is to be
+   measured against LLVM and MLIR by the criteria of [`BCIR_NATIVE_OBJECT_GATE.md`](BCIR_NATIVE_OBJECT_GATE.md).
 
 Completed-wave details and the former master roadmap's capability-by-capability ledger are retained
 in [`DEVELOPMENT_HISTORY.md`](DEVELOPMENT_HISTORY.md).

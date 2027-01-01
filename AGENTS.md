@@ -70,14 +70,17 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   one, `identity.py`; a refusal that shows a value cuts it, `value_shown`, as `bcir/refusals.py` does outside ASN.1. X.692's codec is
   `ecn_notation.py`, `ecn_defined.py`, `ecn_generated.py`, `ecn_structure.py` and `ecn_spec.py` for what a specification
   says, `ecn_plan.py` for what it decides, `ecn_codec.py`, `ecn_builtin.py`, `ecn_mappings.py`, `ecn_transforms.py` and `cer.py`
-  for the bits, and `bcir/net/packets.py` runs on it; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their
+  for the bits, and `bcir/net/packets.py` runs on it; its generated C is `cgen_ecn_codec.py`, the plan as tables, over
+  `runtime/c/bcir_ecn_codec.c`, which encodes and decodes; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their
   kin, writes only, and stays until `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
   outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,
   and one that moves a verdict on asn1c's compiler tests, or its words, `--exam DIR --update`, with a clause for each verdict that is not asn1c's.
   3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
-  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both. Review each corpus, test suite or comparator's license before use, and fetch by
+  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both.
+  Where each rule belongs -- on a ring, in IPC, between devices, in what is signed, in a shard of tokens -- is `placement.py`, whose
+  record `python3 tools/asn1/placement.py --check` holds; a field read where it lies, without a decoder, is `views.py`. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the
   recognizer, and the corpus under `testdata/corpus/`, re-checked by `python3 tools/abnf/corpus.py
   --check`; `--sources DIR --fetch --update` after a change that moves a census row). No claim that ASN.1 is faster or smaller than
@@ -164,7 +167,9 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   memory (FMEM-n), the virtual environment and sandboxing (VENV-n) or the benchmark program
   (BENCH-n) → [`docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md`](docs/BCIR_LANGUAGE_AND_SYSTEMS_ROADMAP.md).
   All proposed; none starts before IF-4 to IF-6, and its §6 order is a suggestion the owner has not
-  yet accepted.
+  yet accepted. Its §6.1 records the phase after the interface phase by the owner's direction: serialization
+  and compilation without a parser, then native code generation measured against LLVM and MLIR. Nothing of
+  it is built.
 - Architecture → [`docs/BCIR_Repo_Structure.md`](docs/BCIR_Repo_Structure.md).
 
 ## Non-negotiable pre-PR validation

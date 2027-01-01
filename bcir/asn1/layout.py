@@ -435,7 +435,10 @@ class _Walk:
         low, high, ext = _size_bounds(kind)
         _rl, root_high = _size_root(kind)
         if self.rule == "coer":
-            least = 16  # X.696 17.2: a length octet and at least one octet of quantity
+            # X.696 17.2: a length octet, then the quantity in the fewest octets that hold it: those of the
+            # smallest count at the least, so a list of a fixed size has a quantity of a fixed size. A size
+            # with an extension marker may be any, and its quantity one octet.
+            least = 8 + 8 * _octets_for(0 if ext else low)
             most = None if root_high is None or ext else 8 + 8 * _octets_for(root_high)
             return (
                 least + low * lo_e,

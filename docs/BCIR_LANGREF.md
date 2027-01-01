@@ -2145,7 +2145,17 @@ digest**. Two rails have it.
 - **What it costs.** Time in proportion to the encoding, and no size, count or pointer is believed beyond the last bit.
   What takes no bits is counted for the whole message, and 64 structures stand within one another, as on every rail.
   An encoder looks at 4,096 places at the most for an element that a pointer leads to, and at as many numbers on either
-  side where a field cannot say the one that it is told.
+  side where a field cannot say the one that it is told. A field that says how many units an encoder's option is to
+  have gets 2^24 bits at the most.
+- **In C.** `cgen_ecn_codec.py` writes the plan of a specification as constant tables, and `runtime/c/bcir_ecn_codec.c`
+  encodes and decodes by them, with the oracle's octets, values and refusals (`bcir/tests/test_cgen_ecn_codec.py`).
+  The runtime is freestanding, allocates nothing and does not call itself: what is at work stands in scratch memory
+  that the caller gives, and too little of it is an answer of its own. Two boundaries are the runtime's: a number has
+  64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
+  most. The generator refuses by name what it does not write as tables: the options of an encoder (§17.7), a random
+  order (§22.10.4), open types (§23.10), every built-in set but PER-BASIC-UNALIGNED (§18.2), contents by the rules
+  after `ENCODED BY` (§22.11.2.2), and of PER-BASIC-UNALIGNED what has an extension marker or named bits, and the
+  types whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
 - **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
   Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
   in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
@@ -2157,8 +2167,8 @@ the words before its code.
 **The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
 user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
 transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The generated C (`cgen_ecn.py`) and R25 stand on it, and it stays until
-they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
+(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) and R25 stand on
+it, and it stays until they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
 for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 `_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
@@ -2203,6 +2213,23 @@ cost table names measurements rather than a string. On this host both of the sel
 are answered, and the two axes disagree — COER wins encode while CANONICAL-PER-ALIGNED wins
 schema-directed decode. A single-row table would have hidden that, which is the reason there
 are two.
+
+Where a rule belongs in a system is the same law one level up (`placement.py`). A boundary names the
+properties that it requires of an encoding: one encoding for a value, whole octets for every field, a fixed
+size, a bound, a reader that needs no schema, text. A rule that lacks one is no candidate at that boundary.
+Among the rules that are left the fewest octets decide, and a verdict says how far it reaches: the
+requirements alone decided, or the layout report proves it for every value, or it took the values of a tape.
+Times decide nothing there. The record is [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md),
+which `tools/asn1/placement.py --check` holds to the code. It places ECN where the octets are given from
+outside, COER on fixed records and control records, UPER on numbers in bulk that are stored or sent, DER on
+what is signed or named by a digest, canonical JER on what a person writes, and no rule on words that a loop
+reads in the order of its host.
+
+Where every encoding of a type has the same places, a field is read where it lies (`views.py`): a record
+under COER, an array of a fixed size under UPER or COER. `views.view` writes one header of `static inline`
+functions over `<stddef.h>` and `<stdint.h>`. Its `check` accepts exactly the octets that the decoder accepts,
+and after it a getter is a load. The extents are the layout report's, and what has no fixed place is refused
+by name.
 
 A certificate is for one schema. Its `schema_digest` is the type's identity
 (`identity.schema_identity`): the same for two types exactly if they are one (§17.3) and their

@@ -289,6 +289,74 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-01 — Where each ASN.1 encoding rule fits, and fields read where they lie**
+  (`bcir/asn1/placement.py`, `bcir/asn1/views.py`, `bcir/asn1/layout.py`, `tools/asn1/placement.py`,
+  `tools/asn1/cli.py`; `test_asn1_placement.py`, `test_asn1_placement_record.py`, `test_asn1_views.py`; the record
+  [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)).
+  - **What it is.** The owner asked where each encoding rule fits: in the kernel and its drivers, in IPC, and where
+    language models are processed and trained. `placement.py` answers by the law that selection has. Eleven
+    boundaries name what they require of an encoding. Each property is a fact of a type under a rule, and a rule
+    that lacks one is no candidate. Among the rules that are left the fewest octets decide, and a verdict says
+    whether the requirements alone decided, the layout report proves it for every value, or it took a tape.
+  - **The verdicts.** ECN where octets are given from outside: of 64 IPv4 headers no fixed rule writes the layout's
+    octets for one. COER for a record on a ring, a control record and a sample of telemetry, as the one rule with
+    whole octets and a size that is fixed or has a bound. UPER for a message between devices and for tokens that
+    are stored or sent: a shard of 4,096 tokens of a vocabulary of 4,096 has 6,144 octets under it and 8,195
+    under COER, for every value. DER for what is signed. Canonical JER for what a person writes. No rule for tokens
+    that a loop reads in place, where BTKS stays. APER is placed nowhere: it is the smallest on the control record,
+    where whole octets are required, and not the smallest where size alone decides.
+  - **Fixed views.** Where every encoding of a type has the same places, `views.py` writes one header of
+    `static inline` functions: each field of a fixed COER record at its octet, each element of a fixed array under
+    UPER or COER, and a `check` that accepts exactly what the decoder accepts. The places are held to the oracle
+    from both sides over every bit turned and every cut, and the header to the same rules in Python under ASan and
+    UBSan. A bulk read goes by groups of elements that end at an octet, and checks the elements as it reads them.
+  - **What was measured** (one shared host, indicative; the record's section 5). The view reads a shard of 4,096
+    12-bit tokens in 1,211 ns where the generated typed sink takes 2,171 ns, and one of 17-bit
+    tokens in 2,294 ns against 4,041 ns. On a ring record the view's check and six fields take
+    1.5 ns and the generated decoder 1.9 ns: what is gained there is that nothing is decoded into a
+    value and no arena is needed, not the time. None of this compares BCIR with another format.
+  - **Found on the way.** The layout report gave a list of a fixed size a quantity of any size under COER, so a
+    fixed shard looked as if its size varied; the bound is exact now. The harness for the header found, before it
+    landed, that an array with a lower bound below zero was read into an unsigned type under UPER. The host's
+    clang 18 has no sanitizer runtime, so the sanitized builds here are gcc's.
+  - **Not decided here.** Times, which need a frozen table of a target. Values of another distribution, where a
+    verdict says that it took the tape. Types with an extension marker, which have no fixed size. Adoption, which
+    each roadmap decides for its own boundary.
+  - **Faults.** `asn1-placement.json` (30 rows) and `asn1-views.json` (42 rows), each seen caught by the test that
+    it names. Two rows went out while the tables were built: one with a guard that held nothing, and one that no
+    compiler tells from the code as it is.
+- **2027-01-01 — IF-5: X.692's codec in C, from compiled tables**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `runtime/c/test_ecn_codec.c`,
+  `runtime/c/fuzz_ecn_codec.c`, `tools/c/sections/ecn_codec.sh`; `test_cgen_ecn_codec.py`).
+  - **What it is.** The plan that `ecn_plan.py` decides for a specification is written as constant tables, and one
+    runtime goes through them: `bcir_ecn_encode` and `bcir_ecn_decode`. It is freestanding, allocates nothing and
+    does not call itself: what is at work stands in the caller's scratch memory, and too little of it is an answer
+    of its own. It is clean under the verified C subset.
+  - **What was wrong.** Holding the C to the oracle found defects in both. A number up to the end of the whole, in
+    units that do not divide #OUTER's, was written so that its own decoder refused it. Behind a tag that the end of
+    the whole ends, one bit was read from #OUTER's padding (22.4.2.7, 22.5.2.10). A string or list whose padding is
+    no code of an element could not be written. In the oracle alone: padding read as the elements of a string, a
+    checksum of the whole accepted over #OUTER's padding, a field that sizes an encoder's option ending in
+    MemoryError (it has 2^24 bits at the most now), and a component whose verdict depended on where it stood.
+  - **Declared boundaries.** A number has 64 bits and a list of transforms 64 elements (`BCIR_ECN_RANGE` beyond
+    them). What the generator does not write as tables it refuses by name (LangRef 17.4).
+  - **Evidence.** The answers of the C are the oracle's over the fixtures, over rows of one construct each and over
+    random specifications, under sanitizers. The gate's section holds every optimisation level to one answer, with
+    every encoding cut at each octet and each of its bits turned. Two more runs of the fuzz target on LLVM 23, 3.49
+    million executions from an empty corpus and from the fixtures' seeds, found nothing. Five fault tables, 1,254
+    rows, are each caught.
+  - **What stays.** The older generated C (`cgen_ecn.py`, an encoder alone) and R25 still stand on the rail before
+    the codec. The frame header moves next, then R25.
+- **2027-01-01 — The C fault tables swept, and a test that held on one kind of host only**
+  (`bcir/tests/test_c_xer.py`, `test_xdr.py`, `test_transport.py`; `asn1-later.json`).
+  - **The sweep.** The 43 tables of the generated C and of the C twins were swept whole, 1,363 rows. Five were not
+    seen caught. Two name six tests by their common beginning, which the sweep's own tool accepts: they are caught
+    (IF4-G8, IF4-H1). One named a neighbour of the test that catches it (LV58). Two had no witness: a numeric
+    escape beyond U+FFFF in the C reader of XER (XN-33; each width of UTF-8 is asked now), and a chain of typedefs
+    refused by its length in XDR (XDR-L11; the chain is walked whole once, as before anything is resolved).
+  - **The test.** `test_a_write_has_its_deadline_step_by_step_and_reads_meanwhile` expected a write to a peer that
+    takes nothing to stall at once. Windows takes a first write whole whatever its buffer is, so the test failed on
+    both Windows cells of CI. It asks for the stall within four writes now. The code was right.
 - **2027-01-01 — IF-23, IF-20, IF-21, IF-25: what five readers of the TLS engine found, repaired**
   (`bcir/tls/{engine,wire}.py`, `bcir/pkix/{x509,path}.py`, `bcir/cms/recipients.py`, `bcir/net/http.py`,
   `bcir/hosted/net/transport.py`; `test_tls.py`, `test_pkix.py`, `test_transport.py`, `test_http.py`,
@@ -326,8 +394,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     found it, and asks for 414 and 501 now.
   - **Seen beside them.** A key that the policy refuses is told as a certificate is (`unsupported_certificate`), and a
     message is not opened with a key that is certified for RSASSA-PSS alone, as none is made for it.
-  - **Faults.** `tls.json` (TL-241 to TL-271), `http.json` (HT-63 to HT-70, TR-24 to TR-41), `pkix.json` (PP-107 to
-    PP-121) and `cms-recipients.json` (RCP-79): 73 rows, with 23 older ones whose text had moved, each caught by the
+  - **Faults.** `tls.json` (TL-241 to TL-271), `http.json` (HT-63 to HT-71, TR-24 to TR-41), `pkix.json` (PP-107 to
+    PP-121) and `cms-recipients.json` (RCP-79): 74 rows, with 23 older ones whose text had moved, each caught by the
     test it names. Ten rows of older tables that no test caught have a witness now, or are gone with a guard that
     held nothing (SB-39, SB-82, TK-27). One of them showed that the words of a refusal, in a circle of modules of
     which one is not at hand, can depend on the order that the modules are given in; the verdict does not.

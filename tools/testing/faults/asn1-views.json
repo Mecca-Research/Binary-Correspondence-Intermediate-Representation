@@ -1,0 +1,309 @@
+{
+  "command": [
+    "@python",
+    "tools/testing/check_tests.py",
+    "bcir.tests.test_asn1_views:test_each_field_of_a_record_is_read_at_its_place",
+    "bcir.tests.test_asn1_views:test_a_record_is_checked_as_its_decoder_checks_it",
+    "bcir.tests.test_asn1_views:test_an_array_is_read_where_its_elements_lie",
+    "bcir.tests.test_asn1_views:test_what_has_no_fixed_place_is_refused_by_name",
+    "bcir.tests.test_asn1_views:test_the_extents_are_the_layout_reports",
+    "bcir.tests.test_asn1_views:test_the_header_is_one_unit_without_anything_beside_it",
+    "bcir.tests.test_asn1_views:test_the_header_answers_as_the_rules_do"
+  ],
+  "faults": [
+    {
+      "label": "VW-1 a number below 256 in two octets",
+      "old": "    if low >= 0:\n        for octets in (1, 2, 4, 8):\n",
+      "new": "    if low >= 0:\n        for octets in (2, 4, 8):\n",
+      "expects": "test_each_field_of_a_record_is_read_at_its_place",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-2 a number below zero read without its sign",
+      "old": "        return int.from_bytes(raw, \"big\", signed=f.kind == \"signed\")\n",
+      "new": "        return int.from_bytes(raw, \"big\", signed=False)\n",
+      "expects": "test_each_field_of_a_record_is_read_at_its_place",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-3 a record within a record begun at the octet of the outer one",
+      "old": "            at = _fields(inner, where, at, out)\n            continue\n",
+      "new": "            _fields(inner, where, at, out)\n            continue\n",
+      "expects": "test_each_field_of_a_record_is_read_at_its_place",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-4 a field's octets read one further on",
+      "old": "        raw = octets[f.at : f.at + f.octets]\n",
+      "new": "        raw = octets[f.at + 1 : f.at + 1 + f.octets]\n",
+      "expects": "test_each_field_of_a_record_is_read_at_its_place",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-5 an item taken that lies between two of its enumeration",
+      "old": "                if value not in f.items:\n",
+      "new": "                if not f.low <= value <= f.high:\n",
+      "expects": "test_a_record_is_checked_as_its_decoder_checks_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-6 a truth taken that X.696 9.2 has not",
+      "old": "                if octets[f.at] not in (0x00, 0xFF):\n",
+      "new": "                if octets[f.at] not in (0x00, 0x01, 0xFF):\n",
+      "expects": "test_a_record_is_checked_as_its_decoder_checks_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-7 a number above its bound taken",
+      "old": "            elif f.kind != \"octets\" and not f.low <= value <= f.high:\n",
+      "new": "            elif f.kind != \"octets\" and not f.low <= value:\n",
+      "expects": "test_a_record_is_checked_as_its_decoder_checks_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-8 octets behind an encoding taken",
+      "old": "        if len(octets) != self.octets:\n            return False\n",
+      "new": "        if len(octets) < self.octets:\n            return False\n",
+      "expects": "test_a_record_is_checked_as_its_decoder_checks_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-9 an element of UPER read without its lower bound",
+      "old": "        return field if self.rule == \"coer\" else self.low + field\n",
+      "new": "        return field\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-10 bits behind the last element taken that are not zeros",
+      "old": "            if used % 8 and octets[-1] & ((1 << (8 - used % 8)) - 1):\n",
+      "new": "            if used % 8 > 8 and octets[-1] & ((1 << (8 - used % 8)) - 1):\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-11 a quantity of COER taken that is not the array's",
+      "old": "            if self.rule == \"coer\" and octets[: self.first // 8] != _quantity(self.count):\n",
+      "new": "            if self.rule == \"uper\" and octets[: self.first // 8] != _quantity(self.count):\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-12 an element outside its bounds taken",
+      "old": "            return all(self.low <= value <= self.high for value in self.read(octets))\n",
+      "new": "            return all(self.low <= value for value in self.read(octets))\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-13 an element of UPER given a bit for a value that it has not",
+      "old": "        bits, first = (high - low).bit_length(), 0\n",
+      "new": "        bits, first = (high - low + 1).bit_length(), 0\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-14 a word of COER below zero read without its sign",
+      "old": "        if self.rule == \"coer\" and self.low < 0:\n",
+      "new": "        if self.rule == \"uper\" and self.low < 0:\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-15 a quantity in more octets than hold it",
+      "old": "    size = max(1, (count.bit_length() + 7) // 8)\n",
+      "new": "    size = max(2, (count.bit_length() + 7) // 8)\n",
+      "expects": "test_an_array_is_read_where_its_elements_lie",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-16 a component with a DEFAULT given a place",
+      "old": "        if comp.optional or comp.has_default:\n",
+      "new": "        if comp.optional:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-17 a record with an extension marker given places",
+      "old": "    if kind.extensible:\n        raise Asn1Error(\n            f\"views: {path} has an extension marker",
+      "new": "    if kind.extensible and not kind.components:\n        raise Asn1Error(\n            f\"views: {path} has an extension marker",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-18 an enumeration that may grow held in one octet",
+      "old": "            if inner.enum_extensible or not numbers or numbers[0] < 0 or numbers[-1] > 127:\n",
+      "new": "            if not numbers or numbers[0] < 0 or numbers[-1] > 127:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-19 an item above 127 held in one octet",
+      "old": "            if inner.enum_extensible or not numbers or numbers[0] < 0 or numbers[-1] > 127:\n",
+      "new": "            if inner.enum_extensible or not numbers or numbers[0] < 0 or numbers[-1] > 255:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-21 octets of more than one size given a place",
+      "old": "            if extensible or high is None or low != high or low == 0:\n                raise Asn1Error(\n                    f\"views: {where} is octets",
+      "new": "            if extensible or high is None or low == 0:\n                raise Asn1Error(\n                    f\"views: {where} is octets",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-22 two fields under one name in C",
+      "old": "        len(set(names)) != len(names)\n        or \"check\" in names\n",
+      "new": "        False\n        or \"check\" in names\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-23 a field named as the record's own check",
+      "old": "        or \"check\" in names\n        or any(n.startswith(\"set_\") for n in names)\n",
+      "new": "        or any(n.startswith(\"set_\") for n in names)\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-24 an array of a size with an extension marker given places",
+      "old": "    if extensible or high_size is None or low_size != high_size or low_size == 0:\n",
+      "new": "    if high_size is None or low_size != high_size or low_size == 0:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-25 an array of 64K elements read under UPER without its fragments",
+      "old": "        if count >= 65536:\n",
+      "new": "        if count >= 131072:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-26 an element of more than 32 bits given a view",
+      "old": "    if bits > MAX_ELEMENT_BITS:\n",
+      "new": "    if bits > 2 * MAX_ELEMENT_BITS:\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-27 an array of elements of one value given a view",
+      "old": "        if bits == 0:\n            raise Asn1Error",
+      "new": "        if bits < 0:\n            raise Asn1Error",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-28 a record given a view under another rule than COER",
+      "old": "    if rule not in (None, \"coer\"):\n",
+      "new": "    if rule not in (None, \"coer\", \"uper\"):\n",
+      "expects": "test_what_has_no_fixed_place_is_refused_by_name",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-29 a view written where the layout report has another size",
+      "old": "    if report.min_bits != bits or report.max_bits != bits:\n",
+      "new": "    if report.min_bits > bits or report.max_bits > bits:\n",
+      "expects": "test_the_extents_are_the_layout_reports",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-30 a view written where the layout report has another extent for a field",
+      "old": "        if row is None or row.min_bits != 8 * f.octets or row.max_bits != 8 * f.octets:\n",
+      "new": "        if row is None:\n",
+      "expects": "test_the_extents_are_the_layout_reports",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-31 a list of a fixed size laid out with a quantity of any size",
+      "old": "            least = 8 + 8 * _octets_for(0 if ext else low)\n",
+      "new": "            least = 8 + 8 * _octets_for(0)\n",
+      "expects": "test_the_extents_are_the_layout_reports",
+      "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "VW-32 a list whose size may grow laid out with the quantity of its root",
+      "old": "            least = 8 + 8 * _octets_for(0 if ext else low)\n",
+      "new": "            least = 8 + 8 * _octets_for(low)\n",
+      "expects": "test_the_extents_are_the_layout_reports",
+      "path": "bcir/asn1/layout.py"
+    },
+    {
+      "label": "VW-33 a header that brings a library with it",
+      "old": "        \"#include <stdint.h>\",\n        \"\",\n",
+      "new": "        \"#include <stdint.h>\",\n        \"#include <stdlib.h>\",\n        \"\",\n",
+      "expects": "test_the_header_is_one_unit_without_anything_beside_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-34 the header's size constant one octet short",
+      "old": "    out += [f\"#define {P.upper()}{T.upper()}_OCTETS {view.octets}u\", \"\"]\n",
+      "new": "    out += [f\"#define {P.upper()}{T.upper()}_OCTETS {view.octets - 1}u\", \"\"]\n",
+      "expects": "test_the_header_is_one_unit_without_anything_beside_it",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-35 the header's check of a truth against another octet",
+      "old": "            checks.append(f\"  if (r[{f.at}] != 0x00u && r[{f.at}] != 0xFFu) return 1;\")\n",
+      "new": "            checks.append(f\"  if (r[{f.at}] != 0x00u && r[{f.at}] != 0x01u) return 1;\")\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-37 the header's group of elements read from a bit too early",
+      "old": "        down = 8 * (last + 1) - (j + 1) * view.bits\n",
+      "new": "        down = 8 * (last + 1) - (j + 1) * view.bits + 1\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-38 the header's group of elements written a bit too late",
+      "old": "            shift = end - (8 * k + 8)\n",
+      "new": "            shift = end - (8 * k + 7)\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-39 the header's bulk read taking an element above its bound",
+      "old": "            out.append(f\"    bad |= (uint64_t)(f > UINT64_C({view.high - view.low}));\")\n",
+      "new": "            out.append(f\"    bad |= (uint64_t)(f > UINT64_C({view.high - view.low + 1}));\")\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-40 the header's bulk read taking bits behind the last element",
+      "old": "            \"  if (have) bad |= acc & ((UINT64_C(1) << have) - 1u); /* the bits behind the last element are zeros */\",\n",
+      "new": "            \"  if (have > 64u) bad |= acc & ((UINT64_C(1) << have) - 1u); /* the bits behind the last element are zeros */\",\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-41 the header's bulk read of wide words going on past one outside its bounds",
+      "old": "    return [f\"    if ({' || '.join(outside)}) return 1;\"]\n",
+      "new": "    return [f\"    if ({' || '.join(outside)}) return 0;\"]\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-42 the header's element of UPER without its lower bound",
+      "old": "        lambda f: f\"({ctype})({_number(view.low)} + ({f}))\" if view.low else f\"({ctype})({f})\")  # fmt: skip\n",
+      "new": "        lambda f: f\"({ctype})({f})\")  # fmt: skip\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-43 the header's check of an item against the ends of its enumeration alone",
+      "old": "            if f.items == tuple(range(f.items[0], f.items[-1] + 1)):\n",
+      "new": "            if f.items:\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    },
+    {
+      "label": "VW-44 the header's setter of a word with its octets the other way round",
+      "old": "    parts = [f\"{name}[{at + i}] = (uint8_t)(u >> {8 * (octets - 1 - i)});\" for i in range(octets)]\n",
+      "new": "    parts = [f\"{name}[{at + i}] = (uint8_t)(u >> {8 * i});\" for i in range(octets)]\n",
+      "expects": "test_the_header_answers_as_the_rules_do",
+      "path": "bcir/asn1/views.py"
+    }
+  ]
+}
