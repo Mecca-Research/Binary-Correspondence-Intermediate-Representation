@@ -412,6 +412,16 @@ def test_the_text_of_a_table():
             raise AssertionError(said)
 
 
+def test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in():
+    """A field that something is told has a place among what the runtime keeps, and so has each structure around it."""
+    said = "a field in a structure that is absent and tells a size, set"
+    row = next(row for row in own_rows.TELLING if row.what == said)
+    made = cgen.generate({"c": _Pair(said, specification(row.text)).tables}, prefix="t_").source
+    ops = re.findall(r"^\{\.kind = ([^\"]*)\.name = \"([^\"]+)\"", made, re.M)
+    kept = [name for members, name in ops if ".noted = 1" in members]
+    assert kept == ["#Load", "#Load.a", "#Load.s", "#Load.s.n"] and len(ops) == 6, ops
+
+
 def test_a_value_of_no_form_that_the_runtime_has_is_none():
     shape = _Pair(
         "", specification(_BY_PER, "Load ::= SEQUENCE { a INTEGER, b CHOICE { c NULL } }")

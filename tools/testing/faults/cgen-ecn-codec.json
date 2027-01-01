@@ -25,7 +25,8 @@
   "bcir.tests.test_cgen_ecn_codec:test_the_text_of_a_table",
   "bcir.tests.test_cgen_ecn_codec:test_what_a_message_announces_costs_what_the_header_says",
   "bcir.tests.test_cgen_ecn_codec:test_what_is_too_long_for_the_runtime_is_refused_by_name",
-  "bcir.tests.test_cgen_ecn_codec:test_what_the_rows_need_that_has_no_table_is_refused_by_name"
+  "bcir.tests.test_cgen_ecn_codec:test_what_the_rows_need_that_has_no_table_is_refused_by_name",
+  "bcir.tests.test_cgen_ecn_codec:test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in"
  ],
  "faults": [
   {
@@ -268,7 +269,7 @@
   },
   {
    "label": "CX-35 nothing kept of what stands around an element that is referred to",
-   "expects": "test_the_rows_of_the_oracle_by_compiled_tables",
+   "expects": "test_what_is_kept_of_an_element_is_said_of_all_that_it_stands_in",
    "path": "bcir/asn1/cgen_ecn_codec.py",
    "old": "                above[states[state]].append(n)\n",
    "new": "                above[states[state]]\n"
