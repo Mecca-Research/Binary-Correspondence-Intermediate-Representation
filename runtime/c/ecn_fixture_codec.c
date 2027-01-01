@@ -1536,3 +1536,43 @@ static const bcir_ecn_op ecn_fixture_nest_op[5] = {
 };
 const bcir_ecn_codec ecn_fixture_nest = {.whole = &ecn_fixture_nest_whole_1, .withins = 1,
     .needs = &ecn_fixture_nest_needs_1};
+
+static const bcir_ecn_op ecn_fixture_last_op[4];
+static const bcir_ecn_want ecn_fixture_last_want_1 = {.slots = 1, .used = 1};
+static const bcir_ecn_way ecn_fixture_last_way_1[1] = {{.want = &ecn_fixture_last_want_1}};
+static const bcir_ecn_want ecn_fixture_last_want_2 = {.slots = 1, .ways = 1, .way = ecn_fixture_last_way_1};
+static const bcir_ecn_pointer ecn_fixture_last_pointer_1 = {.told = {.by = BCIR_ECN_BY_FIELD_SET,
+    .form = BCIR_ECN_INTEGER, .sets = 1, .key = 1}, .unit = 1};
+static const bcir_ecn_presence ecn_fixture_last_presence_1 = {.name = "#Load.m", .by = {.by = BCIR_ECN_BY_POINTER,
+    .form = BCIR_ECN_INTEGER}, .start = &ecn_fixture_last_pointer_1};
+static const bcir_ecn_member ecn_fixture_last_member_1[3] = {{.op = &ecn_fixture_last_op[1]},
+    {.op = &ecn_fixture_last_op[2], .optional = &ecn_fixture_last_presence_1}, {.op = &ecn_fixture_last_op[3]}};
+static const bcir_ecn_parts ecn_fixture_last_parts_1 = {.member = ecn_fixture_last_member_1, .members = 3};
+static const bcir_ecn_frame ecn_fixture_last_frame_1[1] = {{.key = 1, .slots = 1, .want = &ecn_fixture_last_want_2}};
+static const bcir_ecn_box ecn_fixture_last_box_1 = {.unit = 1};
+static const bcir_ecn_number ecn_fixture_last_number_1 = {.limits = {.form = BCIR_ECN_INTEGER, .least = 1, .most = 1,
+    .high = 65535}};
+static const bcir_ecn_box ecn_fixture_last_box_2 = {.fixed = 1, .unit = 1, .size = 16};
+static const uint8_t ecn_fixture_last_octets_1[1] = {0xb8};
+static const bcir_ecn_blank ecn_fixture_last_blank_1 = {.pattern = {.octets = ecn_fixture_last_octets_1, .size = 5}};
+static const uint8_t ecn_fixture_last_octets_2[1] = {0xe0};
+static const bcir_ecn_blank ecn_fixture_last_blank_2 = {.pattern = {.octets = ecn_fixture_last_octets_2, .size = 3}};
+static const bcir_ecn_told ecn_fixture_last_told_1 = {.by = BCIR_ECN_BY_CONTAINER, .form = BCIR_ECN_INTEGER};
+static const bcir_ecn_box ecn_fixture_last_box_3 = {.unit = 3, .told = &ecn_fixture_last_told_1};
+static const uint8_t ecn_fixture_last_octets_3[1] = {0x80};
+static const bcir_ecn_whole ecn_fixture_last_whole_1 = {.op = &ecn_fixture_last_op[0], .unit = 8,
+    .fill = {.octets = ecn_fixture_last_octets_3, .size = 1}};
+static const bcir_ecn_needs ecn_fixture_last_needs_1 = {.deep = 4979, .read = 1920, .read_each = 1, .write = 3728,
+    .write_each = 32, .write_octet = 3};
+static const bcir_ecn_op ecn_fixture_last_op[4] = {
+{.kind = BCIR_ECN_OP_PARTS, .noted = 1, .frames = 1, .name = "#Load", .frame = ecn_fixture_last_frame_1,
+        .box = &ecn_fixture_last_box_1, .of = {.parts = &ecn_fixture_last_parts_1}},
+{.kind = BCIR_ECN_OP_NUMBER, .carries = 1, .noted = 1, .name = "#Load.n", .box = &ecn_fixture_last_box_2,
+        .of = {.number = &ecn_fixture_last_number_1}},
+{.kind = BCIR_ECN_OP_BLANK, .name = "#Load.m", .box = &ecn_fixture_last_box_1,
+        .of = {.blank = &ecn_fixture_last_blank_1}},
+{.kind = BCIR_ECN_OP_BLANK, .name = "#Load.z", .box = &ecn_fixture_last_box_3,
+        .of = {.blank = &ecn_fixture_last_blank_2}},
+};
+const bcir_ecn_codec ecn_fixture_last = {.whole = &ecn_fixture_last_whole_1, .keys = 1,
+    .needs = &ecn_fixture_last_needs_1};

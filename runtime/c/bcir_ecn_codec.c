@@ -3856,13 +3856,14 @@ static void read_number_op(machine *m, const op_t *op, uint64_t at, uint64_t end
 
 static void read_blank(machine *m, const op_t *op, uint64_t at, uint64_t end) {
   const bcir_ecn_blank *b = op->of.blank;
-  uint64_t size = b->pattern.size, stop;
+  uint64_t size = b->pattern.size, stop, last;
   if (extent(m, op, at, end, &size, &stop) < 0) return;
   if (stop - at < size && !(b->filled && op->box->fixed)) {
     refuse(m, op->name, "its space does not hold its pattern");
     return;
   }
-  if (!least(m, op, size, at, &stop)) return;
+  last = stop; /* the space stays as long as it is, and what the pattern leaves of it belongs to nothing */
+  if (!least(m, op, size, at, &last)) return;
   if (!b->filled && !spare(m, op, stop - at - size)) return;
   m->result = number_value(b->filled ? BCIR_ECN_NOTHING : BCIR_ECN_NULL, 0);
   m->pos = stop;

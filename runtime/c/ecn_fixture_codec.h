@@ -104,4 +104,7 @@ enum { ecn_fixture_nest_within = 0, ecn_fixture_nest_nulls = 1, ecn_fixture_nest
 enum { ecn_fixture_nest_within_within = 0, ecn_fixture_nest_within_nulls = 1, ecn_fixture_nest_within_ones = 2 };
 extern const bcir_ecn_codec ecn_fixture_nest;
 
+enum { ecn_fixture_last_n = 0, ecn_fixture_last_m = 1, ecn_fixture_last_z = 2 };
+extern const bcir_ecn_codec ecn_fixture_last;
+
 #endif

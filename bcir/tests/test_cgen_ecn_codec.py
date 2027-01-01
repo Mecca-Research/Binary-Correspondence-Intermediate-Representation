@@ -32,7 +32,7 @@ from random import Random
 from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1.cgen_ecn_codec import NotGenerated, Shapes
 from bcir.asn1.codec import NULL
-from bcir.asn1.ecn_builtin import PerChoice, PerList, PerParts
+from bcir.asn1.ecn_builtin import PER, PerChoice, PerList, PerParts
 from bcir.asn1.ecn_codec import Codec
 from bcir.asn1.ecn_defined import MAX_BITS
 from bcir.asn1.ecn_plan import Planner
@@ -1157,6 +1157,74 @@ def test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_eleme
             pairs.append(pair)
     counts = _hold(pairs, _told(questions), _CC, ("-O1",))
     assert counts == {("e", "OK"): len(pairs), ("d", "OK"): len(pairs)}, counts
+
+
+def test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare():
+    """With an octet behind its encoding the space of such a NULL has six bits that belong to nothing. #OUTER adds
+    fewer bits than its unit has (X.692 25.3.4): the six and the two that are left of the last unit are a whole
+    octet. The runtime gave the six to #OUTER once the two were taken for it, and read the value of the octets
+    before them, where the oracle refuses. Random specifications three deep found it, one in four hundred."""
+    if _CC is None:
+        return
+    # The fixture `last`: a NULL of three bits whose space the end of the whole encoding ends, in units of three. The
+    # component before it may be absent, so that nothing but the encoding says where the structure ends.
+    text = next(one.text for one in fixtures.FIXTURES if one.name == "last")
+    pair = _Pair("a NULL that the whole encoding ends", specification(text))
+    whole, tails = (
+        "000000000001000010111111",
+        ("11111110", "11111111", "00000000", "1", "111", "1" * 16),
+    )
+    assert told(pair.oracle, "e", {"m": NULL, "z": NULL}) == ("OK", whole)
+    behind = told(pair.oracle, "d", whole + tails[0])
+    assert behind == ("REFUSED", "#Load.z: 6 bits of its space belong to nothing in it"), behind
+    questions = []
+    for value in ({"m": NULL, "z": NULL}, {"z": NULL}):
+        bits = told(pair.oracle, "e", value)[1]
+        questions += [Question(0, "e", value), Question(0, "d", bits)]
+        questions += [Question(0, way, bits + tail) for way in "dag" for tail in tails]
+    counts = _hold([pair], questions + _told(questions))
+    assert counts["d", "OK"] == 4 and counts["d", "REFUSED"] == 4 * len(tails), counts
+
+
+def test_a_type_that_contains_itself_by_compiled_tables():
+    """A type that contains itself through a structure, a list or a choice has tables, and as much scratch memory as is
+    told is enough for them. A string that contains itself and nothing else has no value (X.680 3.8.61), so that its
+    values have no shape: no tables are written for it, and the words say why."""
+    if _CC is None:
+        return
+    r, pairs, questions, refused = Random(8), [], [], 0
+    for types, valued in sets.WITHIN_ITSELF:
+        kind = _harbour(types).module.types["Load"]
+        for by in PER:
+            for objects in (f"Dock #ENCODINGS ::= {by}", sets._parted(by)):
+                spec = specification(objects, types)
+                if valued:
+                    pairs.append(_Pair(f"{by}: {types}", spec))
+                    continue
+                asked = spec.structure("Yard", "#Load"), spec.set("Yard", "Dock")
+                Planner(spec).codec(*asked)
+                try:
+                    cgen.generate({"c0": cgen.plan(spec, *asked)}, prefix="t_")
+                except NotGenerated as refusal:
+                    assert "contains itself and nothing else" in str(refusal), str(refusal)
+                    refused += 1
+                else:
+                    raise AssertionError((types, by, "has tables"))
+        if not valued:
+            continue
+        for length in (4, 40, 200):
+            budget = Budget(length=length, bits=9 * length, depth=4, items=3)
+            value = as_octets(kind, random_value(kind, r, budget=budget, octets=None), TEXT)
+            for at in range(len(pairs) - 2 * len(PER), len(pairs)):
+                data = pairs[at].oracle.encode(value)
+                bits = "".join(f"{octet:08b}" for octet in data)
+                questions += [Question(at, "e", value), Question(at, "d", bits)]
+                questions += [Question(at, "a", bits), Question(at, "g", bits)]
+                questions += [Question(at, "d", bits[:-8]), Question(at, "d", bits + "0" * 8)]
+    counts = _hold(pairs, questions + _told(questions), _CC, ("-O1",))
+    assert refused == 2 * len(PER) * sum(not valued for _types, valued in sets.WITHIN_ITSELF)
+    assert min(counts[way, "OK"] for way in "edag") >= len(questions) // 6, counts
+    assert counts["d", "REFUSED"] >= len(questions) // 6, counts
 
 
 def _least(rail: Rail, questions: list[Question], full: list[Answer]) -> list[int]:

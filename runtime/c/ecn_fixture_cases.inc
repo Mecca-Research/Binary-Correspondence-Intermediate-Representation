@@ -303,3 +303,15 @@ ECN_REFUSES(nest, "ff", "#Load")
 ECN_REFUSES(nest, "8000", "#Load")
 ECN_REFUSES(nest, "c0000000", "#Load")
 ECN_REFUSES(nest, "000800", "#Load")
+ECN_CODEC(last)
+ECN_WRITES(last, 24, "0010bf",
+    "i3 a b b ",
+    "i3 c16\" b b ")
+ECN_WRITES(last, 24, "0000ff",
+    "i3 a a b ",
+    "i3 c0\" a b ")
+ECN_REFUSES(last, "0010bffe", "#Load.z")
+ECN_REFUSES(last, "0010bfff", "#Load.z")
+ECN_REFUSES(last, "0010bf00", "#Load.z")
+ECN_REFUSES(last, "0000ffff", "#Load.z")
+ECN_REFUSES(last, "0010", "#Load.m")

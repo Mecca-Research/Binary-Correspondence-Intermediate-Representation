@@ -306,6 +306,39 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
     the entry named. The whole gate passes on LLVM 23 and on the host's compilers, its replay of the lowering's fuzz
     target under ASan and UBSan among them. `cpp-facade.json` has four defects of the list, each caught by the test.
 
+- **2027-01-01 — IF-5: a type that contains itself, and a NULL that the whole encoding ends: what the scratch work found on the way, repaired**
+  (`bcir/asn1/ecn_generated.py`, `bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.c`;
+  `test_asn1_x692_sets.py`, `test_cgen_ecn_codec.py`).
+  - **What was wrong.**
+    - *A structure without an end.* X.692 11.3.4.3 d) gives what a string contains the structure of the type that is
+      contained. That structure was made anew each time that it was asked. For `Load ::= OCTET STRING (CONTAINING
+      Load)`, and for two strings that contain each other, it had no end, and the planner that walks all of it did
+      not come back. A type that contains itself through a SEQUENCE, a list or a CHOICE was planned, since the
+      components of a constructor are made once.
+    - *A shape without an end.* With the structure repaired the generator went round the plan of such a string for
+      the shape of its values, up to Python's limit. The runtime has what a string contains as the value itself, and
+      a string that contains nothing but itself has no value.
+    - *The space of a NULL.* Where the end of the whole encoding ends the space of a NULL, and an octet stands behind
+      the encoding, the space has more units than the pattern takes. The oracle refuses that: the bits behind the
+      pattern belong to nothing. The runtime cut the space to the pattern wherever what was left could be what
+      #OUTER adds, and asked that of a space which had already given #OUTER the rest of its last unit: six bits and
+      two, a whole octet, which #OUTER never adds (25.3.4). So it read the value of the octets before. Random
+      specifications three deep found it, one in four hundred.
+  - **What is built.** The structure of what a string contains is made once for a type and the module that writes
+    it. The generator marks an operation whose shape it is working out, and refuses by name a string that contains
+    itself and nothing else: X.680 3.8.61 leaves it to the writer of a module that a type has a value. The runtime
+    keeps the space of a NULL as long as it is, as it keeps a number's.
+  - **Evidence.** A structure that had no end has six to eleven places. Each of seven types that contain themselves
+    is planned by each set of PER, as one and part by part; the four that have values have the encodings of the
+    rules, and tables whose answers are the oracle's with as much scratch memory as is told. A small specification
+    of the NULL's case is a test: six questions on which the runtime as it was differs. Of 73,035 questions of 800
+    random specifications three deep and 22,012 of 240 four deep, the runtime answers all as the oracle does, but
+    for five where the test rail's 128 kilobytes of scratch memory were too few; with the amount that the runtime
+    tells those have the oracle's answers too.
+  - **Known and not fixed.** What is told for a specification with elements without bits is large. A message of 75
+    bits that is a list of 65,538 empty strings takes 2.1 megabytes to decode, and 369 are told for it: the count
+    goes by what the specification admits for a message of that length, not by the message.
+
 - **2027-01-01 — IF-23: RFC 9846's requirements traced to lines and tests, two repaired, and a packet for an outside review**
   (`bcir/tls/engine.py`; `test_tls_traced.py`, `test_tls.py`; `tls-traced.json`;
   `docs/security/TLS13_REVIEW_PACKET.md`).
@@ -375,7 +408,8 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
   - **Found on the way.** `Load ::= OCTET STRING (CONTAINING Load)` is never planned: the oracle's planner does not
     come back from it (`ecn_plan._uniform`). And for one random specification of depth 3 in 400 (seed 205 of
     `asn1_x692_peer`) the C takes an encoding with bits behind it that the oracle refuses, where a NULL's space goes
-    to the end of #OUTER in units of three bits. Both are so on the tree before this work, and neither is repaired.
+    to the end of #OUTER in units of three bits. Both are so on the tree before this work, and neither is repaired
+    here: the entry on a type that contains itself, of the same day, repairs both.
 
 - **2027-01-01 — IF-5: the four sets of PER in X.692's codec in C**
   (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `bcir/asn1/ecn_builtin.py`;

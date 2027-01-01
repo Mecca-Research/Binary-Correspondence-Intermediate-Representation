@@ -37,7 +37,9 @@
   "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
   "bcir.tests.test_cgen_ecn_codec:test_what_is_told_is_a_few_times_what_a_call_takes",
   "bcir.tests.test_cgen_ecn_codec:test_an_output_that_is_too_small_takes_no_more_scratch_memory_than_is_told_for_it",
-  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_elements"
+  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_elements",
+  "bcir.tests.test_cgen_ecn_codec:test_a_type_that_contains_itself_by_compiled_tables",
+  "bcir.tests.test_cgen_ecn_codec:test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare"
  ],
  "faults": [
   {
@@ -2566,6 +2568,27 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "  return a != 0u && b > UINT64_MAX / a ? UINT64_MAX : a * b;\n",
    "new": "  return a * b;\n"
+  },
+  {
+   "label": "CX-362 a string that contains itself alone gone round for its shape, where it is refused by name",
+   "expects": "test_a_type_that_contains_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        if made is _IN_WORK:\n",
+   "new": "        if made is NotGenerated:\n"
+  },
+  {
+   "label": "CX-363 an operation whose shape is being worked out not marked",
+   "expects": "test_a_type_that_contains_itself_by_compiled_tables",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            self._made[id(op)] = _IN_WORK\n",
+   "new": "            pass\n"
+  },
+  {
+   "label": "CX-364 the space of a NULL cut to what holds its pattern, what #OUTER adds taken twice (25.3.4)",
+   "expects": "test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  if (!least(m, op, size, at, &last)) return;\n  if (!b->filled && !spare(m, op, stop - at - size)) return;\n",
+   "new": "  if (!least(m, op, size, at, &last)) return;\n  stop = last;\n  if (!b->filled && !spare(m, op, stop - at - size)) return;\n"
   }
  ]
 }

@@ -9,7 +9,8 @@
   "bcir.tests.test_asn1_x692_sets:test_what_a_structure_without_a_type_does_not_say_is_refused",
   "bcir.tests.test_asn1_x692_sets:test_a_structure_without_a_type_is_at_most_so_deep",
   "bcir.tests.test_asn1_x692_sets:test_per_part_by_part_is_what_it_is_as_one",
-  "bcir.tests.test_asn1_x692_sets:test_bits_that_are_no_whole_octets_contain_no_encoding_by_rules_of_octets"
+  "bcir.tests.test_asn1_x692_sets:test_bits_that_are_no_whole_octets_contain_no_encoding_by_rules_of_octets",
+  "bcir.tests.test_asn1_x692_sets:test_a_type_that_contains_itself_has_a_structure_with_an_end"
  ],
  "faults": [
   {
@@ -564,6 +565,13 @@
    "path": "bcir/asn1/ecn_builtin.py",
    "old": "    if bits is None and rule.read is None:\n        bits = in_octets\n",
    "new": "    if bits is None and rule.read is None:\n        bits = None\n"
+  },
+  {
+   "label": "XE-1132 the structure of what a string contains made anew each time that it is asked (11.3.4.3 d)",
+   "expects": "test_a_type_that_contains_itself_has_a_structure_with_an_end",
+   "path": "bcir/asn1/ecn_generated.py",
+   "old": "                held = self._inside.get((id(module), id(kind)))\n",
+   "new": "                held = None\n"
   }
  ]
 }

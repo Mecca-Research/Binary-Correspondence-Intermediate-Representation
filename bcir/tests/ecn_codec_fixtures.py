@@ -480,6 +480,24 @@ FIXTURES = (
       ones IA5String (FROM ("a")) (SIZE (0..7)) }""",
       ({"within": {"nulls": [], "ones": ""}, "nulls": [NULL, NULL], "ones": "aaa"}, {"nulls": [], "ones": "a"}),
       ({"nulls": [], "ones": "b"},), ("ff", "8000", "c0000000", "000800")),
+    # A NULL that the end of the whole encoding ends, behind a component that may be absent: its space has the units
+    # of its pattern and no other, and what #OUTER adds is less than an octet (25.3.4).
+    Fixture("last", """
+      #There ::= #OPTIONAL
+      there {< REFERENCE:r >} #There ::= { START-POINTER r PRESENCE DETERMINED BY pointer }
+      #At ::= #INT (0..65535)
+      at #At ::= { ENCODING { ENCODING-SPACE SIZE 16 ENCODING positive-int } }
+      #Mark ::= #NUL
+      mark #Mark ::= { ENCODING-SPACE NULL-PATTERN bits:'10111'B }
+      #Last ::= #NUL
+      last #Last ::= { ENCODING-SPACE SIZE variable-with-determinant MULTIPLE OF 3 DETERMINED BY container USING OUTER
+        NULL-PATTERN bits:'111'B }
+      #Load ::= #CONCATENATION { n #At, m #Mark OPTIONAL-ENCODING #There, z #Last }
+      load #Load ::= { ENCODE STRUCTURE { n at, m mark OPTIONAL-ENCODING there {< n >}, z last STRUCTURED WITH
+        { ENCODING-SPACE CONCATENATION ALIGNMENT none } } }
+      outer #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING one }
+      Dock #ENCODINGS ::= { load | outer }""",
+      "", ({"m": NULL, "z": NULL}, {"z": NULL}), (), ("0010bffe", "0010bfff", "0010bf00", "0000ffff", "0010")),
 )  # fmt: skip
 
 

@@ -14,6 +14,7 @@ What this module has no table for is refused by name (`NotGenerated`):
   and of the strings that X.691 30.6 has, but for UTF8String;
 * contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2), whichever rules those
   are: the Python rail has the octets of such contents as the value, and the runtime the value itself;
+* a string that contains itself and nothing else: it has no value (X.680 3.8.61), and so no shape of one;
 * values of the categories real, objectidentifier and time, and the characters of GeneralString and its like;
 * a DEFAULT in which the order of a SET OF or the zeros at the end of named bits mean nothing;
 * numbers beyond 64 bits, and bitstrings beyond 64 bits in a transform or where they tell their own end;
@@ -324,6 +325,8 @@ _OF_TYPES = {
 
 
 _NOT_OPEN = "BCIR writes no tables for open types (X.692 23.10)"
+#: In the place of the shape of an operation whose shape is being worked out.
+_IN_WORK = object()
 
 
 def _form(category: str, name: str) -> str:
@@ -363,7 +366,17 @@ class Shapes:
 
     def of(self, op: Op) -> Shape:
         made = self._made.get(id(op))
+        if made is _IN_WORK:
+            # The parts of a structure and the elements of a list are asked when they are needed, so that a structure
+            # within itself has a shape. What a string contains is the value itself here, which has no shape where the
+            # string contains nothing but itself. X.680 3.8.61 leaves it to the writer of a module that a type has a
+            # value.
+            raise NotGenerated(
+                f"{op.name}: it contains itself and nothing else, so that it has no value (X.680 3.8.61): BCIR "
+                f"writes no tables for it"
+            )
         if made is None:
+            self._made[id(op)] = _IN_WORK
             made = self._made[id(op)] = self._shape(op)
         return made
 
