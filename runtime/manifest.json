@@ -177,6 +177,12 @@
       "sources": ["bcir_intel_q15.c"],
       "options": ["-O3"]
     },
+    "bcir_intel_tiles": {
+      "class": "hosted_tool",
+      "sources": ["bcir_intel_tiles.c"],
+      "link": ["m"],
+      "options": ["-O3", "-ffp-contract=off"]
+    },
     "bcir_decoder_pack": {
       "class": "hosted_tool",
       "sources": ["bcir_decoder_pack.c"],

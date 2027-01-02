@@ -219,3 +219,15 @@ separately from the B0 projection and activation trial. Keep the 960
 known temporal repairs separate from transfer to unseen constructions
 and dated public letters. Any production promotion requires repeated
 end-to-end wins on the intended CPU and the original numerical contract.
+
+## Intel Phase 3
+
+Use the [training and layout profile](../database/tools/intel_driver/phase3/README.md)
+to separate two experiments. Stable accumulation for a shared embedding
+changes the learned state and needs fresh matched runs. A new schedule
+for the same projection must preserve the original FP32 order, gradients,
+clipping and checkpoint. Compare each against its own Phase 2 control.
+Measure setup and per-use costs for StreamPack, layouts and checked
+evidence. Run all 24 profiles and record any missing script coverage of
+external reading tests explicitly. Publish separate Intel compiler,
+oneMKL, oneDNN and OpenVINO comparisons in the warehouse.

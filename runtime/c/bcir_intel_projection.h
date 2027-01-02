@@ -3,9 +3,21 @@
 #ifndef BCIR_INTEL_PROJECTION_H
 #define BCIR_INTEL_PROJECTION_H
 #include <stddef.h>
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Optional layer-zero input to wedge backward, before clipping. Equal
+ * ids must imply a shared differentiable source with NO positional,
+ * contextual or stochastic transform. Never use for independent inputs.
+ * Arrays are distinct and finite. Counts in elements. z and dc have
+ * [batch,time,rank], dp has rank*(rank-1)/2 columns. Mutates only the
+ * second dp and dc scratch rows of tied sequences. Returns 0 on success
+ * and -1 without writes on invalid dimensions, buffers or projections. */
+int bcir_tied_wedge(size_t batch, size_t time, size_t rank,
+                    const uint32_t *ids, size_t nids,
+                    const float *z, size_t nz, float *dp, size_t np,
+                    float *dc, size_t nc);
 /* Bit i admits tier i. 0 = scalar, 1 = AVX2 6x16, 2/3 = AVX-512 8/12x32.
  * A feature bit only authorizes testing. The caller selects a tier. */
 unsigned bcir_projection_tiers(void);

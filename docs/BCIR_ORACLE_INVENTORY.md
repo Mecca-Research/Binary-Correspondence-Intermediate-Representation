@@ -139,7 +139,7 @@ modules on each rail.
 A unit that names a package mirrors it as a whole, and is not counted against any one
 of its modules above. The units that name no oracle module are native-only (the model
 loaders and kernels, the quarantine, the driver hooks, the shared digests) or speak
-through another unit's interface: `bcir_ai_microbench.c`, `bcir_asm_avx2.c`, `bcir_asn1_bench.c`, `bcir_digest_hw.c`, `bcir_intel_projection.c`, `bcir_intel_q15.c`, `bcir_llama.c`, `bcir_llama_cli.c`, `bcir_per_plan.c`, `bcir_plan.c`, `bcir_q8_model.c`, `bcir_qualify_cli.c`, `bcir_quarantine.c`, `bcir_quarantine_recover.c`, `bcir_runtime_channel.c`, `bcir_sha256.c`, `bcir_tensor.c`, `bcir_uc_bpe.c`, `bcir_uc_catalog.c`, `bcir_uc_idna.c`, `bcir_uc_segment.c`, `bcir_uc_source.c`, `bcir_uc_text.c`, `bcir_unicode.c`.
+through another unit's interface: `bcir_ai_microbench.c`, `bcir_asm_avx2.c`, `bcir_asn1_bench.c`, `bcir_digest_hw.c`, `bcir_intel_projection.c`, `bcir_intel_q15.c`, `bcir_intel_tiles.c`, `bcir_llama.c`, `bcir_llama_cli.c`, `bcir_per_plan.c`, `bcir_plan.c`, `bcir_q8_model.c`, `bcir_qualify_cli.c`, `bcir_quarantine.c`, `bcir_quarantine_recover.c`, `bcir_runtime_channel.c`, `bcir_sha256.c`, `bcir_tensor.c`, `bcir_uc_bpe.c`, `bcir_uc_catalog.c`, `bcir_uc_idna.c`, `bcir_uc_segment.c`, `bcir_uc_source.c`, `bcir_uc_text.c`, `bcir_unicode.c`.
 
 ## C++ twins
 

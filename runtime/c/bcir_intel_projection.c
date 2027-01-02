@@ -116,3 +116,37 @@ int bcir_project(unsigned tier, size_t m, size_t k, size_t n,
         reference(m,k,n,0,x,w,out);
     return 0;
 }
+
+/* At the second token v=z0. Along the shared-input subspace z1=z0 the
+ * exterior product and contraction are identically zero. Eliminate only
+ * that output's derivative, BEFORE the reverse prefix scan. This preserves
+ * later suffix contributions to both tokens and avoids +/-1e6 terms in
+ * projection, normalization and embedding reductions. */
+int bcir_tied_wedge(size_t batch, size_t time, size_t rank,
+                    const uint32_t *ids, size_t nids,
+                    const float *z, size_t nz, float *dp, size_t np,
+                    float *dc, size_t nc) {
+    size_t limit = SIZE_MAX / sizeof(float);
+    if (!ids || !z || !dp || !dc || !batch || !time ||
+        rank < 2 || rank > 64 || batch > limit/time) return -1;
+    size_t rows = batch*time;
+    size_t pairs = rank*(rank-1)/2;
+    if (nids < rows || rows > SIZE_MAX/sizeof(uint32_t) ||
+        rows > limit/rank || rows > limit/pairs ||
+        nz < rows*rank || np < rows*pairs || nc < rows*rank) return -1;
+    if (time == 1) return 0;
+    /* Validate the whole batch first. Never partly rewrite invalid input. */
+    for (size_t r = 0; r < rows; r += time) {
+        if (ids[r] != ids[r+1]) continue;
+        for (size_t i = 0; i < rank; ++i) {
+            float a = z[r*rank+i];
+            if (!isfinite(a) || a != z[(r+1)*rank+i]) return -1;
+        }
+    }
+    for (size_t r = 0; r < rows; r += time) {
+        if (ids[r] != ids[r+1]) continue;
+        for (size_t i = 0; i < pairs; ++i) dp[(r+1)*pairs+i] = 0.0f;
+        for (size_t i = 0; i < rank; ++i) dc[(r+1)*rank+i] = 0.0f;
+    }
+    return 0;
+}
