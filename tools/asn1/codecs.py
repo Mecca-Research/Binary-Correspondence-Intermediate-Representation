@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""IF-1, IF-4: the generated C of 3GPP's protocols, held to the oracle on random values.
+"""IF-1, IF-4: the generated C of 3GPP's protocols, and of ITU-T's and ETSI's, held to the oracle on random values.
 
     python3 tools/asn1/codecs.py --sources DIR                     # every protocol, as CI does
     python3 tools/asn1/codecs.py --sources DIR --only ts38413      # one of them
@@ -30,7 +30,10 @@ type that has a value:
   such an item (`cgen.generate(..., later=True)`), sends on the same octets.
 
 What is not held: a type whose table has no row to take a value from. What an OCTET STRING contains (X.682 11)
-is octets to the C, and its type is held on its own.
+is octets to the C, and its type is held on its own. A number that the C has no room for, one past 64 bits of
+an INTEGER with a bound, is read by the C as its limit and is not given to it to write; the line says how many
+there were. A source of another body than 3GPP that has a module that compiles and is not among the protocols is
+in `NOT_HELD`, with the reason: its modules are read all the same, for the protocols that import them.
 
 Each protocol has a line, with the number of its findings, and each of the first of them one of its own. The
 exit code is 1 when there is one, and 2 when the check could not run: no compiler, or no sources.
@@ -100,6 +103,20 @@ PROTOCOLS = {
     "ts38423": "baper",
     "ts38455": "baper",
     "ts38473": "baper",
+    # What ITU-T and ETSI publish as files: remote operations and TCAP, which MAP and CAP are written in, and
+    # the ITS messages (the Common Data Dictionary, CAM and DENM), in unaligned PER.
+    "x880": "ber",
+    "q773": "ber",
+    "etsi-its": "buper",
+}
+
+#: The sources of the other bodies that have a module that compiles and no protocol here, each with the reason.
+NOT_HELD = {
+    "q775": "its modules define classes of the notation, and no type",
+    "etsi101671": (
+        "Password-Name holds an OBJECT IDENTIFIER to one value. No rule sees that, and the checker alone holds "
+        "a value to it (LangRef 17): the C reads another, where this check expects every violation refused"
+    ),
 }
 
 #: The canonical form of each of these rules, which is what the generated C writes.
@@ -130,6 +147,7 @@ class Row:
     later: int = 0
     source: int = 0
     seconds: float = 0.0
+    limit: int = 0
     no_value: list = dataclasses.field(default_factory=list)
     findings: list = dataclasses.field(default_factory=list)
 
@@ -139,7 +157,8 @@ class Row:
             f"{self.opened} open types read as values, {self.respelled} spelled in another way, "
             f"{self.damaged} damaged ({self.read} read), {self.relayed} of the next version ({self.later} with an "
             f"alternative or an item of it), {self.source >> 10} KB of C, {self.seconds:.0f} s; "
-            f"no value: {', '.join(self.no_value) or 0}; findings: {len(self.findings)}"
+            f"no value: {', '.join(self.no_value) or 0}; past what C carries: {self.limit}; "
+            f"findings: {len(self.findings)}"
         )
 
 
@@ -537,7 +556,12 @@ class _Questions:
         row.values += 1
         row.octets += len(want)
         octets = as_octets(kind, value, tool.carrier(self.writes))
-        if self._constant(at, root, value) or self._constant(at, root, octets):
+        # A value that the C has no room for: it reads the octets as its limit, and is given nothing to write.
+        beyond = _oracle(self.model, root, want, self.writes) == f"ERR {_LIMIT}"
+        row.limit += beyond
+        if beyond:
+            pass
+        elif self._constant(at, root, value) or self._constant(at, root, octets):
             asked = f"e {len(self.values) - 1}"
             self._ask(asked, root, f"seed {seed}: written", f"OK 0 {want.hex()}")
         else:
@@ -552,7 +576,9 @@ class _Questions:
                 answer = _oracle(self.model, root, data, reading)
                 if how == "whole" or (how == "respelled" and op == "d "):
                     said = answer.split()[-1] if how == "whole" else self._meant(kind, data)
-                    if said != want.hex():
+                    if how == "whole" and beyond:
+                        pass  # the limit is the answer
+                    elif said != want.hex():
                         row.findings.append(
                             f"{root}: seed {seed}: the oracle does not read its {how} octets"
                         )
@@ -736,9 +762,10 @@ def lower(directory: str) -> None:
     manifest = C.load_manifest()
     modules = []
     for source in manifest["sources"]:
-        if source["id"] in PROTOCOLS:
-            with open(os.path.join(directory, C.source_file(source)), "rb") as fh:
-                modules += C.extract_source(source, fh.read())
+        if (
+            source["id"] in PROTOCOLS or source["id"] in NOT_HELD
+        ):  # the second for what imports them
+            modules += C.extract_source(source, C.read_source(directory, source))
     order = [source["id"] for source in manifest["sources"]]
     _lower(modules, order, _LOWERED)
     _lower([_in_its_next(module) for module in modules], order, _NEXT)

@@ -25,6 +25,10 @@ Options:
                             verified before any payload is returned
     --transcode TYPE        read DER on stdin and write JER for TYPE to stdout, or the
                             reverse with --jer; the value never leaves the type model
+    --earlier FORM          read a form that an earlier edition of X.680 allowed and this one
+                            refuses, named by the clause that refuses it. "X.680 51.8.3" is the
+                            one there is: a user-defined constraint in an inner type constraint
+                            that stands beside other elements, as X.880's module of 1994 has it
 
 Exit status is 0 on success and 1 on any lexical, syntactic, or semantic fault; every
 diagnostic carries `file:line:column`, so the output drops straight into an editor. The encoding
@@ -41,7 +45,7 @@ from bcir.asn1.jer_bounded import JerBoundedError
 
 from .lexer import Asn1SyntaxError
 from .lower import Asn1SemanticError, compile_module
-from .parser import parse_module
+from .parser import earlier_readings, parse_module
 from .printer import print_module
 
 
@@ -94,6 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     mode, encode_type, decode_type = "list", None, None
     use_hex = ber = jer = basic = framed = False
     transcode_type = None
+    named: list[str] = []
     paths: list[str] = []
     index = 0
     while index < len(args):
@@ -116,6 +121,12 @@ def main(argv: list[str] | None = None) -> int:
                 sys.stderr.write(f"bcir-asn1c: {arg} needs a type name\n")
                 return 1
             mode, transcode_type = "transcode", args[index]
+        elif arg == "--earlier":
+            index += 1
+            if index >= len(args):
+                sys.stderr.write(f"bcir-asn1c: {arg} needs the name of a form\n")
+                return 1
+            named.append(args[index])
         elif arg in ("--encode", "--decode"):
             index += 1
             if index >= len(args):
@@ -136,22 +147,27 @@ def main(argv: list[str] | None = None) -> int:
     if not paths:
         sys.stderr.write("bcir-asn1c: no input files\n")
         return 1
+    try:
+        earlier = earlier_readings(named)
+    except ValueError as exc:
+        sys.stderr.write(f"bcir-asn1c: {exc}\n")
+        return 1
 
     status = 0
     for path in paths:
         try:
             text = open(path, encoding="utf-8-sig").read()  # a byte order mark is no part of it
             if mode == "print":
-                node = parse_module(text, path)
+                node = parse_module(text, path, earlier)
                 _tell_passed_over(node, path)
                 sys.stdout.write(print_module(node))
                 continue
-            lowered = compile_module(text, path)
+            lowered = compile_module(text, path, None, earlier)
             if mode != "check":
                 _tell_passed_over(lowered.index.node, path)
             if mode == "check":
-                node = parse_module(text, path)
-                if parse_module(print_module(node), f"{path}<printed>") != node:
+                node = parse_module(text, path, earlier)
+                if parse_module(print_module(node), f"{path}<printed>", earlier) != node:
                     sys.stderr.write(
                         f"{path}: round-trip law failed: printing the "
                         f"parsed module yields a different module\n"

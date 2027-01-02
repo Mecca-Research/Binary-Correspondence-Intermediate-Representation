@@ -2544,10 +2544,11 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
     // ------------------------------------------------------------------------
     // R25: X.692 ECN encoding-definition legality.
     //
-    // Oracle twin: bcir/asn1/ecn_user.py + ecn_syntax.py. Same posture as R24 and the
-    // same reason for it, sharpened by what ECN is: an encoding definition module is
-    // written once and applied to many types, so a fault that only fires on the right
-    // value can sit in one for a long time. Every check below is a statement about the
+    // Oracle twin: X.692's codec, bcir/asn1/ecn_defined.py over ecn_notation.py, with
+    // ecn_spec.py and ecn_plan.py for what is decided of a whole specification. Same posture
+    // as R24 and the same reason for it, sharpened by what ECN is: an encoding definition
+    // module is written once and applied to many types, so a fault that only fires on the
+    // right value can sit in one for a long time. Every check below is a statement about the
     // SPECIFICATION, decidable with no value in hand.
     //
     // Vacuous for IR with no bcir.ecn.* operation.
@@ -2810,18 +2811,33 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
           ok = false;
         }
       }
-      // 22.12.2.3 and 21.14.5, both about the unit the reversal divides the space into.
+      // MULTIPLE OF is a number of bits or, of a repetition space, `repetitions`: one of them.
+      if (o.getSpaceUnitRepetitions() && o.getSpaceUnit()) {
+        o.emitError("R25: ECN object ")
+            << o.getSymName() << " gives MULTIPLE OF both a number of bits and "
+            << "`repetitions`; X.692 23.13 and 23.14 give a repetition space one or the other";
+        ok = false;
+      }
+      // 22.12.2.2, 22.12.2.3 and 21.14.5, all about the unit the reversal divides the space
+      // into: a number of bits, or the repetitions.
       if (o.getReversal().has_value() && *o.getReversal() != EcnReversal::NoReversal) {
+        bool repetitions = o.getSpaceUnitRepetitions();
+        bool halves = *o.getReversal() == EcnReversal::ReverseHalfUnits ||
+                      *o.getReversal() == EcnReversal::ReverseBitsInHalfUnits;
         int64_t unit = o.getSpaceUnit().value_or(1);
-        if (unit <= 1) {
+        if (!repetitions && unit <= 1) {
           o.emitError("R25: ECN object ")
               << o.getSymName() << " sets BIT-REVERSAL over a " << unit
-              << "-bit unit; X.692 22.12.2.3 forbids it unless MULTIPLE OF is greater "
-              << "than one bit, since reversing one bit is the identity";
+              << "-bit unit; X.692 22.12.2.3 forbids it unless MULTIPLE OF is `repetitions` "
+              << "or greater than one bit, since reversing one bit is the identity";
           ok = false;
-        } else if ((*o.getReversal() == EcnReversal::ReverseHalfUnits ||
-                    *o.getReversal() == EcnReversal::ReverseBitsInHalfUnits) &&
-                   (unit % 2) != 0) {
+        } else if (halves && repetitions) {
+          o.emitError("R25: ECN object ")
+              << o.getSymName() << " sets " << stringifyEcnReversal(*o.getReversal())
+              << " over repetitions; X.692 22.12.2.2 needs MULTIPLE OF an even number of "
+              << "bits for it, which `repetitions` is not";
+          ok = false;
+        } else if (halves && (unit % 2) != 0) {
           o.emitError("R25: ECN object ")
               << o.getSymName() << " sets " << stringifyEcnReversal(*o.getReversal())
               << " over an odd " << unit
@@ -2851,14 +2867,18 @@ struct VerifyPass : public PassWrapper<VerifyPass, OperationPass<>> {
               << o.getSymName() << " sets REPLACE with no WITH structure";
           ok = false;
         }
-        // 23.3.2.2, 23.7.2.5, 23.12.2.3 -- every category states it: an object that
-        // replaces says nothing else.
-        if (o.getAlignUnit() || o.getStartPointer() || o.getSpaceSize() ||
-            o.getUnusedDetermination().has_value() || o.getReversal().has_value()) {
+        // An object that replaces the whole structure says nothing else. Each category that
+        // has REPLACE STRUCTURE states it (23.1.2.2, 23.5.2.2, 23.8.2.2, 23.10.3.2, 23.11.2.2,
+        // 23.12.2.3, 23.14.2.3, 23.15.2.2; 23.3.2.2 and 23.7.2.5 of their one REPLACE, which
+        // is that one). None says it of the actions that replace components, which leave the
+        // structure's own encoding to be specified.
+        if (*o.getReplace() == EcnReplace::Structure &&
+            (o.getAlignUnit() || o.getStartPointer() || o.getSpaceSize() ||
+             o.getUnusedDetermination().has_value() || o.getReversal().has_value())) {
           o.emitError("R25: ECN object ")
-              << o.getSymName() << " sets REPLACE and another encoding property group; "
-              << "X.692 states in every category (23.3.2.2, 23.7.2.5, 23.12.2.3) that if "
-              << "REPLACE is set, no other group shall be";
+              << o.getSymName() << " sets REPLACE STRUCTURE and another encoding property "
+              << "group; X.692 states in each category that has it (23.1.2.2, 23.3.2.2, "
+              << "23.5.2.2, 23.7.2.5, 23.12.2.3) that no other group shall be set then";
           ok = false;
         }
       }

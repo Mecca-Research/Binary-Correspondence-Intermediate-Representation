@@ -1241,7 +1241,7 @@ def _extensions(tree: Items, allowed) -> tuple[str, ...]:
         if isinstance(item, Group):
             stack.extend(item.items)
         elif item.kind == "class" and item.text.startswith(EXTENSION):
-            name = CLASSES[item.text][0] if item.text in CLASSES else None
+            name = CLASSES.get(item.text)
             if name is None:
                 raise EcnSyntaxError(
                     f"{_where(item.at)}{item.text} is not X.692, and no extension of BCIR's defines it"

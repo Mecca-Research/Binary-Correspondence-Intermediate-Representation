@@ -112,10 +112,15 @@ def _member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> byte
         raise SpecError(f"not a 3GPP archive: {info.filename}: {exc}") from exc
 
 
-def _document(archive: bytes, sha256: str | None):
-    """The archive, held to its bound and to `sha256` before it is opened, what it lists, and its document."""
+def _within(archive: bytes) -> None:
+    """Refuse an archive over the bound, before it is hashed or opened: with a document or without."""
     if len(archive) > ARCHIVE_LIMIT:
         raise SpecError(f"an archive of {len(archive)} octets is over the {ARCHIVE_LIMIT} bound")
+
+
+def _document(archive: bytes, sha256: str | None):
+    """The archive, held to its bound and to `sha256` before it is opened, what it lists, and its document."""
+    _within(archive)
     if sha256 is not None and hashlib.sha256(archive).hexdigest() != sha256:
         raise SpecError(
             f"the archive is not the pinned octets ({hashlib.sha256(archive).hexdigest()})"
@@ -149,6 +154,24 @@ def attached(archive: bytes) -> dict[str, bytes]:
     """The files beside the document, by name, and those of an archive beside it as `archive/file`: all
     of them, within one bound. An archive inside such an archive is refused, not passed over."""
     outer, listed, doc = _document(archive, None)
+    return _beside(outer, listed, doc)
+
+
+def held(archive: bytes) -> dict[str, bytes]:
+    """The files of an archive that holds no document, by name, as `attached` gives those beside one: what a
+    body other than 3GPP delivers of a specification's modules alone. An archive with a Word document is
+    read as 3GPP's are, and is refused here."""
+    _within(archive)
+    outer, listed = _opened(archive, "not an archive of files")
+    if docs := sorted(i.filename for i in listed if i.filename.lower().endswith(".docx")):
+        raise SpecError(
+            f"the archive holds a Word document, {docs[0]}, and is read as one with a document"
+        )
+    return _beside(outer, listed, None)
+
+
+def _beside(outer: zipfile.ZipFile, listed: list, doc) -> dict[str, bytes]:
+    """Every file that an archive lists but `doc`, within one bound, with those of an archive among them."""
     out: dict[str, bytes] = {}
     room, count = ARCHIVE_LIMIT, 0
     for info in listed:

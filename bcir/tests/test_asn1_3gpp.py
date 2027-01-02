@@ -399,7 +399,8 @@ def test_a_header_far_below_its_name_has_none():
 
 
 def _specifications() -> list[dict]:
-    return [s for s in C.load_manifest()["sources"] if C.source_file(s).endswith(".zip")]
+    """3GPP's, which are the sources called `ts` and a number: the other bodies' are test_asn1_bodies's."""
+    return [s for s in C.load_manifest()["sources"] if s["id"].startswith("ts")]
 
 
 def test_every_specification_is_pinned_and_says_how_it_is_read():
@@ -435,9 +436,10 @@ def test_nothing_of_a_specification_is_in_the_tree():
     assert len(fetched) >= 40
     held = set(os.listdir(C.CORPUS_DIR))
     for s in fetched:
-        assert s["id"] not in held and C.source_file(s) not in held, s["id"]
+        files = {C.part_file(s, k) for k in range(len(C.source_parts(s)))}
+        assert s["id"] not in held and not files & held, s["id"]
         for entry in s["modules"]:
-            assert set(entry) - {"errata"} == {"name", "sha256"}, (s["id"], entry)
+            assert set(entry) - {"errata", "earlier"} == {"name", "sha256"}, (s["id"], entry)
             assert not s["id"].startswith("ts") or "errata" not in entry, (s["id"], entry)
 
 
@@ -495,8 +497,8 @@ def test_a_specification_is_held_to_its_pins():
 
 #: The specifications each of whose modules compiles: a module of one that no longer does is no row to update.
 _WHOLE = (
-    "ts25413 ts25423 ts25433 ts25453 ts25469 ts36331 ts36413 ts36423 ts36443 ts36444 ts36455 ts36459"
-    " ts37355 ts37473 ts37483 ts38331 ts38413 ts38423 ts38455 ts38473"
+    "ts24080 ts25413 ts25423 ts25433 ts25453 ts25469 ts36331 ts36413 ts36423 ts36443 ts36444 ts36455"
+    " ts36459 ts37355 ts37473 ts37483 ts38331 ts38413 ts38423 ts38455 ts38473"
 ).split()
 
 
@@ -509,8 +511,9 @@ def test_the_census_has_each_pinned_module_and_no_other():
 
 
 def test_the_radio_protocols_compile_whole_and_a_refusal_is_of_a_module_that_is_not_there():
-    """What compiles is held by name. The rest is refused for a module that no source of the corpus
-    carries, or for one that is refused so; one module is, for a hyphen that its document misprints."""
+    """What compiles is held by name: the supplementary services too, since X.880's modules are at hand.
+    The rest is refused for a module that no source of the corpus carries, or for one that is refused
+    so; one module is, for a hyphen that its document misprints."""
     rows = {k: r for k, r in C.load_census()["all"].items() if k.startswith("ts")}
     refused = {k: r for k, r in rows.items() if r["status"] != "compiled"}
     whole = {k.split("/")[0] for k in rows} - {k.split("/")[0] for k in refused}
@@ -574,7 +577,7 @@ def test_a_source_is_asked_for_again_only_where_the_connection_failed():
         kept = tool.urllib.request.urlopen, tool.time.sleep
         tool.urllib.request.urlopen, tool.time.sleep = urlopen, slept.append
         try:
-            return tool._get(source)
+            return tool._get(source["id"], source)
         except C.CorpusError as exc:
             return str(exc)
         finally:
@@ -612,8 +615,7 @@ def test_both_front_ends_say_the_same_of_every_fetched_module():
     manifest = C.load_manifest()
     modules = []
     for source in manifest["sources"]:
-        with open(os.path.join(_SOURCES, C.source_file(source)), "rb") as fh:
-            modules += C.extract_source(source, fh.read())
+        modules += C.extract_source(source, C.read_source(_SOURCES, source))
     order = [s["id"] for s in manifest["sources"]]
     rows = C.load_census()["all"]
     assert sorted(m.key for m in modules) == sorted(rows)

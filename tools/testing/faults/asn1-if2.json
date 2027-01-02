@@ -360,8 +360,8 @@
    "label": "I2-46 an element kept as its text runs past its brace",
    "expects": "test_a_set_spec_element_outside_the_model_ends_at_its_brace",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        return constraints.Unmodelled(self._raw_span(start, self.index), general=general)\n",
-   "new": "        return constraints.Unmodelled(self._raw_span(start, self.index + 1), general=general)\n"
+   "old": "        text = self._raw_span(start, self.index)\n        return constraints.Unmodelled(text, general=general, read=held)\n",
+   "new": "        text = self._raw_span(start, self.index + 1)\n        return constraints.Unmodelled(text, general=general, read=held)\n"
   },
   {
    "label": "I2-47 a value range bounded by a value of another type taken",

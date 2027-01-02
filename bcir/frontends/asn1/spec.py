@@ -27,7 +27,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 
-from ..threegpp import SpecError, attached, document_xml, paragraphs
+from ..threegpp import SpecError, attached, document_xml, held, paragraphs
 
 __all__ = ["MARKS", "SpecError", "headers", "modules", "split"]
 
@@ -185,11 +185,27 @@ def _in_hidden_marks(document: Iterable[tuple[str, str]]) -> Iterator[str]:
 MARKS = {_START: _between_marks, "PL": _in_style, ".$": _in_hidden_marks}
 
 
-def _file_text(name: str, data: bytes) -> str:
+#: What a source may say that its files are encoded in: UTF-8 where it says nothing, and Windows-1252,
+#: which ETSI's files of modules are. No file is read by a guess.
+ENCODINGS = {"utf-8": "UTF-8", "cp1252": "Windows-1252"}
+
+
+def _file_text(name: str, data: bytes, encoding: str = "utf-8") -> str:
+    if encoding not in ENCODINGS:
+        raise SpecError(f"{encoding!a} is no encoding that the files of a source are read in")
     try:
-        return data.decode("utf-8").replace("\r\n", "\n")
+        return data.decode(encoding).replace("\r\n", "\n")
     except UnicodeDecodeError as exc:
-        raise SpecError(f"{name} is no UTF-8: {exc}") from exc
+        raise SpecError(f"{name} is no {ENCODINGS[encoding]}: {exc}") from exc
+
+
+def file_modules(name: str, data: bytes, encoding: str = "utf-8") -> list[tuple[str, str]]:
+    """The modules of a file that holds modules and nothing else, each as (its name, its text): one at the
+    least. The file is text in `encoding`, one of `ENCODINGS`."""
+    found = split(_file_text(name, data, encoding), name)
+    if not found:
+        raise SpecError(f"{name} holds no module")
+    return found
 
 
 def modules(
@@ -197,15 +213,21 @@ def modules(
     marks: str | None = None,
     files: Sequence[str] = (),
     left_out: Sequence[str] = (),
+    document: bool = True,
+    encoding: str = "utf-8",
 ) -> list[tuple[str, str]]:
     """The modules of a specification's archive, each as (its name, its text), in the order in which they
     are printed: those that its document marks by `marks`, or those of its `files` ("archive/file" for a
     file in an archive beside the document). `left_out` names what holds a module header and is not read: a
-    module that the document prints, "" where its header has no name, and a file beside the document."""
+    module that the document prints, "" where its header has no name, and a file beside the document.
+    Without a `document` the archive holds files alone, as ETSI delivers a specification's modules: then
+    there is nothing that `marks` could mark. Its `files` are text in `encoding`, one of `ENCODINGS`."""
     if marks is not None and marks not in MARKS:
         raise SpecError(f"{marks!a} is no way of marking modules that is known")
-    printed = list(paragraphs(document_xml(archive)))
-    beside = attached(archive)
+    if not document and marks is not None:
+        raise SpecError("an archive without a document has nothing that is marked")
+    printed = list(paragraphs(document_xml(archive))) if document else []
+    beside = attached(archive) if document else held(archive)
     found: list[tuple[str, str]] = []
     if marks is not None:
         for text in MARKS[marks](printed):
@@ -213,10 +235,7 @@ def modules(
     for name in files:
         if name not in beside:
             raise SpecError(f"the archive has no file {name}")
-        held = split(_file_text(name, beside[name]), name)
-        if not held:
-            raise SpecError(f"{name} holds no module")
-        found += held
+        found += file_modules(name, beside[name], encoding)
     names = Counter(name for name, _text in found)
     if twice := sorted(name for name, count in names.items() if count > 1):
         raise SpecError(f"two modules of one name: {', '.join(twice)}")

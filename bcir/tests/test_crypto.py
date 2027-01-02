@@ -1331,7 +1331,7 @@ def test_ci_runs_the_vector_and_constant_time_gates_with_every_provider_required
     assert "\n  crypto-providers:\n" in text
     job = text.split("\n  crypto-providers:\n", 1)[1].split("\n  # ", 1)[0]
     assert "tools/crypto/vectors.py --fetch" in job
-    assert "--require openssl,hacl,intree-c,intree-python" in job
+    assert "--require openssl,hacl,evercrypt,intree-c,intree-python" in job
     assert "tools/crypto/constant_time.py --require-valgrind" in job
     assert "valgrind" in job and "cryptography==" in job
     assert 'python-version: "3.15"' in job  # HACL*'s HMAC is CPython 3.14's and later

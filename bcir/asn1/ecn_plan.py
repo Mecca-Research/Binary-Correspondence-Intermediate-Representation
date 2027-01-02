@@ -17,6 +17,8 @@ encoding of a list meets, handles that are not exhibited or not told apart (13.2
 
 from __future__ import annotations
 
+import functools
+
 from .codec import NULL
 from .ecn_builtin import (
     PER,
@@ -108,6 +110,7 @@ from .ecn_spec import (
     _objects_of,
     _untagged,
     constructed,
+    link,
 )
 from .ecn_structure import BUILT, Cls, Node, Part
 from .ecn_transforms import Chain, Kind, Source, chain, overlap, self_delimiting, to_bits
@@ -1624,4 +1627,18 @@ def _by_itself(node: Node, component) -> Node:
     return node.typed(derived(node.kind, tags=(tag, *node.kind.tags)))
 
 
-__all__ = ["MAX_STEPS", "Planner"]
+#: The fixed-format frame header in X.692's notation: its text, its module, its structure and the set that is applied.
+FRAME_HEADER = ("BCIR-FrameHeader.ecn", "FrameEncodings", "#Frame-header", "FrameHeader-encoding")
+
+
+@functools.cache
+def frame_header_codec() -> Codec:
+    """The codec of `BCIR-FrameHeader.ecn`, a header that no built-in set reproduces: its objects write it and read it."""
+    from . import module_source
+
+    text, module, structure, encodings = FRAME_HEADER
+    spec = link(module_source(text))
+    return Planner(spec).codec(spec.structure(module, structure), spec.set(module, encodings))
+
+
+__all__ = ["FRAME_HEADER", "MAX_STEPS", "Planner", "frame_header_codec"]

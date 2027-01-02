@@ -446,6 +446,58 @@ FIXTURES = (
       Lamp ::= SEQUENCE { colour INTEGER (0..7) DEFAULT 3, power INTEGER (0..255) }""",
       ({"text": "Quay 3"}, {"lamp": {"colour": 1, "power": 9}, "text": ""}, {"lamp": {"power": 41}, "text": "in"}),
       ({"lamp": {"colour": 8, "power": 9}, "text": ""}, {"text": "x" * 100}), ("189d00", "181b28ba", "1818c13f80")),
+    # A type by the ALIGNED variant of PER: what begins an octet, behind zeros, and what does not.
+    Fixture("berth", "Dock #ENCODINGS ::= PER-BASIC-ALIGNED",
+      """Load ::= SEQUENCE { ready BOOLEAN, length INTEGER (0..70000), name IA5String (SIZE (1..12)),
+      code NumericString (SIZE (4)), crew SEQUENCE OF INTEGER (0..255), kind CHOICE { cargo OCTET STRING (SIZE (3)),
+      idle NULL }, lights BIT STRING (SIZE (17)) OPTIONAL }""",
+      ({"ready": True, "length": 300, "name": "Quay 3", "code": "0417", "crew": [12, 200], "kind": ("cargo", b"tea"),
+        "lights": BitString(b"\xa5\x5a\x80", 7)},
+       {"ready": False, "length": 70000, "name": "x", "code": "    ", "crew": [], "kind": ("idle", NULL)}),
+      ({"ready": True, "length": 70001, "name": "x", "code": "0000", "crew": [], "kind": ("idle", NULL)},
+       {"ready": True, "length": 0, "name": "x", "code": "12a4", "crew": [], "kind": ("idle", NULL)}),
+      ("d8012c505175617920331528020cc800746561a55a80", "f0012c505175617920331528020cc800746561a55a80", "d0012c50")),
+    # CANONICAL-PER as one: a set in the order of its elements' encodings, and no DEFAULT that is written.
+    Fixture("manifest", "Dock #ENCODINGS ::= PER-CANONICAL-ALIGNED",
+      """Load ::= SEQUENCE { ports SET OF Port, draught INTEGER (0..31) DEFAULT 9, pilot Pilot DEFAULT { name "none" } }
+      Port ::= CHOICE { near BOOLEAN, far OCTET STRING (SIZE (3)) }
+      Pilot ::= SEQUENCE { name IA5String (SIZE (0..8)), grade INTEGER (0..3) DEFAULT 1 }""",
+      ({"ports": [("far", b"Rio"), ("near", True), ("far", b"Ayr"), ("near", False)], "draught": 12},
+       {"ports": [], "pilot": {"name": "Ann", "grade": 3}}),
+      ({"ports": [("near", True)], "draught": 32},),
+      ("8004484179728052696f60", "800048", "4000206e6f6e65")),
+    # The same rules around what an object encodes: a DEFAULT that is written is refused at once.
+    Fixture("ledger", """
+      entry #Entry ::= { ENCODING { ENCODING-SPACE SIZE 12 ENCODING positive-int } }
+      Dock #ENCODINGS ::= { entry } COMPLETED BY PER-CANONICAL-UNALIGNED""",
+      """Load ::= SEQUENCE { first Entry, paid BOOLEAN DEFAULT FALSE, notes SEQUENCE OF Entry DEFAULT { 7 },
+      tags SET OF INTEGER (0..15) } Entry ::= INTEGER (0..4095)""",
+      ({"first": 4095, "paid": True, "notes": [1, 2], "tags": [9, 3, 12]}, {"first": 0, "tags": []}),
+      ({"first": 4096, "tags": []},), ("800000", "40000401c000", "00000a4c")),
+    # What the scratch memory is counted by: a structure within itself, and elements and characters without bits.
+    Fixture("nest", "Dock #ENCODINGS ::= PER-BASIC-UNALIGNED",
+      """Load ::= SEQUENCE { within Load OPTIONAL, nulls SEQUENCE OF NULL,
+      ones IA5String (FROM ("a")) (SIZE (0..7)) }""",
+      ({"within": {"nulls": [], "ones": ""}, "nulls": [NULL, NULL], "ones": "aaa"}, {"nulls": [], "ones": "a"}),
+      ({"nulls": [], "ones": "b"},), ("ff", "8000", "c0000000", "000800")),
+    # A NULL that the end of the whole encoding ends, behind a component that may be absent: its space has the units
+    # of its pattern and no other, and what #OUTER adds is less than an octet (25.3.4).
+    Fixture("last", """
+      #There ::= #OPTIONAL
+      there {< REFERENCE:r >} #There ::= { START-POINTER r PRESENCE DETERMINED BY pointer }
+      #At ::= #INT (0..65535)
+      at #At ::= { ENCODING { ENCODING-SPACE SIZE 16 ENCODING positive-int } }
+      #Mark ::= #NUL
+      mark #Mark ::= { ENCODING-SPACE NULL-PATTERN bits:'10111'B }
+      #Last ::= #NUL
+      last #Last ::= { ENCODING-SPACE SIZE variable-with-determinant MULTIPLE OF 3 DETERMINED BY container USING OUTER
+        NULL-PATTERN bits:'111'B }
+      #Load ::= #CONCATENATION { n #At, m #Mark OPTIONAL-ENCODING #There, z #Last }
+      load #Load ::= { ENCODE STRUCTURE { n at, m mark OPTIONAL-ENCODING there {< n >}, z last STRUCTURED WITH
+        { ENCODING-SPACE CONCATENATION ALIGNMENT none } } }
+      outer #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING one }
+      Dock #ENCODINGS ::= { load | outer }""",
+      "", ({"m": NULL, "z": NULL}, {"z": NULL}), (), ("0010bffe", "0010bfff", "0010bf00", "0000ffff", "0010")),
 )  # fmt: skip
 
 

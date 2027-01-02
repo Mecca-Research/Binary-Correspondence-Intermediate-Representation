@@ -1,9 +1,11 @@
 //===- BCIREcnOps.td - X.692 ECN encoding definitions ----*- tablegen -*-===//
 //
-// The law-rail form of an X.692 encoding definition module. Mirrors
-// bcir/asn1/ecn_syntax.py's `EcnModule` and the property groups of
-// bcir/asn1/ecn_user.py: a module holds encoding classes assigned from built-in ones, one
-// concatenation structure, and the encoding objects that realize those classes.
+// The law-rail form of what an X.692 encoding definition module says of one encoding object
+// set: the encoding classes assigned from built-in ones, a concatenation structure, and the
+// encoding objects of the set, each with the property groups of clauses 21 to 23. The oracle
+// twin is X.692's codec, which reads the notation (bcir/asn1/ecn_notation.py,
+// ecn_defined.py), links a specification (ecn_spec.py) and plans it (ecn_plan.py);
+// bcir/tests/test_asn1_ecn_law_parity.py holds the two together, rule by rule.
 //
 // WHAT THIS BUYS OVER THE ORACLE ALONE. Same argument as BCIRAsn1Ops.td, and it lands
 // harder here. The Python rail rejects a bad ECN specification when something is encoded
@@ -12,18 +14,25 @@
 // long time. Law R25 rejects these at parse time, because every one of them is a statement
 // about the SPECIFICATION rather than about any value passing through it:
 //
-//   9.5.2   at most one encoding object per class in a set
+//   9.5.2   at most one encoding object per class in a set (18.1.7), which one
+//           bcir.ecn.module is
 //   21.11.5 the last three RangeConditions take a Comparison and a comparator; the rest
 //           take neither
 //   22.2.2.2 ALIGNED TO ANY requires a START-POINTER
 //   22.8.2.2 USING is present exactly when the determination is not `not-needed`
 //   22.8.2.3 ENCODER-TRANSFORMS only with `field-to-be-set`
 //   22.8.2.5 DECODER-TRANSFORMS only with `field-to-be-used`
-//   22.12.2.3 no bit reversal when the unit is one bit (it is the identity)
-//   21.14.5  the half-unit reversals need an even unit
+//   22.12.2.3 no bit reversal when the unit is one bit (it is the identity); the
+//           repetitions of a repetition space are a unit of their own
+//   21.14.5  the half-unit reversals need an even unit (22.12.2.2), which repetitions are not
 //   23.7.2.4 IF, IF-ALL and ELSE exclude one another
 //   23.7.2.7 `subtract:lower-bound` only under a condition guaranteeing a lower bound
 //   22.1.2.8 REPLACE STRUCTURE forbids INSERT AT HEAD and requires ENCODED BY
+//   23.1.2.2 (and its kin in each category) REPLACE STRUCTURE excludes every other group;
+//           a replacement of components does not
+//   C.1     a dummy parameter has the governor of its kind: rules a) to d), and for a
+//           value the type of a class's field (17.2.4) -- never a type alone, which the
+//           production lists and no rule gives a use
 //
 // WHAT IS DELIBERATELY NOT MODELLED. The bit-level *values* -- patterns, widths, transform
 // operands -- are in the oracle and not here, for the same reason the ASN.1 ops carry a
@@ -49,6 +58,11 @@ def BCIR_EcnModuleOp : BCIR_Op<"ecn.module", [Symbol, SymbolTable, NoTerminator]
   let description = [{
     The container an X.692 `ENCODING-DEFINITIONS` block maps to (clause 14). Its body holds
     `bcir.ecn.class`, `bcir.ecn.structure` and `bcir.ecn.object` operations.
+
+    The objects in it are those of one encoding object set as it is applied. 9.5.2 and 18.1.7
+    give a SET at most one object of a class; a definition module may define many objects of
+    a class and many sets, so a module that has several sets is several `bcir.ecn.module`s,
+    and R25's "both realize" is a statement about one of them.
 
     `applies_to` names the ASN.1 type this module's object set is applied to, when there is
     one. It is OPTIONAL because clause 14 separates an encoding definition module from the
@@ -101,8 +115,8 @@ def BCIR_EcnParameterizedOp : BCIR_Op<"ecn.parameterized", [Symbol]> {
 
     The BODY is deliberately absent. X.683 9.7 makes instantiation a substitution, so a body
     read against dummies would have to invent an encoding for each one and any encoding it
-    invented would be wrong for some instantiation -- the same reason
-    `ecn_syntax.EcnModule.parameterized` holds C.2's assignments uninstantiated.
+    invented would be wrong for some instantiation -- the same reason the oracle makes
+    nothing of a parameterized assignment until it has its actual parameters.
   }];
   let arguments = (ins SymbolNameAttr:$sym_name, StrAttr:$kind,
                        StrArrayAttr:$dummies, StrArrayAttr:$parameter_kinds,
@@ -134,8 +148,9 @@ def BCIR_EcnFieldOp : BCIR_Op<"ecn.field"> {
     `auxiliary` marks a field that carries no abstract value -- 22.1.2.6's category, which
     21.3.4's `field-to-be-set`, 22.3's start pointer and 22.8's `UNUSED BITS` all write into.
     In X.692 the classification comes from the encoding link module, since a structure field
-    with no ASN.1 component behind it is auxiliary; recording it here is the same stated
-    deviation the oracle makes, and for the same reason: this rail has no ELM.
+    with no ASN.1 component behind it is auxiliary; recording it here is a stated
+    deviation, made because this rail has no ELM (the oracle has one, and finds the
+    classification there).
 
     R25 requires every field a REFERENCE names to be `auxiliary` when the determination sets
     it. 21.3.4 sets a field; 21.3.5's `field-to-be-used` reads one that the abstract value
@@ -162,7 +177,7 @@ def BCIR_EcnObjectOp : BCIR_Op<"ecn.object", [Symbol, NoTerminator]> {
     `space_reference` are 21.3's determinant; R25 requires the reference exactly when a
     determination is stated, since 21.3.4 and 21.3.5 both need one.
     `space_encoder_transforms` and `space_decoder_transforms` are 22.4.2.3 and
-    22.4.2.4's lists, which the oracle's `SpaceDeterminant` has always carried and this op
+    22.4.2.4's lists, which the oracle has always read of an encoding space and this op
     could not express -- so R25's rule about them read the UNUSED BITS flags instead, and
     rejected an object whose value padding legitimately had transforms.
 
@@ -172,11 +187,15 @@ def BCIR_EcnObjectOp : BCIR_Op<"ecn.object", [Symbol, NoTerminator]> {
     transform flags. R25 enforces 22.8.2.2, 22.8.2.3 and 22.8.2.5, which are the three ways
     to write a transform list that would never run.
 
-    Bit reversal (22.12): `reversal` over `space_unit`s. R25 enforces 22.12.2.3 and 21.14.5.
+    Bit reversal (22.12): `reversal` over `space_unit`s, or over the repetitions of a
+    repetition space where `space_unit_repetitions` says that MULTIPLE OF is `repetitions`.
+    R25 enforces 22.12.2.2, 22.12.2.3 and 21.14.5, and that MULTIPLE OF is one of the two.
 
     Replacement (22.1): `replace` with `replacement_structure`, `replacement_object` and
-    `head_end`. R25 enforces 22.1.2.8 and 23.3.2.2, by which an object that replaces says
-    nothing else; every category restates it.
+    `head_end`. R25 enforces 22.1.2.8 and, of REPLACE STRUCTURE alone, that the object says
+    nothing else: each category that has it restates that (23.1.2.2, 23.3.2.2, 23.5.2.2,
+    23.7.2.5, 23.8.2.2, 23.10.3.2, 23.11.2.2, 23.12.2.3, 23.14.2.3, 23.15.2.2), and none says
+    it of the actions that replace components.
 
     Identification handle (22.9): `exhibited_handle` names it, `handle_positions` is 22.9.1.6's
     set of bit positions, and `handle_value_kind` is which 21.16 alternative states the value
@@ -215,6 +234,7 @@ def BCIR_EcnObjectOp : BCIR_Op<"ecn.object", [Symbol, NoTerminator]> {
                        // 21.2 / 22.4
                        OptionalAttr<I64Attr>:$space_size,
                        OptionalAttr<I64Attr>:$space_unit,
+                       UnitAttr:$space_unit_repetitions,
                        OptionalAttr<BCIR_EcnSpaceDeterminationAttr>:$space_determination,
                        OptionalAttr<StrAttr>:$space_reference,
                        UnitAttr:$space_encoder_transforms,

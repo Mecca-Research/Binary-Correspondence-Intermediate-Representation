@@ -9,20 +9,55 @@ What this module has no table for is refused by name (`NotGenerated`):
 
 * the options of an encoder (17.7) and an order that is random (22.10.4), as an encoder would have to try them out;
 * open types (23.10, X.691 11.2);
-* the built-in sets but for PER-BASIC-UNALIGNED (18.2) and, by that one, what a later version may add (X.691 14.3, 19.1,
+* the built-in sets of BER, DER and CER (18.2) and, by the four of PER, what a later version may add (X.691 14.3, 19.1,
   23.5, and any extensible constraint), named bits (X.691 16.2), and the types REAL, OBJECT IDENTIFIER and those of time
   and of the strings that X.691 30.6 has, but for UTF8String;
-* contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2);
+* contents by the rules after ENCODED BY, where no object has others in their place (22.11.2.2), whichever rules those
+  are: the Python rail has the octets of such contents as the value, and the runtime the value itself;
+* a string that contains itself and nothing else: it has no value (X.680 3.8.61), and so no shape of one;
 * values of the categories real, objectidentifier and time, and the characters of GeneralString and its like;
 * a DEFAULT in which the order of a SET OF or the zeros at the end of named bits mean nothing;
 * numbers beyond 64 bits, and bitstrings beyond 64 bits in a transform or where they tell their own end;
 * strings whose elements have more than `MAX_CODES` codes that no rule makes.
 
+The four sets of PER (18.2) are the same tables. The ALIGNED variant is a mark on what begins an octet (X.691 11.1.4):
+a number or a length of an octet or more (11.5.7, 11.9), and the bits, octets and characters that 16, 17 and 30.5 align.
+CANONICAL-PER is two marks. One is on a SET OF, whose elements stand in the order of their encodings (22.1). The other
+is on a structure, none of whose components is there at its DEFAULT (19.5). Where the standard can be read in two ways,
+the tables have what `per` and `ecn_builtin` have:
+
+* 11.5.7.4 has a number of more than 64K values in as few octets as hold it, and leaves their number to "other
+  clauses", of which only 13.2.6 a) says how it is encoded. That is taken wherever 11.5.7.4 is asked for: for the item
+  of an enumeration (14.2) and the alternative of a choice (23.6) too.
+* 22.1 compares the encodings of the elements as octets, the shorter one with zeros behind it. Each element is encoded
+  by itself, as a complete encoding without its last filling (11.1), so what it aligns is aligned from its own first
+  bit, and stands in the set with the zeros that its place there asks for. Elements that are the same so are in
+  either order.
+* 11.1.4 has zeros before an octet. A decoder refuses any other bit there, under BASIC-PER too.
+* 19.5 says of BASIC-PER that a DEFAULT of a type with parts may be written. An encoder writes it where the value has
+  it, and leaves out one of a simple type; a decoder takes a simple one that is written, under BASIC-PER.
+* A set in order is planned only where the Python rail has one operation for the set and all that is in it. Where an
+  object of the specification encodes something within the set, `ecn_builtin` refuses the plan, and so does this module,
+  in its words. A DEFAULT that is written is refused when the structure has been read where the Python rail has the
+  structure as one, and at once where it has each component by itself; the tables say which (`canonical`).
+* What takes no bits is counted as the Python rail counts it, for the bound that every message has and for one that a
+  caller sets (`ecn_codec.Bounds`, `bcir_ecn_bounds`): each element that is read, and within a type that the Python
+  rail has as one operation the elements of lists and the characters of strings alone, as `per` counts them. The
+  tables say where that is (`as_one`). What a string contains the Python rail reads once it has read the type that
+  it has as one, and the runtime where the string stands: a message that is beyond a bound and refused besides is
+  refused by both, and each says what it meets first.
+
 The shape of the values comes from the plan as well (`Shape`). It says in which order the runtime has the components of a
-structure, and gives a value of the Python rail in the form that the runtime has."""
+structure, and gives a value of the Python rail in the form that the runtime has. A set in order is read in the order of
+its encoding, which `Shape.in_order` says.
+
+The tables of a codec end with how much scratch memory the runtime takes for it at the most (`_Needs`): what is at work
+at once, and what lasts of a message for each octet and of a value for each of its values. The runtime's
+`bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` add these numbers up for a caller, ahead of a call."""
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -58,6 +93,7 @@ from .ecn_codec import (
     Repetition,
     Replaced,
     Shown,
+    Sized,
     String,
     Tag,
     Tagged,
@@ -98,8 +134,11 @@ from .ecn_mappings import (
 from .ecn_notation import EcnError
 from .ecn_plan import Planner
 from .ecn_transforms import Chain, Step
+from .layout import layout
+from .per import PerRules, PerVariant
 from .schema import Choice, Primitive, SequenceOf, SetOf, Sequence, Set, resolve
 from .tags import Universal
+from .tlv import Asn1Error
 from .values import BitString, type_characters
 
 #: How many codes there may be for the elements of a string, or for one that tells its own end.
@@ -118,13 +157,49 @@ class NotGenerated(EcnError):
 
 
 class _Planner(Planner):
-    """The planner of the Python rail, by which no set of PER encodes a constructor or contents as one."""
+    """The planner of the Python rail, by which no set of PER encodes a constructor or contents as one. A constructor
+    that the Python rail has one operation for, with all that is in it, is `as_one` here. The rules of such a one are
+    those of `per` itself, which differ from the constructors of `ecn_builtin` under CANONICAL-PER: the elements of a
+    SET OF stand in the order of their encodings (X.691 22.1), where `ecn_builtin` refuses the set, and a DEFAULT that is
+    written (19.5) is refused once the structure is read, and not at once."""
 
     def _standard(self, found, at, encodings, name, component, inside, alone):
         parts = at.cls.category() in CONSTRUCTOR or at.contents is not None
         if found.rule in PER and parts:
-            return self._opened(found, at, encodings, name, component, inside)
+            op = self._opened(found, at, encodings, name, component, inside)
+            opened = inside is not None or self._late(found, at) or not self._uniform(at, encodings)
+            op.as_one = not opened
+            return op
         return super()._standard(found, at, encodings, name, component, inside, alone)
+
+    def _per_element(self, op, at, encodings, inside):
+        """The elements of a list of PER, also of one that has them in the order of their encodings: that is refused
+        in the end, unless the Python rail has the list in one operation."""
+        if not _in_order(op):
+            return super()._per_element(op, at, encodings, inside)
+        op.op = self._element(op, at, encodings, inside)
+        self._checks.append(
+            lambda: op.as_one or Planner._per_element(self, op, at, encodings, inside)
+        )
+
+    def _open_beneath(self) -> None:
+        """`Planner._open_beneath`: what a reference leads beneath is encoded part by part on the Python rail too."""
+        waiting, seen = list(self._framed), set()
+        while waiting:
+            op, want = waiting.pop()
+            if not want.next or (id(op), id(want)) in seen:
+                continue
+            seen.add((id(op), id(want)))
+            for one in self._stand(op, (PerParts, PerChoice, PerList), (Tagged, Held)):
+                one.as_one = False
+            for i, inner in want.next.items():
+                waiting += [(one, inner) for one in op.beneath(i)]
+        super()._open_beneath()
+
+
+def _in_order(op: Op) -> bool:
+    """X.691 22.1: whether the elements of a list stand in the order of their encodings."""
+    return isinstance(op, PerList) and isinstance(op.kind, SetOf) and op.rules is PerRules.CANONICAL
 
 
 def plan(spec, cls, encodings) -> Codec:
@@ -176,7 +251,8 @@ def _in_64(value: int, what: str) -> int:
 class Shape:
     """The form of the values of a place. `names` are those of the components of a structure, or of the alternatives, and
     `parts` the shapes of these, or the one of a list's elements. `defaults` has for each component what stands for it
-    where it is absent."""
+    where it is absent. A list that is `in_order` is read in the order of its elements' encodings, whatever order it
+    was given in (X.691 22.1)."""
 
     def __init__(
         self,
@@ -184,8 +260,10 @@ class Shape:
         names: tuple = (),
         parts: Callable[[], Iterable[Shape]] = tuple,
         defaults: tuple = (),
+        in_order: bool = False,
     ):
         self.form, self.names, self._parts, self.defaults = form, names, parts, defaults
+        self.in_order = in_order
 
     @cached_property
     def parts(self) -> tuple[Shape, ...]:
@@ -220,7 +298,9 @@ class _Contents(Shape):
     """That of what a string contains (22.11), in any form in which the Python rail has it."""
 
     def __init__(self, op: Containing, inner: Shape):
-        super().__init__(inner.form, inner.names, lambda: inner.parts, inner.defaults)
+        super().__init__(
+            inner.form, inner.names, lambda: inner.parts, inner.defaults, inner.in_order
+        )
         self._op, self._inner = op, inner
 
     def tree(self, value, full: bool = False) -> Tree:
@@ -252,6 +332,8 @@ _OF_TYPES = {
 
 
 _NOT_OPEN = "BCIR writes no tables for open types (X.692 23.10)"
+#: In the place of the shape of an operation whose shape is being worked out.
+_IN_WORK = object()
 
 
 def _form(category: str, name: str) -> str:
@@ -291,7 +373,17 @@ class Shapes:
 
     def of(self, op: Op) -> Shape:
         made = self._made.get(id(op))
+        if made is _IN_WORK:
+            # The parts of a structure and the elements of a list are asked when they are needed, so that a structure
+            # within itself has a shape. What a string contains is the value itself here, which has no shape where the
+            # string contains nothing but itself. X.680 3.8.61 leaves it to the writer of a module that a type has a
+            # value.
+            raise NotGenerated(
+                f"{op.name}: it contains itself and nothing else, so that it has no value (X.680 3.8.61): BCIR "
+                f"writes no tables for it"
+            )
         if made is None:
+            self._made[id(op)] = _IN_WORK
             made = self._made[id(op)] = self._shape(op)
         return made
 
@@ -318,7 +410,7 @@ class Shapes:
                 _defaults(member.component for member in op.members),
             )
         if isinstance(op, Repetition):
-            return Shape("LIST", parts=lambda: (self.of(op.op),))
+            return Shape("LIST", parts=lambda: (self.of(op.op),), in_order=_in_order(op))
         if isinstance(op, Containing) and op.whole is not None:
             return _Contents(op, self.of(op.whole.op))
         if isinstance(op, Mapping):
@@ -333,7 +425,8 @@ class Shapes:
         values, target = op.values, self.of(op.op)
         if isinstance(values, _Fields):
             if values.only is not None:
-                return Shape("LIST", parts=lambda: (target.parts[0].part(values.only),))
+                each = target.parts[0].part
+                return Shape("LIST", parts=lambda: (each(values.only),), in_order=target.in_order)
             return Shape(
                 "PARTS",
                 tuple(part.name for part in values.given),
@@ -362,8 +455,6 @@ def _row(op: Op) -> tuple:
     """What writes the table of an operation, by the first row of `_KINDS` that fits."""
     for row in _KINDS:
         if isinstance(op, row[0]):
-            if isinstance(op, (PerLeaf, PerParts, PerChoice, PerList)):
-                _basic(op)
             return row
     what = next(text for kinds, text in _NONE if isinstance(op, kinds))
     raise NotGenerated(f"{op.name}: {what}")
@@ -528,6 +619,366 @@ class _Plan:
         return {id(elements[n][0]) for n in seen}
 
 
+#: What the records of `bcir_ecn_codec.c` take at the most, in octets, where a pointer has 64 bits: a frame, a value,
+#: what is kept of a run, of an element and of a component that something asks for, what leads to one, and any other.
+#: The runtime holds its own records to these numbers, so what is counted here is no less than what it takes.
+_FRAME, _VALUE, _RUN, _NODE, _SLOT, _WAY, _POINTER, _RECORD = 456, 32, 336, 184, 96, 24, 8, 96
+#: The octets of the characters that a field is told, or that a list of transforms gives: 64 of them.
+_SPELLED = 256
+#: How often a structure may be entered that is within itself already, and once more: `MAX_LEVELS` of the runtime.
+_LEVELS = 64
+
+
+class _Needs:
+    """How much scratch memory the runtime takes at the most for the codec of a plan, in octets: the numbers of
+    `bcir_ecn_needs`, which `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` work with.
+
+    All that the runtime takes is what is at work at once, which is given back, and what lasts until a call ends. An
+    operation at work takes no more than `_at_work` says, and the operations at work at once are on one way through the
+    plan; where the plan leads back into itself, the runtime allows no more than `_LEVELS` times around. What lasts is
+    counted for each operation once, by `_kept`, where it stands once in a value. What can stand there any number of
+    times is an element of a list, or a structure within itself: each such time takes bits of its own, no fewer than
+    `_least` finds, or it is an element without bits, which the runtime counts for the whole message; an encoder has a
+    value for each. The octets of strings are counted by their elements, and what is kept of whole encodings by the
+    octets of these. How deep a decoder is within a structure is another count: a message that is cut has nothing of
+    what stands behind the next level, so a level pays with the bits that stand before it (`_lap`)."""
+
+    def __init__(self, plan: _Plan, whole: Whole):
+        self.plan, self.ops = plan, plan.ops
+        self.told = sum(1 for op in self.ops for _ in _told_by(op))
+        self.texts = any(
+            one.category == "characterstring" for op in self.ops for one in _told_by(op)
+        )
+        self.loops = plan._loops()
+        self._sures: dict[int, int] = {}
+        #: What an operation leads to each time that it is at work; of these the elements of a list, and what leads
+        #: back into a structure that the plan is within already.
+        self.parts: dict[int, list[Op]] = {}
+        self.elements: dict[int, list[Op]] = {}
+        self.back: dict[int, list[Op]] = {}
+        for op in self.ops:
+            parts = [op.op, op.other] if isinstance(op, Both) else list(_parts_of(op))
+            back = [one for one in parts if id(op) in self.loops and plan.within[id(one)]]
+            self.parts[id(op)] = parts
+            self.back[id(op)] = back
+            self.elements[id(op)] = [
+                one for one in parts if _is_list(op) and one is op.op and not _among(one, back)
+            ]
+        units = {
+            id(one): one for op in self.ops for one in (*self.elements[id(op)], *self.back[id(op)])
+        }
+        least = self._fewest({id(op): self._least(op) for op in self.ops})
+        read = self._over(lambda op, parts: self._kept(op, False) + self._all(op, parts), True)
+        write = self._over(lambda op, parts: self._kept(op, True) + self._all(op, parts), True)
+        at_work = self._over(lambda op, parts: self._at_work(op) + max(parts, default=0), False)
+        first, again = whole.op, [units[one] for one in units if one in self.loops]
+        run = _FRAME + _RUN + len(plan.keys) * _POINTER + 64
+        standing = self.told * (_RECORD + _SPELLED)
+        #: An element of a list is a value, and one more where the list stands for the fields of a structure.
+        cell = _VALUE * (1 + any(isinstance(op, Mapping) for op in self.ops))
+        none = [one for one in units.values() if not least[id(one)]]
+        rate = max(
+            (
+                -(-(read[id(one)] + cell) // least[id(one)])
+                for one in units.values()
+                if least[id(one)]
+            ),
+            default=0,
+        )
+        rate += sum(
+            (read[id(one)] + cell) * (_LEVELS + 2 if id(one) in self.loops else 1) for one in none
+        )
+        data, empty = self._data()
+        #: What is kept or copied whole is part of what is around it, and may stand in itself as often as the plan:
+        #: the bits that are turned round, the octets of a string that contains an encoding, and that encoding.
+        turns = self._often(lambda op: getattr(op, "reversal", "")) + bool(whole.outer.reversal)
+        strings = self._often(lambda op: isinstance(op, Containing))
+        contents = strings + self._often(_in_order)
+        #: What an encoder has for each value: what it keeps of an element; what it reads back of one, where
+        #: something is in the plan that PER alone does not say; a value for each field that a list stands for; where
+        #: each element of a list begins, for a pattern that ends it; and of a set in order each element by itself.
+        every = max((write[id(one)] for one in units.values()), default=0)
+        if any(not isinstance(op, _OF_PER) for op in self.ops):
+            every += max((read[id(one)] for one in units.values()), default=0) + cell
+        every += _VALUE * any(isinstance(op, Mapping) for op in self.ops)
+        every += 2 * _POINTER * any(_is_list(op) and not isinstance(op, PerList) for op in self.ops)
+        every += _RECORD * any(_in_order(op) for op in self.ops)
+        self.deep = at_work[id(first)] + run + max(read.values())
+        self.again = max((at_work[id(one)] for one in again), default=0) * max(plan.within.values())
+        self.lap = self._lap()
+        self.read = read[id(first)] + standing + 2 * _VALUE + 64
+        self.read_each = 8 * rate + data * (1 + strings) + turns
+        self.read_empty = max(
+            [read[id(one)] + cell for one in none if self._may_be_empty(one)] + [empty]
+        )
+        self.write = write[id(first)] + self.read + standing
+        self.write_each = every
+        self.write_octet = contents + turns + data * (1 + strings) + 2
+
+    def _often(self, which) -> int:
+        """How often the operations that `which` picks may stand within one another: each once, and one that the plan
+        leads back into as often as the runtime lets it."""
+        return sum(_LEVELS + 2 if id(op) in self.loops else 1 for op in self.ops if which(op))
+
+    def _over(self, of, once: bool) -> dict[int, int]:
+        """For each operation what `of` makes of it and of what it leads to: without what leads back into the plan, and
+        with `once` without the elements of lists too. The plan leads nowhere twice then."""
+        out: dict[int, int] = {}
+        begun: set[int] = set()
+        waiting = [(op, False) for op in reversed(self.ops)]
+        while waiting:
+            op, done = waiting.pop()
+            if id(op) in out:
+                continue
+            cut = self.back[id(op)] + (self.elements[id(op)] if once else [])
+            parts = [one for one in self.parts[id(op)] if not _among(one, cut)]
+            if not done:
+                if id(op) in begun:
+                    raise _NotTold(op.name)
+                begun.add(id(op))
+                waiting.append((op, True))
+                waiting += [(one, False) for one in parts if id(one) not in out]
+                continue
+            out[id(op)] = of(op, [out[id(one)] for one in parts])
+        return out
+
+    def _lap(self) -> int:
+        """The fewest bits of one time around the plan: on the lightest way that leads back to where it began, what
+        stands before each part that the way goes through (`_before`). A decoder is within a structure as often as the
+        bits that it has read pay for, also where the message is cut and what stands behind never comes."""
+        before = {id(op): self._before(op) for op in self.ops if id(op) in self.loops}
+        far = float("inf")
+        best = far
+        for start in self.ops:
+            if id(start) not in self.loops or not best:
+                continue
+            reached = {id(start): 0}
+            waiting: list[tuple[int, int, Op]] = [(0, 0, start)]
+            while waiting:
+                bits, _, op = heapq.heappop(waiting)
+                if bits > reached[id(op)] or bits >= best:
+                    continue
+                for one in self.parts[id(op)]:
+                    if id(one) not in self.loops:
+                        continue
+                    more = bits + before[id(op)].get(id(one), 0)
+                    if one is start:
+                        best = min(best, more)
+                    elif more < reached.get(id(one), far):
+                        reached[id(one)] = more
+                        heapq.heappush(waiting, (more, len(reached), one))
+        return 0 if best == far else int(best)
+
+    def _before(self, op: Op) -> dict[int, int]:
+        """For the parts of an operation no more bits than stand before each where a decoder comes to it. Of a
+        structure of PER these are the bits that say which components are there, and the components that stand before
+        it and are always there; of a choice the bits that say the alternative, of a list those that say how many
+        elements it has. Nothing else is counted on: what an object of a specification encodes stands where that
+        says, and what a string contains stands in the string."""
+        if isinstance(op, PerParts):
+            out: dict[int, int] = {}
+            bits = self._least(op)
+            for _, member in op._sequence():
+                out.setdefault(id(member.op), bits)  # the first place at which it stands
+                if member.optional is None and not member.mapped:
+                    bits += self._sure(member.op)
+            return out
+        if isinstance(op, (PerChoice, PerList)):
+            return dict.fromkeys(map(id, self.parts[id(op)]), self._least(op))
+        return {}
+
+    def _sure(self, op: Op) -> int:
+        """No more bits than a type always has that PER encodes: its own, and of a structure those of the components
+        that are always there. What leads back into itself has none to count on."""
+        held = self._sures.get(id(op))
+        if held is not None:
+            return held
+        self._sures[id(op)] = 0
+        bits = self._least(op) if isinstance(op, (PerLeaf, PerParts, PerChoice, PerList)) else 0
+        if isinstance(op, PerParts):
+            there = (one for one in op.members if one.optional is None and not one.mapped)
+            bits += sum(self._sure(member.op) for member in there)
+        elif isinstance(op, PerChoice):
+            bits += min((self._sure(member.op) for member in op.members), default=0)
+        self._sures[id(op)] = bits
+        return bits
+
+    @staticmethod
+    def _all(op: Op, parts: list[int]) -> int:
+        """What the parts of an operation take together: one of its alternatives, and each of its components."""
+        return max(parts, default=0) if isinstance(op, (Alternatives, Both)) else sum(parts)
+
+    def _fewest(self, own: dict[int, int]) -> dict[int, int]:
+        """The fewest bits of an operation with what it always leads to, where `own` has its own: nothing of what may
+        be absent, of the elements of a list, or of what leads back into the plan."""
+        out: dict[int, int] = {}
+        begun: set[int] = set()
+
+        def always(op: Op) -> list[list[Op]]:
+            """The operations of which each is there, or one of each list."""
+            back = self.back[id(op)]
+            if isinstance(op, Alternatives):
+                return [[member.op for member in op.members]]
+            if isinstance(op, Concatenation):
+                there = [
+                    [member.op]
+                    for member in op.members
+                    if member.optional is None and not member.mapped
+                ]
+                return [one for one in there if not _among(one[0], back)]
+            if isinstance(op, Both):
+                return [[op.op, op.other]]
+            if isinstance(op, Tagged):
+                return [[op.tag], [op.op]]
+            if isinstance(op, (Held, Replaced, Mapping, Containing)) and op.op is not None:
+                return [[op.op]]
+            return []
+
+        waiting = [(op, False) for op in reversed(self.ops)]
+        while waiting:
+            op, done = waiting.pop()
+            if id(op) in out:
+                continue
+            groups = always(op)
+            inner = [one for group in groups for one in group if not _among(one, self.back[id(op)])]
+            if not done:
+                if id(op) in begun:
+                    raise _NotTold(op.name)
+                begun.add(id(op))
+                waiting.append((op, True))
+                waiting += [(one, False) for one in inner if id(one) not in out]
+                continue
+            bits = own[id(op)]
+            for group in groups:
+                if any(_among(one, self.back[id(op)]) for one in group):
+                    continue
+                bits += min(out[id(one)] for one in group)
+            out[id(op)] = bits
+        return out
+
+    @staticmethod
+    def _least(op: Op) -> int:
+        """No more bits than an operation takes besides what it leads to."""
+        if isinstance(op, PerLeaf):  # the ALIGNED variant has no fewer, wherever its zeros stand
+            try:
+                return layout(op.kind, "uper").min_bits
+            except Asn1Error:
+                return 0
+        if isinstance(op, PerParts):
+            return sum(1 for member in op.members if member.mapped)
+        if isinstance(op, PerChoice):
+            return min(len(op.root) - 1, 255).bit_length()
+        if isinstance(op, PerList):
+            low, high = per._size_root(op.kind)  # a list of one size has no bits for it
+            return 8 if high is None else (high - low).bit_length()
+        if isinstance(op, (Number, Blank, Truth)):
+            return op.fixed or 0
+        return 0
+
+    def _members(self, op: Op) -> int:
+        """How many components, alternatives or fields an operation has to do with."""
+        inner = getattr(op, "op", None)
+        own = len(getattr(op, "members", ())) + len(getattr(op, "heads", ()))
+        if isinstance(op, (Replaced, Mapping)) and inner is not None:
+            names = getattr(getattr(op, "values", None), "names", ())
+            own += 8 + 2 * len(getattr(inner, "members", ())) + 3 * len(names)
+        return own
+
+    def _at_work(self, op: Op) -> int:
+        """What an operation takes while it is at work, and gives back: three frames at the most, for the element, for
+        the operation and for one that is tried or has a handle; a value that is made for it, and what is compared or
+        looked through of its value; what leads to the components that are asked for, and the structures that are there
+        for them; a bit, a pointer and a value for each component; and a run where it contains an encoding. What has
+        no parts has no frame of its own."""
+        ways = (len(self.plan.keys) + 2) * _WAY
+        if isinstance(op, _LEAVES):
+            return 2 * _FRAME + 2 * _VALUE + _RECORD + ways + 64
+        frames = _frames(op)
+        slots = sum(self.plan.size[key] for key, _ in frames if key in self.plan.size)
+        out = 3 * _FRAME + 4 * _VALUE + 3 * _RECORD + ways
+        out += len(frames) * (_POINTER + _WAY) + slots * _SLOT
+        out += self._members(op) * (1 + _POINTER + _VALUE) + 64
+        if isinstance(op, Containing) or _in_order(op):
+            out += _FRAME + _RUN + len(self.plan.keys) * _POINTER + 2 * _RECORD
+        if isinstance(op, Mapping):
+            out += _SPELLED
+        return out
+
+    def _kept(self, op: Op, writes: bool) -> int:
+        """What lasts of an operation: for a decoder the values that it makes, for an encoder what it keeps of an
+        element from one time over the value to the next."""
+        run = self.told * (_RECORD + _SPELLED) if isinstance(op, Containing) else 0
+        if writes:
+            noted = id(op) in self.plan.noted
+            kept = _NODE + (_SPELLED if self.texts else 0) if noted else 0
+            return kept if isinstance(op, PerLeaf) else run + _RECORD + kept
+        if isinstance(
+            op, PerLeaf
+        ):  # its value is the element's, and a string's octets end on an eighth one
+            return 8 if _type_form(op) in ("BITS", "OCTETS", "TEXT") else 0
+        out = run + (self._members(op) + 2) * _VALUE + _RECORD
+        return out + (_SPELLED if isinstance(op, Mapping) else 0)
+
+    def _data(self) -> tuple[int, int]:
+        """The octets that the elements of strings take for each octet of a message, and for an element without bits
+        where there can be one."""
+        rate, empty = 1, 0
+        for op in self.ops:
+            each, bits = 0, 8
+            if isinstance(op, PerLeaf):
+                kind = resolve(op.kind)
+                if _type_form(op) == "TEXT":
+                    each = 4
+                    if kind.universal != Universal.UTF8_STRING:
+                        alphabet = per._alphabet_of(kind)
+                        bits = per.char_bits_for(kind.universal, alphabet, op.variant)[0]
+            elif isinstance(op, String):
+                each = 4 if op.category == "characterstring" else 1
+                sizes = [len(code) for code, _, _ in _Tables._codes(op)] if op.op.chain else []
+                bits = min(sizes) if sizes else op.op.width or 0
+            if each and not bits:
+                empty = max(empty, each)
+            if each:
+                rate = max(rate, -(-8 * each // max(bits, 1)))
+        return rate, empty
+
+    @staticmethod
+    def _may_be_empty(op: Op) -> bool:
+        """Whether an operation may take no bits at all, as far as the plan says: what has a size of its own does not."""
+        seen: set[int] = set()
+
+        def sized(one: Op) -> Sized:
+            if id(one) in seen:
+                return Sized()
+            seen.add(id(one))
+            return one.sized([sized(part) for part in one.made_of()])
+
+        return not sized(op).bits
+
+    def text(self) -> str:
+        names = ("deep", "again", "lap", "read", "read_each", "read_empty", "write", "write_each")
+        return _struct("needs", **{name: getattr(self, name) for name in (*names, "write_octet")})
+
+
+#: The operations that have no parts, and so no frame but that of their element, or of one that is tried.
+_LEAVES = (PerLeaf, Number, Blank, Truth, Checksum)
+#: The operations of a set of PER. An encoder that has no others never reads back what it wrote: no handle, no
+#: checksum and no end of a container is in its way.
+_OF_PER = (PerLeaf, PerParts, PerChoice, PerList, Containing)
+
+
+class _NotTold(Exception):
+    """A plan of which the memory is not told: it leads back into itself where nothing is counted."""
+
+
+def _among(op: Op, ops: list[Op]) -> bool:
+    return any(op is one for one in ops)
+
+
+def _is_list(op: Op) -> bool:
+    return isinstance(op, Repetition) and not isinstance(op, String)
+
+
 def _frames(op: Op) -> list[tuple[object, Want | None]]:
     """The structures that are there while an operation is at work, and what is wanted of each."""
     out = [*getattr(op, "frames", ()), *((key, want) for key, want, _ in getattr(op, "heads", ()))]
@@ -569,6 +1020,7 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
             children += [(member.op, (want,)) for _, want, member in getattr(op, "heads", ())]
             if isinstance(op, Repetition):
                 parts = [] if isinstance(op, String) else [op.op]
+                marks |= _in_order(op)
             else:
                 parts = [member.op for member in op.members]
             for i, one in enumerate(parts):
@@ -590,20 +1042,21 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
 #: The members of the header's structures that have fewer than 64 bits, all of them without a sign.
 _NARROW = {
     8: """align.any blank.filled box.fixed box.option box.reversal box.sure chain.count chain.reversible checksum.how
-        checksum.octets checksum.whole chosen.bits chosen.led code.count code.size contents.octets gone.side
-        limits.form limits.least limits.most link.chosen list.ends list.known list.most mapping.chosen mapping.each
-        mapping.how mapping.to member.eager member.given member.mapped member.whole number.backwards
-        number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless order.how pads.left
-        pair.size pair.to_size parts.bitmap pattern.any pattern.other per.bits per.form per.least per.most per.octets
-        replaced.whole row.size step.flag step.op step.text string.form string.turned string.width told.by told.form
-        told.sets value.form value.mark want.used whole.ignore whole.reversal whole.strict""",
+        checksum.octets checksum.whole chosen.aligned chosen.led code.count code.size contents.as_one contents.octets
+        gone.side limits.form limits.least limits.most link.chosen list.aligned list.ends list.known list.most
+        list.sorted mapping.chosen mapping.each mapping.how mapping.to member.eager member.given member.mapped
+        member.whole number.backwards number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless
+        order.how pads.left pair.size pair.to_size parts.as_one parts.bitmap parts.canonical pattern.any pattern.other
+        per.aligned per.bits per.form per.least per.most per.octets per.on_octet replaced.whole row.size step.flag
+        step.op step.text string.form string.turned string.width told.by told.form told.sets value.form value.mark
+        want.used whole.ignore whole.reversal whole.strict""",
     16: """codec.keys codec.withins frame.key frame.slots head.key op.within replaced.absent replaced.key
         replaced.layers told.key told.slot want.first want.slots want.ways""",
-    32: """align.unit bits.size box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
+    32: """align.unit bits.size bounds.empty box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
         layer.parts layer.strays letters.ranges limits.numbers mapping.count mapping.given mapping.parts mapping.rest
         mapping.strays member.gones member.number order.parts pads.aside parts.heads parts.members per.codes
-        per.numbers pointer.unit share.part step.count step.pad step.size string.backs string.codes way.part
-        whole.unit""",
+        needs.lap per.numbers pointer.unit share.part step.count step.pad step.size string.backs string.codes
+        way.part whole.unit""",
 }
 _BITS = {member: bits for bits, members in _NARROW.items() for member in members.split()}
 
@@ -1107,8 +1560,18 @@ class _Tables:
             if per._size_bounds(op.kind)[2]:
                 raise _of_a_version(op, "a size", "20.4")
             low, high = per._size_root(op.kind)
+            alone = ""
+            if _in_order(op):  # each element by itself, in no more bits than it has (X.691 22.1)
+                alone = self._one("whole", _struct("whole", op=self._op(op.op), unit=1))
             return _struct(
-                "list", ends="BCIR_ECN_ENDS_BY_PER", most=high is not None, low=low, high=high
+                "list",
+                ends="BCIR_ECN_ENDS_BY_PER",
+                most=high is not None,
+                aligned=_aligned(op),
+                sorted=_in_order(op),
+                low=low,
+                high=high,
+                alone=alone,
             )
         return _struct(
             "list",
@@ -1189,7 +1652,7 @@ class _Tables:
                 continue
         return out
 
-    # What PER-BASIC-UNALIGNED encodes itself.
+    # What a set of PER encodes itself.
 
     def _per(self, op: PerLeaf) -> str:
         """X.691 12 to 18 and 30."""
@@ -1202,8 +1665,8 @@ class _Tables:
         elif form in ("BITS", "OCTETS"):
             if kind.named_bits:
                 raise NotGenerated(f"{op.name}: BCIR writes no tables for named bits (X.691 16.2)")
-            members = self._per_size(op, kind)
-        return _struct("per", form=f"BCIR_ECN_{form}", **members)
+            members = self._per_size(op, kind, 17 if form == "BITS" else 3)
+        return _struct("per", form=f"BCIR_ECN_{form}", aligned=_aligned(op), **members)
 
     def _per_number(self, op: PerLeaf, kind) -> dict:
         if kind.universal == Universal.ENUMERATED:
@@ -1212,11 +1675,7 @@ class _Tables:
             numbers = [
                 number for number, _ in sorted(kind.enum_indices().items(), key=lambda i: i[1])
             ]
-            return {
-                "bits": (len(numbers) - 1).bit_length(),
-                "number": self._numbers(numbers),
-                "numbers": len(numbers),
-            }
+            return {"number": self._numbers(numbers), "numbers": len(numbers)}
         (low, high), extensible = per._value_bounds(kind)
         if extensible:
             raise _of_a_version(op, "an integer's constraint", "13.1")
@@ -1229,11 +1688,15 @@ class _Tables:
         return {"least": 1, "most": high is not None, "low": low, "high": high}
 
     @staticmethod
-    def _per_size(op: PerLeaf, kind) -> dict:
-        if per._size_bounds(kind)[2]:
+    def _per_size(op: PerLeaf, kind, apart: int) -> dict:
+        """The bounds of a size. The ALIGNED variant has the elements begin an octet unless their number is fixed, below
+        64K, and all of them take fewer than `apart` bits (X.691 16.9 to 16.11, 17.6 to 17.8)."""
+        low, high, extensible = per._size_bounds(kind)
+        if extensible:
             raise _of_a_version(op, "a size", "16.6, 17.3, 30.4")
         small, great = per._size_root(kind)
-        return {"most": great is not None, "small": small, "great": great}
+        on_octet = _aligned(op) and (high is None or low != high or high >= apart)
+        return {"most": great is not None, "small": small, "great": great, "on_octet": on_octet}
 
     def _per_text(self, op: PerLeaf, kind) -> dict:
         if (
@@ -1248,9 +1711,11 @@ class _Tables:
         bits, forward, _ = per.char_bits_for(kind.universal, alphabet, op.variant)
         letters = None if alphabet is None else frozenset(alphabet)
         codes = [ord(letter) for letter in sorted(forward, key=forward.get)] if letters else []
+        low, high, _ = per._size_bounds(kind)  # X.691 30.5.6, 30.5.7
         return {
             "bits": bits,
-            **self._per_size(op, kind),
+            **self._per_size(op, kind, 0),
+            "on_octet": _aligned(op) and per.characters_aligned(low, high, bits),
             "letters": self._characters(Characters(kind.universal, letters), op.name),
             "letter": self._text(codes),
             "codes": len(codes),
@@ -1287,13 +1752,16 @@ class _Tables:
             out += self._gone(op.op, side)
         return out
 
-    def _member(self, member: Member, number: int = 0) -> str:
-        """A component, or an alternative with its `number`."""
+    def _member(self, member: Member, number: int = 0, basic: bool = True) -> str:
+        """A component, or an alternative with its `number`. BASIC-PER leaves a DEFAULT of a type with parts to the
+        sender, who writes it here (X.691 19.5)."""
         component, otherwise = member.component, ""
         if member.has_default:
             _comparable(component.type, member.op.name)
             otherwise = self._values((self.shapes.of(member.op).tree(component.default, True),))
-        eager = member.mapped and (component is None or per._is_composite(component.type))
+        eager = member.mapped and (
+            component is None or (basic and per._is_composite(component.type))
+        )
         gone = [] if member.optional is None and not member.mapped else self._gone(member.op)
         return _struct(
             "member",
@@ -1312,9 +1780,12 @@ class _Tables:
 
     def _parts(self, op: Concatenation) -> str:
         """23.5, and X.691 19 and 21."""
+        canonical = 0
         if isinstance(op, PerParts):
             if op.kind.extensible:
                 raise _of_a_version(op, "a structure", "19.1")
+            if op.rules is PerRules.CANONICAL:
+                canonical = "BCIR_ECN_AT_THE_END" if op.as_one else "BCIR_ECN_AT_ONCE"
         elif op.order == "random":
             raise NotGenerated(
                 f"{op.name}: BCIR writes no tables for an order that is random (X.692 22.10.4)"
@@ -1334,25 +1805,27 @@ class _Tables:
             )
             for key, want, member in op.heads
         ]
+        members = [self._member(one, basic=not canonical) for one in op.members]
         return _struct(
             "parts",
-            member=self._array("member", [self._member(one) for one in op.members]),
+            member=self._array("member", members),
             order="" if order == sorted(order) else self._indices(order),
             members=len(op.members),
             heads=len(heads),
             head=self._array("head", heads),
             each=self._align(op.each),
             bitmap=mapped,
+            canonical=canonical,
+            as_one=isinstance(op, PerParts) and op.as_one,
         )
 
     def _chosen(self, op: Alternatives) -> str:
         """23.1, and X.691 23."""
-        by, bits = "", 0
+        by, aligned = "", False
         if isinstance(op, PerChoice):
             if op.kind.extensible:
                 raise _of_a_version(op, "a choice", "23.5")
-            order = list(op.root)
-            bits = (len(order) - 1).bit_length()
+            order, aligned = list(op.root), _aligned(op)
         else:
             order, by = op._index(), self._told(op.by)
         members = [self._member(one, order.index(i)) for i, one in enumerate(op.members)]
@@ -1361,9 +1834,10 @@ class _Tables:
             member=self._array("member", members),
             order=self._indices(order),
             members=len(members),
+            as_one=isinstance(op, PerChoice) and op.as_one,
         )
         led = any(one.shown is not None and one.shown.led for one in op.members)
-        return _struct("chosen", parts=parts, by=by, bits=bits, led=led)
+        return _struct("chosen", parts=parts, by=by, aligned=aligned, led=led)
 
     # What stands around another operation.
 
@@ -1558,7 +2032,8 @@ class _Tables:
                 f"{op.name}: BCIR writes no tables for contents by the rules after ENCODED BY (X.692 22.11.2.2)"
             )
         octets = op.kind.universal == Universal.OCTET_STRING
-        return _struct("contents", whole=self._whole(op.whole), octets=octets)
+        as_one = getattr(op, "as_one", False)
+        return _struct("contents", whole=self._whole(op.whole), octets=octets, as_one=as_one)
 
     def _op(self, op: Op) -> str:
         return f"&{self._ops}[{self.plan.number[id(op)]}]"
@@ -1604,15 +2079,23 @@ class _Tables:
         ops = [self._operation(op) for op in self.plan.ops]
         whole, of = self._whole(self.codec.whole), f"{self._ops}[{len(ops)}]"
         rows = "\n".join(_folded(f"    {op},", "        ") for op in ops)
+        try:
+            needs = self._one("needs", _Needs(self.plan, self.codec.whole).text())
+        except _NotTold:
+            needs = ""
         codec = _struct(
-            "codec", whole=whole, keys=len(self.plan.keys), withins=max(self.plan.within.values())
+            "codec",
+            whole=whole,
+            keys=len(self.plan.keys),
+            withins=max(self.plan.within.values()),
+            needs=needs,
         )
         return "\n".join(
             (
                 f"static const bcir_ecn_op {of};",
                 *self.out,
                 f"static const bcir_ecn_op {of} = {{\n{rows}\n}};",
-                f"const bcir_ecn_codec {self.name} = {codec};\n",
+                _folded(f"const bcir_ecn_codec {self.name} = {codec};") + "\n",
             )
         )
 
@@ -1645,11 +2128,9 @@ def _to_characters(chain: Chain, i: int) -> bool:
     return chain.result.name in ("character", "characterstring")
 
 
-def _basic(op) -> None:
-    """That an operation of PER is one of PER-BASIC-UNALIGNED."""
-    name = next(one for one, held in PER.items() if held == (op.variant, op.rules))
-    if name != "PER-BASIC-UNALIGNED":
-        raise NotGenerated(f"{op.name}: BCIR writes no tables for {name} (X.692 18.2)")
+def _aligned(op) -> bool:
+    """Whether an operation of PER is one of the ALIGNED variant."""
+    return op.variant is PerVariant.ALIGNED
 
 
 def _comparable(kind, name: str) -> None:

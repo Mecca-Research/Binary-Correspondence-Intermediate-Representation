@@ -7,15 +7,22 @@
  *
  * Freestanding: <stddef.h> and <stdint.h> only. Nothing is allocated, and nothing calls itself: what is at work stands
  * in the caller's scratch memory, what lasts at its lower end and what passes at its upper one, and the two ends never
- * cross (BCIR_ECN_SCRATCH). A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is
- * believed beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves
- * only as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
+ * cross (BCIR_ECN_SCRATCH). How much of it is enough, `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` tell
+ * ahead of a call. A message can cost only what `ecn_codec.py` says: no size, count or pointer in it is believed
+ * beyond its last bit; what takes no bits is counted for the whole message; structures stand within themselves only
+ * as deep as every rail of BCIR has it; and a field that says how many units an encoder's option is to have gets no
  * more than 2^24 bits (BCIR_ECN_BOUND for all three).
  *
  * Two boundaries are the runtime's own. Integers have 64 bits here, and those of the clauses have no end: a number
  * beyond them is BCIR_ECN_RANGE, never a wrong one, and so is a value of more than 64 bits, octets or characters that a
  * list of transforms is to work on. And what a string contains (X.682 11) is given and told as its own value, where the
  * Python rail has the octets of its encoding.
+ *
+ * The four sets of PER (X.691) are in the tables by their variant and their rules. Where the ALIGNED variant has an
+ * octet begin, an encoder writes zeros up to it, and a decoder takes no other bit there (11.1.4). By CANONICAL-PER the
+ * elements of a SET OF stand in the order of their encodings (22.1): an encoder makes each of them by itself in the
+ * scratch memory and puts them in order, and a decoder refuses another order. No component is there at its DEFAULT
+ * (19.5), which a decoder refuses too. A set is told in the order in which it was read.
  *===----------------------------------------------------------------------===*/
 #ifndef BCIR_ECN_CODEC_H
 #define BCIR_ECN_CODEC_H
@@ -284,15 +291,22 @@ enum { /* 21.7: what tells the last element of a repetition, or of a string */
   BCIR_ECN_ENDS_BY_PER    /* X.691 11.9 */
 };
 
-typedef struct bcir_ecn_list { /* 23.14 */
+typedef struct bcir_ecn_whole bcir_ecn_whole;
+
+/* 23.14, and X.691 20 and 22 where PER has it. Of PER, `aligned` says that the number of the elements begins an octet
+ * where it takes one or more (11.9), and `sorted` that the elements stand in the order of their encodings (22.1), each
+ * of which is what `alone` makes of it. */
+typedef struct bcir_ecn_list {
   uint8_t ends;
   uint8_t known; /* whether there are always `count` */
   uint8_t most;  /* whether there is a `high` */
+  uint8_t aligned, sorted;
   uint64_t low, high, count;
   const bcir_ecn_align *each;
   const bcir_ecn_told *flag;
   bcir_ecn_bits pattern;
   const bcir_ecn_handle *shown;
+  const bcir_ecn_whole *alone;
 } bcir_ecn_list;
 
 /* The `size` bits that stand for an element of a string, by its number, or for the whole string: that of `count`
@@ -340,7 +354,7 @@ typedef struct bcir_ecn_member {
   uint8_t given;  /* whether it is a component of an ASN.1 type, which has a value */
   uint8_t whole;  /* whether its operation has a value for its absence, too (22.1.3.3) */
   uint8_t mapped; /* whether the bitmap of PER tells its presence */
-  uint8_t eager;  /* whether BASIC-PER writes it at its DEFAULT as well (X.691 19.5) */
+  uint8_t eager;  /* whether PER writes it at its DEFAULT as well: BASIC-PER, and a type with parts (X.691 19.5) */
   uint32_t number; /* of an alternative (22.6.3.4) */
   uint32_t gones;
   const bcir_ecn_gone *gone;
@@ -352,6 +366,11 @@ typedef struct bcir_ecn_head { /* 22.1.3.6 */
   bcir_ecn_member member;
 } bcir_ecn_head;
 
+/* X.691 19.5: CANONICAL-PER never has a component that is at its DEFAULT. A decoder says so of one that is there as
+ * soon as it has read it, or once it has read all components of the structure: the Python rail does the second where
+ * PER encodes a type as one, and a bound of BCIR's own on what stands behind comes first there. */
+enum { BCIR_ECN_AT_ONCE = 1, BCIR_ECN_AT_THE_END };
+
 /* 23.5, and X.691 19 where PER has it. `order` has the numbers of the members in the order of their encodings. Of
  * alternatives (23.1, X.691 23) it has them in the order of their numbers. */
 typedef struct bcir_ecn_parts {
@@ -361,12 +380,17 @@ typedef struct bcir_ecn_parts {
   const bcir_ecn_head *head;
   const bcir_ecn_align *each;
   uint8_t bitmap;
+  uint8_t canonical; /* 0 for the rules that leave a DEFAULT to the sender */
+  /* Whether PER encodes the type as one, with all that is in it. What takes no bits is counted for the whole message
+   * (BCIR_ECN_BOUND): each element that is read, and within such a type the elements of lists and the characters of
+   * strings alone, as the Python rail counts them there. */
+  uint8_t as_one;
 } bcir_ecn_parts;
 
 typedef struct bcir_ecn_chosen { /* 22.6 */
   bcir_ecn_parts parts;
-  bcir_ecn_told by; /* 0 for PER, which has the number in `bits` bits */
-  uint8_t bits;
+  bcir_ecn_told by; /* 0 for PER, which has the number of the alternative itself (X.691 23.6) */
+  uint8_t aligned; /* whether that begins an octet where it takes one or more (X.691 11.5.7) */
   uint8_t led; /* whether pointers lead to handles, so that more than one place may show one */
 } bcir_ecn_chosen;
 
@@ -461,25 +485,28 @@ typedef struct bcir_ecn_mapping {
   const bcir_ecn_held *held;
 } bcir_ecn_mapping;
 
-typedef struct bcir_ecn_whole { /* 25 */
+struct bcir_ecn_whole { /* 25 */
   const bcir_ecn_op *op;
   uint32_t unit;
   bcir_ecn_bits fill;
   uint8_t reversal;
   uint8_t ignore; /* whether bits behind it in the string that contains it are passed over (25.3.5 b, c) */
   uint8_t strict; /* whether X.691 11.1 says how it is filled */
-} bcir_ecn_whole;
+};
 
 typedef struct bcir_ecn_contents { /* 22.11: a string of bits, or of `octets`, contains a complete encoding */
   const bcir_ecn_whole *whole;
   uint8_t octets;
+  uint8_t as_one; /* whether PER encodes the string as one with what it contains, as `bcir_ecn_parts` has it */
 } bcir_ecn_contents;
 
-typedef struct bcir_ecn_per { /* what PER-BASIC-UNALIGNED encodes itself */
+typedef struct bcir_ecn_per { /* what a set of PER encodes itself */
   uint8_t form;
   uint8_t least, most;   /* whether there is a `low` and a `high`, or a greatest size */
-  uint8_t bits;          /* of an enumeration's index, or of each character */
+  uint8_t bits;          /* of each character */
   uint8_t octets;        /* whether characters stand as the octets of UTF-8 */
+  uint8_t aligned;       /* the ALIGNED variant: a number or a length of an octet or more begins one (X.691 11.5.7, */
+  uint8_t on_octet;      /* 11.9), and so do the elements of a string (16.10, 16.11, 17.7, 17.8, 30.5.6, 30.5.7) */
   int64_t low, high;
   uint64_t small, great; /* the bounds of a size */
   const int64_t *number; /* of the items of an enumeration, in their order */
@@ -535,10 +562,27 @@ struct bcir_ecn_op {
   } of;
 };
 
+/* How much scratch memory a call takes at the most, in octets, as the generator works it out of the plan
+ * (`bcir_ecn_decode_scratch`, `bcir_ecn_encode_scratch`). What is at work at once is given back: `deep` is the most of
+ * it where no structure stands within itself, and `again` what each time adds that one does, which takes `lap` bits or
+ * more. The rest lasts until the call ends: something for any message or value, something for each octet, value or
+ * element without bits. */
+typedef struct bcir_ecn_needs {
+  uint64_t deep, again;
+  uint32_t lap;         /* 0 where a structure may stand within itself without a bit */
+  uint64_t read;        /* what a decoder keeps of any message, */
+  uint64_t read_each;   /* of each octet of it, */
+  uint64_t read_empty;  /* and of each element without bits: 0 where the tables have none that is counted so */
+  uint64_t write;       /* what an encoder keeps of any value, */
+  uint64_t write_each;  /* of each value in it, */
+  uint64_t write_octet; /* and of each octet of its encoding */
+} bcir_ecn_needs;
+
 typedef struct bcir_ecn_codec {
   const bcir_ecn_whole *whole;
   uint16_t keys;    /* the structures whose components something asks for */
   uint16_t withins; /* the constructors that may stand within themselves */
+  const bcir_ecn_needs *needs; /* NULL where the plan does not tell them */
 } bcir_ecn_codec;
 
 /* --- the two ways ------------------------------------------------------------------------------------------------- */
@@ -561,6 +605,64 @@ bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data
 
 /* The `i`th element or component of a value, NULL where there is none. */
 const bcir_ecn_value *bcir_ecn_part(const bcir_ecn_value *value, size_t i);
+
+/* --- how much scratch memory is enough ---------------------------------------------------------------------------- *
+ *
+ * Both answers are numbers of octets, worked out of the tables alone: the generator has counted what each operation of
+ * the plan takes, and these two add it up for a message or a value of a size. Neither looks at a message or a value,
+ * and neither needs memory. With scratch memory of the size that is told, at any address, `bcir_ecn_decode` never
+ * answers BCIR_ECN_SCRATCH, and `bcir_ecn_encode` only for a value that is longer than it was told for.
+ *
+ * 0 says that nothing is told: there is no codec, or its tables have no `needs`, which is so where a plan leads back
+ * into itself in a way that nothing counts. An amount that `size_t` cannot hold is SIZE_MAX, which no memory has.
+ *
+ * What is told is enough for every message or value of the size that is given, so it is more than most of them take:
+ * about two to four times for one whose size is fixed or bounded. Three things make it more than that. A structure
+ * that stands within itself is counted as deep as the bits of the message, or the values of the value, let it go, up
+ * to the 64 levels that every rail has: of a message the bits that stand before the next level, since one that is cut
+ * has nothing of what stands behind. An element of a list counts by the fewest bits that it can have. And where the
+ * tables have elements that take no bits, a decoder is told what 2^20 of them take, which is how many a message may
+ * have (BCIR_ECN_BOUND beyond them): no smaller amount is enough for every message, whatever its size. A caller that
+ * takes fewer of them says so with its own bounds, below, and is told what is enough for the messages that it takes. */
+
+/* For `bcir_ecn_decode` of a message of `size` octets. */
+size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size);
+
+/* --- bounds that a caller sets ------------------------------------------------------------------------------------ *
+ *
+ * A bound of this runtime is for any message of any specification, so it is wide: 2^20 elements that take no bits.
+ * A caller that knows its messages to have fewer of them sets its own. A message beyond it is answered as one beyond
+ * the runtime's bound is, with BCIR_ECN_BOUND, and `bcir_ecn_decode_scratch_within` tells what is enough for every
+ * message of a size that is within it, which for tables with such elements is far less than for any message. A
+ * message within the bound is read as it is without one.
+ *
+ * What is counted is what the runtime counts for its own bound, and what the Python rail counts (`ecn_codec.Bounds`):
+ * each element that is read in no bits, the message itself among them, and each character of a string of PER that
+ * takes none. Within a type that PER encodes as one, with all that is in it, these are the elements of its lists and
+ * such characters alone: no component, no alternative and not what a string contains. Where an object of the
+ * specification encodes a part, each component and alternative that takes no bits counts as well. No message has
+ * more of them than it has values and characters, so a caller that knows how many those are at the most has a bound.
+ *
+ * A bound is made tighter and never wider: one above the runtime's is the runtime's. Bounds that are NULL are the
+ * runtime's, and a call with them is the call without. */
+typedef struct bcir_ecn_bounds {
+  uint32_t empty; /* the most elements that take no bits, and characters that take none, that one message may have */
+} bcir_ecn_bounds;
+
+/* `bcir_ecn_decode` of a message within `bounds`. */
+bcir_ecn_status bcir_ecn_decode_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, const uint8_t *data,
+                                       size_t size, const bcir_ecn_value **value, uint64_t *bits, void *scratch,
+                                       size_t room, bcir_ecn_why *why);
+
+/* For `bcir_ecn_decode_within` of a message of `size` octets within the same `bounds`: no more than
+ * `bcir_ecn_decode_scratch` tells, and no more for tighter bounds than for wider ones. */
+size_t bcir_ecn_decode_scratch_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, size_t size);
+
+/* For `bcir_ecn_encode` of a value that is made of `values` values in all, itself and each element, alternative and
+ * component among them, a component whether it is there or not, into `capacity` octets. A value whose encoding is
+ * longer than that, or in which a string contains an encoding that is, may take more: the answer to it is
+ * BCIR_ECN_CAPACITY or BCIR_ECN_SCRATCH. */
+size_t bcir_ecn_encode_scratch(const bcir_ecn_codec *codec, size_t values, size_t capacity);
 
 #ifdef __cplusplus
 }

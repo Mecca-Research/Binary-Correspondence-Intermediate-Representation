@@ -260,6 +260,8 @@ def dock(body: str) -> str:
 
 
 _PER = "{ ENCODE WITH PER-BASIC-UNALIGNED }"
+#: The governor of a value: the type of a class's field (C.1 a, 17.2.4).
+_SIZE = "#CONDITIONAL-INT.&encoding-space-size"
 _SPACE = "{ ENCODING-SPACE SIZE 8 }"
 _INT = "{ ENCODING " + _SPACE + " }"
 _THERE = "o {< REFERENCE:r >} #OPTIONAL ::= { PRESENCE DETERMINED BY field-to-be-used USING r }"
@@ -510,7 +512,7 @@ LINK = (
     Text("18.1.7", "A #ENCODINGS ::= { a } a #CONDITIONAL-INT ::= { ELSE ENCODING-SPACE SIZE 8 }", "which no set has"),
     Text("18.1.7", "A #ENCODINGS ::= { a } a #OUTER ::= { ALIGNMENT reset }"),
     # C: parameters and what stands for them
-    Text("C.1", "a {< REAL:x >} #Load ::= " + _PER, "a dummy parameter of the type REAL is not read"),
+    Text("C.1", "a {< REAL:x >} #Load ::= " + _PER, "the type REAL governs no dummy parameter"),
     Text("C.1", "a {< #Barge:x >} #Load ::= x", "#Barge is neither defined nor imported here"),
     Text("C.1", "a {< #INT:x >} #Load ::= x b #Load ::= a {< " + _INT + " >}"),
     Text("C.1", "a {< #INT:x >} #Crane ::= x", "which Harbour.#Crane does not lead to"),
@@ -531,9 +533,10 @@ LINK = (
     Text("C.4", "a {< #ENCODINGS:X >} #Load ::= { ENCODE WITH X } b #Load ::= a {< DER >} c #Load ::= a {< { d } >} d #INT ::= " + _INT),
     Text("C.4", "a {< #ENCODINGS:X >} #Load ::= { ENCODE WITH X } b #Load ::= a {< #INT >}", "stands where an encoding object set is needed"),
     Text("C.4", "a {< #INT:B >} #Load ::= { ENCODE WITH B }", "B is no set of encoding objects"),
-    Text("C.4", "a {< INTEGER:n >} #Crane ::= { ENCODE STRUCTURE { load b {< { n, n } >} } WITH DER } b {< INTEGER:n >} #Load ::= "
-         "{ USE #INT MAPPING ORDERED VALUES WITH c {< { n, n } >} } c {< INTEGER:n >} #INT ::= " + _INT + " d #Crane ::= a {< 1 >}"),
-    Text("C.4", "a {< INTEGER:n >} #INT ::= { USE #INT MAPPING ORDERED VALUES WITH a {< { n, n } >} } b #INT ::= a {< 1 >}",
+    Text("C.4", f"a {{< {_SIZE}:n >}} #Crane ::= {{ ENCODE STRUCTURE {{ load b {{< {{ n, n }} >}} }} WITH DER }} "
+         f"b {{< {_SIZE}:n >}} #Load ::= {{ USE #INT MAPPING ORDERED VALUES WITH c {{< {{ n, n }} >}} }} "
+         f"c {{< {_SIZE}:n >}} #INT ::= " + _INT + " d #Crane ::= a {< 1 >}"),
+    Text("C.4", f"a {{< {_SIZE}:n >}} #INT ::= {{ USE #INT MAPPING ORDERED VALUES WITH a {{< {{ n, n }} >}} }} b #INT ::= a {{< 1 >}}",
          "a value of more than 10000 items"),
     Text("C.4", "a {< #INT:o >} #INT ::= { USE #INT MAPPING ORDERED VALUES WITH a {< { ENCODE WITH { o } } >} } b #INT ::= a {< c >} "
          "c #INT ::= " + _INT, "a definition without an end"),
@@ -550,7 +553,10 @@ LINK = (
          + also("u #TRANSFORM ::= { INT-TO-INT negate:value }") + also("u #TRANSFORM ::= { BOOL-TO-BOOL }", "Loft")),
     Text("C.4", "a {< #TRANSFORM:t >} #INT ::= { ENCODING { ENCODING-SPACE SIZE 8 TRANSFORMS t } } "
          "b #INT ::= a {< { NON-ECN-BEGIN { 2 1 9 } twice NON-ECN-END } >}", "is defined outside ECN"),
-    Text("C.4", "a {< INTEGER:n >} #INT ::= { ENCODING { ENCODING-SPACE SIZE n } } b #INT ::= a {< 8 >} c {< INTEGER:m >} #INT ::= a {< m >}"),
+    Text("C.4", f"a {{< {_SIZE}:n >}} #INT ::= {{ ENCODING {{ ENCODING-SPACE SIZE n }} }} b #INT ::= a {{< 8 >}} "
+         f"c {{< {_SIZE}:m >}} #INT ::= a {{< m >}}"),
+    Text("C.1", "a {< INTEGER:n >} #INT ::= { ENCODING { ENCODING-SPACE SIZE n } } b #INT ::= a {< 8 >}",
+         "the type INTEGER governs no dummy parameter"),
     Text("C.4", "a {< #X >} #X ::= b {< #Wrap {< #X >} >} b {< #X >} #X ::= a {< #X >} #Wrap {< #X >} ::= #SEQUENCE { x #X } c #INT ::= a {< #INT >}",
          "does not lead to"),
     Text("C.4", "a {< #X >} #X ::= { ENCODE STRUCTURE { x b {< #Wrap {< #X >} >} } WITH DER } b {< #X >} #X ::= " + _PER + " #Wrap {< #X >} ::= #SEQUENCE { x #X }"),
@@ -802,7 +808,7 @@ SYNTAX = (
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY led", _BOX), "led has for its parameters"),
     Text("22.1.2.4", on("#CONCATENATION", "REPLACE COMPONENT WITH #Box ENCODED BY box INSERT AT HEAD #Head ENCODING-SPACE", _BOX),
          "box has for its parameters"),
-    Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e", _BOX + " e {< #E, INTEGER:n >} #Box {< #E >} ::= box {< #E >}"),
+    Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e", _BOX + f" e {{< #E, {_SIZE}:n >}} #Box {{< #E >}} ::= box {{< #E >}}"),
          "e has for its parameters"),
     Text("22.1.2.4", on("#BOOL", "REPLACE STRUCTURE WITH #Box ENCODED BY e", _BOX + " e {< #E >} #Box {< #INT >} ::= box {< #INT >}"),
          "e does not encode #Box {< #E >}"),

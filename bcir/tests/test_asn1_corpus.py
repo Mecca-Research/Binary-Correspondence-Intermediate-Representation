@@ -110,6 +110,7 @@ def test_prose_naming_definitions_is_not_a_module():
 
 def test_the_vendored_header_carries_the_license_and_parses_as_comments():
     source = {"id": "rfc9999", "url": "https://www.rfc-editor.org/rfc/rfc9999.txt", "year": 2026}
+    source["license"] = "Code Components under the Simplified BSD License"
     header = C.vendored_header(source)
     assert "Copyright (c) 2026 IETF Trust" in header
     assert "Simplified BSD License" in header and "Section 4.c" in header
@@ -131,10 +132,14 @@ def test_every_vendored_module_is_pinned_and_licensed():
     for m in modules:
         assert m.text.startswith(C.vendored_header(by_source[m.source])), m.key
     for source in manifest["sources"]:  # every source, vendored or fetched, is pinned
-        assert source["bytes"] > 0 and len(source["sha256"]) == 64, source["id"]
+        for part in C.source_parts(source):
+            assert part["bytes"] > 0 and len(part["sha256"]) == 64, source["id"]
         assert source["modules"] and all(len(e["sha256"]) == 64 for e in source["modules"]), source[
             "id"
         ]
+        if "parts" in source:  # files of modules, each with a pin of its own (test_asn1_bodies)
+            assert not source["vendored"] and len(source["parts"]) > 0, source["id"]
+            continue
         rfc = f"https://www.rfc-editor.org/rfc/{source['id']}.txt"
         assert source["url"] == rfc or C.source_file(source) == f"{source['id']}.zip", source["id"]
 
@@ -210,6 +215,7 @@ def _pinned_source(text: str, *, vendored: bool = False) -> dict:
         "id": "rfc9999",
         "url": "https://www.rfc-editor.org/rfc/rfc9999.txt",
         "year": 2026,
+        "license": "Code Components under the Simplified BSD License",
         "vendored": vendored,
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),

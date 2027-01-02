@@ -219,6 +219,20 @@
    "path": "bcir/asn1/ecn_notation.py",
    "old": "            if name is None:\n",
    "new": "            if False:\n"
+  },
+  {
+   "label": "XE-1133 a name that is no extension of BCIR's, allowed",
+   "expects": "test_the_extension_is_taken_only_where_it_is_enabled",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "    if unknown:\n",
+   "new": "    if False:\n"
+  },
+  {
+   "label": "XE-1134 a module that does not say which extensions it uses",
+   "expects": "test_the_extension_is_taken_only_where_it_is_enabled",
+   "path": "bcir/asn1/ecn_notation.py",
+   "old": "            used.add(name)\n",
+   "new": "            pass\n"
   }
  ]
 }

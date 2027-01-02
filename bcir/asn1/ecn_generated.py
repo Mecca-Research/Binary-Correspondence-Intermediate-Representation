@@ -121,6 +121,10 @@ class Implicit:
         self._made: dict[tuple[int, str], Cls] = {}
         #: The places of the types that are written in full, by the identity of the type, which is kept with it.
         self._full: dict[int, tuple[object, Node]] = {}
+        #: The place of what a string contains, by the module that writes the string's type and by that type. A type
+        #: that contains itself has one structure, which leads back to itself; made anew where it is asked, it would
+        #: have no end.
+        self._inside: dict[tuple[int, int], tuple[object, Node]] = {}
 
     def of(self, module, name: str) -> Cls | None:
         """The structure of the type that `module` itself calls `name` (11.4.1), None where it has none."""
@@ -174,7 +178,11 @@ class Implicit:
         if contained is not None:
 
             def contents() -> Node:
-                return self.node(module, contained, kind.notation)
+                held = self._inside.get((id(module), id(kind)))
+                if held is None:
+                    made = self.node(module, contained, kind.notation)
+                    held = self._inside[id(module), id(kind)] = kind, made
+                return held[1]
 
         encoded_by = getattr(kind, "encoded_by", None) if contained is not None else None
         types = (lambda: self._told(module, kind)) if isinstance(kind, OpenType) else None

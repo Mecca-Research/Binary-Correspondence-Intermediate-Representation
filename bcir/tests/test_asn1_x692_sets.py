@@ -19,6 +19,7 @@ from bcir.asn1.ecn_spec import constructed, link
 from bcir.asn1.generate import Budget, GenerationRefused, random_value
 from bcir.asn1.schema import BER, DER, TEXT, Later, Sequence, Set, as_contained, as_octets, finished
 from bcir.asn1.tlv import Asn1Error, decode_one, encode_tlv
+from bcir.asn1.values import BitString
 from bcir.frontends.asn1 import compile_module
 from bcir.tests import asn1_x692_sets as rows
 from bcir.tests.asn1_random_schemas import versions
@@ -263,6 +264,83 @@ _OPEN = (
     "variable-with-determinant MULTIPLE OF octet USING r VALUE-PADDING JUSTIFIED left:0 UNUSED BITS DETERMINED BY "
     "not-needed } open #OPEN-TYPE ::= { REPLACE STRUCTURE WITH #Counted ENCODED BY counted } "
 )
+
+
+def test_bits_that_are_no_whole_octets_contain_no_encoding_by_rules_of_octets():
+    """X.682 11.4, X.691 11.1.4: a set that has the type as one refuses them as its parts do, to read and to write."""
+    types = (
+        "Load ::= SEQUENCE { b BOOLEAN, c BIT STRING (CONTAINING Four) } Four ::= INTEGER (0..15)"
+    )
+    module, said = _harbour(types), "5 bits are no whole octets, which an encoding by"
+    whole = {"b": True, "c": BitString(b"\x02\x01\x05", 0)}
+    five = {"b": True, "c": BitString(b"\x50", 3)}
+    for by, octets, short in (
+        ("PER-BASIC-ALIGNED", "800850", "800550"),
+        ("PER-CANONICAL-ALIGNED", "800850", "800550"),
+        ("CER", "30808001ff8104000201050000", "30808001ff810203500000"),
+    ):
+        codecs = [_whole(module, "Load", by)]
+        codecs += [_in_parts(module, "Load", by)] if by in PER else []
+        for codec in codecs:
+            assert codec.encode(whole) == bytes.fromhex(octets), (by, codec.encode(whole).hex())
+            assert codec.decode(bytes.fromhex(octets)) == whole, by
+            for ask, given in ((codec.decode, bytes.fromhex(short)), (codec.encode, five)):
+                try:
+                    ask(given)
+                except Asn1Error as refusal:
+                    assert said in str(refusal), (by, str(refusal))
+                else:
+                    raise AssertionError((by, "bits that are no whole octets are taken"))
+
+
+#: Types that contain themselves, and whether they have a value. X.680 3.8.61 leaves it to the writer of a module that a
+#: type has one: a string that contains itself and nothing else has none.
+WITHIN_ITSELF = (
+    ("Load ::= OCTET STRING (CONTAINING Load)", False),
+    ("Load ::= BIT STRING (CONTAINING Load)", False),
+    ("Load ::= OCTET STRING (CONTAINING Hold) Hold ::= BIT STRING (CONTAINING Load)", False),
+    (
+        "Load ::= OCTET STRING (CONTAINING Hold) Hold ::= SEQUENCE { a Load OPTIONAL, b INTEGER (0..7) }",
+        True,
+    ),
+    ("Load ::= SEQUENCE { a OCTET STRING (CONTAINING Load) OPTIONAL, b BOOLEAN }", True),
+    ("Load ::= SEQUENCE OF BIT STRING (CONTAINING Load)", True),
+    ("Load ::= CHOICE { a NULL, b OCTET STRING (CONTAINING Load) }", True),
+)
+
+
+def _places(node, most: int = 64) -> int:
+    """How many places a structure has, each counted once. One with more than `most` is taken to have no end."""
+    seen, waiting = {}, [node]
+    while waiting:
+        at = waiting.pop()
+        if id(at) not in seen:
+            seen[id(at)] = at
+            assert len(seen) <= most, "the structure has no end"
+            inner = [part.node for part in at.parts or ()]
+            waiting += [one for one in (at.beneath(), at.element, at.contents, *inner) if one]
+    return len(seen)
+
+
+def test_a_type_that_contains_itself_has_a_structure_with_an_end():
+    """X.692 11.3.4.3 d): what a string contains has the structure of the type that is contained. Where that is the
+    string's own type, the structure leads back to itself. Made anew each time that it is asked, it has no end, and
+    a planner that walks all of it does not come back."""
+    r, held = random.Random(6), 0
+    for types, valued in WITHIN_ITSELF:
+        module = _harbour(types)
+        kind = module.module.types["Load"]
+        body = "IMPORTS #Load FROM Harbour; Dock #ENCODINGS ::= PER-BASIC-UNALIGNED"
+        spec = link(f"Yard ENCODING-DEFINITIONS ::= BEGIN {body} END", (module,))
+        assert _places(spec.place(spec.structure("Yard", "#Load"))) < 16, types
+        values = _drawn_values(kind, r)
+        assert bool(values) is valued, (types, values)
+        for by in PER:
+            for codec in (_whole(module, "Load", by), _in_parts(module, "Load", by)):
+                for value in values:
+                    _hold(codec, kind, value, _RULES[by], r)
+                    held += 1
+    assert held >= 8 * sum(valued for _types, valued in WITHIN_ITSELF), held
 
 
 def test_an_object_for_open_types_that_says_what_per_does_gives_what_per_gives():

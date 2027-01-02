@@ -21,7 +21,6 @@ freestanding_core bcir_uc_text.c
 freestanding_core bcir_devman.c
 freestanding_core bcir_prom.c
 freestanding_core bcir_redfish.c
-freestanding_core bcir_ecn.c
 freestanding_core bcir_ecn_codec.c
 freestanding_core bcir_decode.c
 freestanding_core bcir_encode.c

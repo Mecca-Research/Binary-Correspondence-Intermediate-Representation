@@ -18,7 +18,8 @@ Of the options that an object gives (17.7), an encoder takes the first that has 
 until it is refused, or until a complaint made within it is there in the last time as well.
 
 What a hostile encoding can cost. No size, count or pointer that an encoding says is believed beyond its last bit; what
-takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list; a
+takes no bits is counted for the whole message (`schema.empty_element`), a component as well as an element of a list,
+and a caller may keep a message to fewer of these than every message may have (`Bounds`); a
 structure within itself is held to the nesting that every rail has (`schema.through`); and an element is read only to
 see whether it is there as often as elements stand within one another, since behind one that is not nothing stands
 (`Reader.tried`). A value costs what it has, but for the units that a field in it asks of an encoder's option (22.4.3.4):
@@ -88,6 +89,7 @@ from .ecn_defined import (
 from .ecn_notation import EcnError
 from .ecn_transforms import Chain, bits_of, from_bits, octets_of, sized_bits, to_bits, within
 from .schema import (
+    MAX_EMPTY_ELEMENTS,
     _RECURSION_LEVEL,
     MAX_RECURSION,
     TEXT,
@@ -104,6 +106,7 @@ from .schema import (
     choice_parts,
     contained_value,
     empty_element,
+    fewer_empty,
     from_contents,
     from_open,
     has_open_default,
@@ -2974,6 +2977,17 @@ class Whole:
                 raise EcnError(f"{op.name}: it is not the checksum of the octets that it covers")
 
 
+@dataclass(frozen=True)
+class Bounds:
+    """What a caller keeps a message to, below the bounds that every message has (`bcir_ecn_bounds` in C). A caller
+    that knows its messages to have few elements without bits says how many: a message with more is refused as one
+    beyond the decoder's own bound is, and the C runtime can tell ahead how little scratch memory the others take. A
+    bound is made tighter and never wider."""
+
+    #: The most list elements that take no bits, and characters that take none, that one message may have.
+    empty: int = MAX_EMPTY_ELEMENTS
+
+
 class Codec:
     """The encodings of the values of one structure by one set of objects. `name` says which structure."""
 
@@ -2993,16 +3007,19 @@ class Codec:
         return octets_of(out)
 
     @one_message
-    def read(self, bits: str) -> tuple[object, int]:
-        """The value that the bits begin with, and how many of them are its encoding (25.3.5 d)."""
+    def read(self, bits: str, bounds: Bounds | None = None) -> tuple[object, int]:
+        """The value that the bits begin with, and how many of them are its encoding (25.3.5 d). A message beyond a
+        caller's `bounds` is refused."""
+        if bounds is not None:
+            fewer_empty(bounds.empty)
         value, used = self.whole.read(bits)
         return _without_resolved(value), used
 
-    def decode(self, data: bytes):
+    def decode(self, data: bytes, bounds: Bounds | None = None):
         """The value of an encoding. What follows it is an error unless the object for #OUTER has it ignored in silence
         (25.3.5): an application that is to hear of it, or that finds the next value there, asks `read`."""
         bits = bits_of(data)
-        value, used = self.read(bits)
+        value, used = self.read(bits, bounds)
         if used < len(bits) and self.whole.outer.added != "silently-ignore":
             raise EcnError(
                 f"{self.name}: {len(bits) - used} bits stand behind the encoding (X.692 25.3.5)"
@@ -3010,4 +3027,4 @@ class Codec:
         return value
 
 
-__all__ = ["MISSING", "Codec", "Whole"]
+__all__ = ["MISSING", "Bounds", "Codec", "Whole"]

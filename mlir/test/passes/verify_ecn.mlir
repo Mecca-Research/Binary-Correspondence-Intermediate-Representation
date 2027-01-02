@@ -1,8 +1,9 @@
 // RUN: bcir-opt -bcir-verify -verify-diagnostics -split-input-file %s
 //
-// R25 (X.692 ECN encoding-definition legality) over the bcir.ecn.* ops. Oracle twins:
-// bcir/asn1/ecn_user.py (the property groups and their restrictions) and
-// bcir/asn1/ecn_syntax.py (the defined syntax that sets them).
+// R25 (X.692 ECN encoding-definition legality) over the bcir.ecn.* ops. Oracle twin: X.692's
+// codec, bcir/asn1/ecn_defined.py over ecn_notation.py and ecn_spec.py, which reads a
+// definition from the notation and refuses what these rules refuse
+// (bcir/tests/test_asn1_ecn_law_parity.py holds the two together, rule by rule).
 //
 // What is checked HERE and not on the oracle rail: these are the faults decidable from the
 // SPECIFICATION alone, before any value exists. That distinction is sharper for ECN than for
@@ -193,6 +194,42 @@ bcir.ecn.module @HalfOfAnOddUnit {
 
 // -----
 
+// (11b) 22.12.2.2: a half is of an even number of bits, so MULTIPLE OF is not `repetitions`
+// where halves are reversed.
+bcir.ecn.module @HalvesOfRepetitions {
+  bcir.ecn.class @List attributes { base = "#REPETITION" }
+  // expected-error@+1 {{R25: ECN object f sets reverse_half_units over repetitions}}
+  bcir.ecn.object @f attributes {
+    encoding_class = @List, space_size = 4 : i64, space_unit_repetitions,
+    reversal = #bcir.ecn_reversal<reverse_half_units>
+  } { }
+}
+
+// -----
+
+// (11c) MULTIPLE OF is a number of bits or `repetitions`, and not both.
+bcir.ecn.module @BitsAndRepetitions {
+  bcir.ecn.class @List attributes { base = "#REPETITION" }
+  // expected-error@+1 {{R25: ECN object f gives MULTIPLE OF both a number of bits and `repetitions`}}
+  bcir.ecn.object @f attributes {
+    encoding_class = @List, space_size = 4 : i64, space_unit = 8 : i64, space_unit_repetitions
+  } { }
+}
+
+// -----
+
+// (11d -- POSITIVE) 22.12.2.3: BIT-REVERSAL is set where MULTIPLE OF is `repetitions`, which
+// is no unit of one bit: the repetitions are what is reversed in.
+bcir.ecn.module @ReversalOverRepetitions {
+  bcir.ecn.class @List attributes { base = "#REPETITION" }
+  bcir.ecn.object @f attributes {
+    encoding_class = @List, space_size = 4 : i64, space_unit_repetitions,
+    reversal = #bcir.ecn_reversal<reverse_bits_in_units>
+  } { }
+}
+
+// -----
+
 // (12) 22.1.2.8: REPLACE STRUCTURE forbids INSERT AT HEAD.
 bcir.ecn.module @StructureWithHeadEnd {
   bcir.ecn.class @Frame attributes { base = "#CONCATENATION" }
@@ -208,11 +245,27 @@ bcir.ecn.module @StructureWithHeadEnd {
 
 // -----
 
-// (13) 23.3.2.2 / 23.7.2.5 / 23.12.2.3, all the same sentence: if REPLACE is set, no other
-// encoding property group shall be.
+// (13) 23.5.2.2, and the same sentence in each category that has REPLACE STRUCTURE: if it is
+// set, no other encoding property group shall be.
 bcir.ecn.module @ReplaceAndMore {
   bcir.ecn.class @Frame attributes { base = "#CONCATENATION" }
-  // expected-error@+1 {{R25: ECN object f sets REPLACE and another encoding property group}}
+  // expected-error@+1 {{R25: ECN object f sets REPLACE STRUCTURE and another encoding property group}}
+  bcir.ecn.object @f attributes {
+    encoding_class = @Frame,
+    replace = #bcir.ecn_replace<structure>,
+    replacement_structure = @Repl,
+    replacement_object = @repl,
+    space_size = 8 : i64, space_unit = 1 : i64
+  } { }
+}
+
+// -----
+
+// (13 -- POSITIVE) The sentence is of REPLACE STRUCTURE. An object that replaces components
+// still says how the structure itself is encoded, so its other groups are its own (23.5.2.2
+// names the one action, and 22.1.1.7 has five).
+bcir.ecn.module @ReplaceComponentsAndMore {
+  bcir.ecn.class @Frame attributes { base = "#CONCATENATION" }
   bcir.ecn.object @f attributes {
     encoding_class = @Frame,
     replace = #bcir.ecn_replace<all_components>,

@@ -98,7 +98,7 @@ The division of responsibility the pages settle on, kept here because later slic
 | Real-world grammar corpus (IF-1), front-end refusals closed (IF-2) | **built** (2026-12-04) | interface roadmap §3 |
 | Schema-driven random values (IF-3) | **built** (with #838) | `bcir/asn1/generate.py`, `bcir/asn1/admit.py`; interface roadmap §3 |
 | cgen constructs (IF-4) | **built** (with #838) | `bcir/asn1/cgen.py`; interface roadmap §3 |
-| cgen rules (IF-5) | **built** (with #838): aligned PER, DER out and BER in, grouped decode, and X.692's codec compiled to C (2027-01-01) | `bcir/asn1/cgen.py`, `cgen_der.py`, `cgen_ecn_codec.py`; the older `cgen_ecn.py` encodes only |
+| cgen rules (IF-5) | **built** (with #838): aligned PER, DER out and BER in, grouped decode, and X.692's codec compiled to C (2027-01-01) | `bcir/asn1/cgen.py`, `cgen_der.py`, `cgen_ecn_codec.py` (the generator before it, an encoder alone, was retired 2027-01-02) |
 | Generated codecs in the artifact path (IF-6) | **built** (with #838) | `bcir/asn1/realization.py`; interface roadmap §3 |
 | Tooling: CLI, bit-layout report, security-regression corpus, checksum extension (IF-7) | **built** (with #838) | `tools/asn1/cli.py`, `bcir/asn1/layout.py`; interface roadmap §3 |
 | ABNF ↔ ASN.1 interop levels A0–A4, GSER | A1 and GSER **built** (with #838: ABNF-5, ABNF-7); the other levels as designed | interface roadmap §3.1 |

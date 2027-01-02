@@ -2359,7 +2359,8 @@ compiles **is** shipped; the test opened it as
 `open("bcir/asn1/BCIR-StreamPack.asn1")`, a path relative to the working
 directory, which resolves only when a test happens to run from the
 repository root and fails inside the very wheel that ships the file.
-`ecn_syntax.frame_header_source` has read its module through
+The ECN reader of that time (`ecn_syntax.frame_header_source`, retired
+with its rail on 2027-01-02) had read its module through
 `importlib.resources` since it was written, with a docstring explaining
 exactly why; the two `.asn1` modules beside it had no such reader. One
 predicate now (`bcir.asn1.module_source`), shared by all three.

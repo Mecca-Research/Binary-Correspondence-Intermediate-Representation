@@ -343,8 +343,8 @@
    "label": "TG46 a file without a module passed",
    "expects": "test_each_file_that_is_named_is_there_and_holds_modules",
    "path": "bcir/frontends/asn1/spec.py",
-   "old": "        if not held:\n",
-   "new": "        if False:\n"
+   "old": "    if not found:\n        raise SpecError(f\"{name} holds no module\")\n",
+   "new": "    if False:\n        raise SpecError(f\"{name} holds no module\")\n"
   },
   {
    "label": "TG47 a heading's last word taken for a module's name",

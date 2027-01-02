@@ -105,10 +105,6 @@
       "sources": ["bcir_devman.c"],
       "libraries": ["bcir_asn1", "bcir_dma", "bcir_base"]
     },
-    "bcir_ecn": {
-      "class": "freestanding_core",
-      "sources": ["bcir_ecn.c"]
-    },
     "bcir_ecn_codec": {
       "class": "freestanding_core",
       "sources": ["bcir_ecn_codec.c"]
@@ -277,7 +273,6 @@
     "test_serve": {"sources": ["test_serve.c"], "libraries": ["bcir_serve", "bcir_dma", "bcir_plane", "bcir_base"]},
     "test_devman": {"sources": ["test_devman.c"], "libraries": ["bcir_devman", "bcir_asn1", "bcir_dma", "bcir_base"]},
     "test_prom": {"sources": ["test_prom.c"], "libraries": ["bcir_prom"]},
-    "test_ecn": {"sources": ["test_ecn.c"], "libraries": ["bcir_ecn"]},
     "test_ecn_codec": {"sources": ["test_ecn_codec.c", "ecn_fixture_codec.c"], "libraries": ["bcir_ecn_codec"]},
     "test_train": {"sources": ["test_train.c"], "libraries": ["bcir_streampack", "bcir_base"], "link": ["m"]},
     "test_train_stream": {"sources": ["test_train_stream.c"], "libraries": ["bcir_streampack", "bcir_base"], "link": ["m"]},
@@ -497,7 +492,6 @@
     "serve": {"script": "tools/c/sections/serve.sh", "harnesses": ["test_serve"]},
     "devman": {"script": "tools/c/sections/devman.sh", "harnesses": ["test_devman"]},
     "prom": {"script": "tools/c/sections/prom.sh", "harnesses": ["test_prom"]},
-    "ecn": {"script": "tools/c/sections/ecn.sh", "harnesses": ["test_ecn"]},
     "ecn_codec": {"script": "tools/c/sections/ecn_codec.sh", "harnesses": ["test_ecn_codec_O0", "test_ecn_codec_O3"]},
     "rcsp": {"script": "tools/c/sections/rcsp.sh", "harnesses": ["test_kplan"]},
     "executor": {"script": "tools/c/sections/executor.sh", "harnesses": ["test_exec"]},
@@ -630,6 +624,6 @@
     "bcir_emit.c", "bcir_sp_listing.c", "bcir_ab_listing.c", "bcir_etl.c", "bcir_rng.c",
     "bcir_digest_hw.c", "bcir_tokload.c", "bcir_dma.c", "bcir_serve.c",
     "bcir_unicode.c", "bcir_uc_segment.c", "bcir_uc_catalog.c", "bcir_uc_source.c", "bcir_uc_idna.c", "bcir_uc_bpe.c", "bcir_uc_text.c",
-    "bcir_devman.c", "bcir_prom.c", "bcir_redfish.c", "bcir_ecn.c", "bcir_ecn_codec.c"
+    "bcir_devman.c", "bcir_prom.c", "bcir_redfish.c", "bcir_ecn_codec.c"
   ]
 }

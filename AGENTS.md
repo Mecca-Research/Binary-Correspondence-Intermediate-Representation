@@ -48,7 +48,7 @@ landed in `bcir/formats/`, and IF-11 (the contract registry and native BCIR JSON
 validation, `bcir/pkix/`, gated by `tools/pkix/conformance.py` over x509-limbo and NIST PKITS), IF-21 (CMS and
 the PKCS formats, `bcir/cms/`, gated by `tools/cms/interop.py` against OpenSSL), IF-22 (S/MIME 4.0 over MIME,
 `bcir/smime/`, gated by `tools/smime/interop.py` over RFC 9216, RFC 4134 and OpenSSL) and IF-23 (TLS 1.3 as a
-sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL); Stage F's
+sans-I/O engine, research-grade, `bcir/tls/`, gated by `tools/tls/interop.py` over RFC 8448 and OpenSSL; what an outside reviewer needs is `docs/security/TLS13_REVIEW_PACKET.md`); Stage F's
 IF-24 (packet and name codecs as ECN modules, `bcir/net/`, gated by `tools/net/captures.py` over tcpdump's
 captures, dpkt and dnspython) and IF-25 (HTTP/1.1 on IF-12's grammar, `bcir/net/http.py`, and the hosted
 transports and io_uring, `bcir/hosted/net/`, gated by `tools/net/transports.py` against curl and OpenSSL) have
@@ -71,14 +71,17 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   `ecn_notation.py`, `ecn_defined.py`, `ecn_generated.py`, `ecn_structure.py` and `ecn_spec.py` for what a specification
   says, `ecn_plan.py` for what it decides, `ecn_codec.py`, `ecn_builtin.py`, `ecn_mappings.py`, `ecn_transforms.py` and `cer.py`
   for the bits, and `bcir/net/packets.py` runs on it; its generated C is `cgen_ecn_codec.py`, the plan as tables, over
-  `runtime/c/bcir_ecn_codec.c`, which encodes and decodes; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their
-  kin, writes only, and stays until `cgen_ecn.py` over `runtime/c/bcir_ecn.c` and R25 have moved; BCIR's own ECN extensions,
+  `runtime/c/bcir_ecn_codec.c`, which encodes and decodes; R25 and the frame header (`BCIR-FrameHeader.ecn`,
+  `ecn_plan.frame_header_codec`) stand on it, and the rail before it, which wrote only, was retired by the owner on 2027-01-02; BCIR's own ECN extensions,
   outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,
   and one that moves a verdict on asn1c's compiler tests, or its words, `--exam DIR --update`, with a clause for each verdict that is not asn1c's.
-  3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`);
-  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and CI's `asn1-corpus` job runs both.
+  3GPP's specifications are in it by pinned digest and are never vendored (their reader is `spec.py` over `bcir/frontends/threegpp.py`),
+  and so are ITU-T's and ETSI's modules, file by file (a source's `parts`; `test_asn1_bodies`); a module of an earlier edition is read with
+  the form that its manifest entry names and with no other (`parser.EARLIER`);
+  `python3 tools/asn1/codecs.py --sources DIR` holds the generated C of their protocols to the oracle, and of ITU-T's remote operations and TCAP and ETSI's ITS
+  messages (a source of theirs that is not held is named there, with the reason); CI's `asn1-corpus` job runs both.
   Where each rule belongs -- on a ring, in IPC, between devices, in what is signed, in a shard of tokens -- is `placement.py`, whose
   record `python3 tools/asn1/placement.py --check` holds; a field read where it lies, without a decoder, is `views.py`. Review each corpus, test suite or comparator's license before use, and fetch by
   pinned digest where redistribution is unclear. ABNF is `bcir/frontends/abnf/` (the reader, resolution, the

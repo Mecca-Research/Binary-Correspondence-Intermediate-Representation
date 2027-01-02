@@ -8,10 +8,11 @@ import struct
 import zlib
 from typing import NamedTuple
 
-from bcir.asn1 import ecn_bcir, ecn_codec
+from bcir.asn1 import ecn_bcir, ecn_codec, module_source
 from bcir.asn1.ecn_bcir import ChecksumAlgorithm, Coverage, checksum, checksum_holds
 from bcir.asn1.ecn_codec import Codec
-from bcir.asn1.ecn_plan import Planner
+from bcir.asn1.ecn_notation import parse_modules
+from bcir.asn1.ecn_plan import FRAME_HEADER, Planner
 from bcir.asn1.ecn_spec import link
 from bcir.asn1.schema import Contained
 from bcir.asn1.tlv import Asn1Error
@@ -202,6 +203,12 @@ def test_each_algorithm_gives_the_checksum_of_the_octets():
                     end,
                 )
     assert [algorithm.width for algorithm in ChecksumAlgorithm] == [16, 32, 8]
+    # Two values that are published. RFC 1071's sum of the widely printed IPv4 header from 192.168.0.1 to
+    # 192.168.0.199 is b861, which the header carries; and CRC-32 of "123456789" is its check value, cbf43926.
+    header = bytes.fromhex("450000730000400040110000c0a80001c0a800c7")
+    assert checksum(_INTERNET, header) == 0xB861
+    assert checksum_holds(_INTERNET, header[:10] + b"\xb8\x61" + header[12:], 80)
+    assert checksum(_CRC, b"123456789") == 0xCBF43926
 
 
 def test_the_validator_finds_the_field_and_what_it_covers():
@@ -238,6 +245,12 @@ def test_the_extension_is_taken_only_where_it_is_enabled():
         "'octets-sum-to-one' stands where one of internet-checksum, crc-32, octets-sum-to-zero is needed"
         in said
     ), said
+    # A name that is no extension of BCIR's is refused. A module says which extensions it uses, and the frame
+    # header's, which is X.692 alone, says none.
+    text = f"Yard ENCODING-DEFINITIONS ::= BEGIN {ROWS[0].text} END"
+    assert "no BCIR extension is called ['crc']" in _refusal(parse_modules, text, {"crc"})
+    assert [module.extensions for module in parse_modules(text, {"checksum"})] == [("checksum",)]
+    assert [module.extensions for module in parse_modules(module_source(FRAME_HEADER[0]))] == [()]
 
 
 # A table of a machine's firmware: 36 octets that say what it is, how long all of it is and who made it, one of which makes

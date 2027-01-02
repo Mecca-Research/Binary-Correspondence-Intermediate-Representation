@@ -163,8 +163,6 @@ echo "[c-runtime] device manifests bound at instantiation (N11): test_devman's c
 show_section devman || exit 1
 echo "[c-runtime] telemetry export, the Prometheus exposition (N13): test_prom's contracts, and its text == the oracle's octet for octet"
 show_section prom || exit 1
-echo "[c-runtime] ECN-defined encodings (N3): the runtime cgen's generated encoders call, test_ecn's contracts"
-show_section ecn || exit 1
 echo "[c-runtime] the codecs of X.692 from tables: test_ecn_codec's contracts over the fixtures' tables, and its answers near their encodings at -O0 == -O3"
 show_section ecn_codec || exit 1
 echo "[c-runtime] budgeted planning (N14): the budgeted planner's API laws, and its plans under budgets == the oracle's (kbcir.rcsp)"

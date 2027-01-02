@@ -14,7 +14,8 @@
   "bcir.tests.test_asn1_codecs:test_every_protocol_whose_modules_compile_is_held",
   "bcir.tests.test_asn1_codecs:test_ci_holds_the_c_of_every_protocol",
   "bcir.tests.test_asn1_codecs:test_a_next_version_whose_values_this_one_loses_is_found",
-  "bcir.tests.test_asn1_codecs:test_a_next_version_has_one_part_more_wherever_a_type_may"
+  "bcir.tests.test_asn1_codecs:test_a_next_version_has_one_part_more_wherever_a_type_may",
+  "bcir.tests.test_asn1_codecs:test_a_number_that_c_has_no_room_for_is_read_as_its_limit"
  ],
  "faults": [
   {
@@ -245,7 +246,7 @@
    "label": "TC34 CI's sanitized check of no protocol in DER",
    "expects": "test_ci_holds_the_c_of_every_protocol",
    "path": ".github/workflows/ci.yml",
-   "old": "--only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459\n",
+   "old": "--only ts24080 ts25469 ts29078 ts33128 ts36444 ts36455 ts36459 x880 q773\n",
    "new": "--only ts25469 ts36444 ts36455 ts36459\n"
   },
   {
@@ -373,6 +374,48 @@
    "path": "tools/asn1/codecs.py",
    "old": "    sends = \"encode\" if rule == \"ber\" else \"encode_basic\"",
    "new": "    sends = \"encode\""
+  },
+  {
+   "label": "TC53 a value that C has no room for is a finding again",
+   "expects": "test_a_number_that_c_has_no_room_for_is_read_as_its_limit",
+   "path": "tools/asn1/codecs.py",
+   "old": "        beyond = _oracle(self.model, root, want, self.writes) == f\"ERR {_LIMIT}\"\n",
+   "new": "        beyond = False\n"
+  },
+  {
+   "label": "TC54 what C has no room for is not counted",
+   "expects": "test_a_number_that_c_has_no_room_for_is_read_as_its_limit",
+   "path": "tools/asn1/codecs.py",
+   "old": "        row.limit += beyond\n",
+   "new": "        row.limit += 0\n"
+  },
+  {
+   "label": "TC55 the line does not say how many were past what C carries",
+   "expects": "test_a_number_that_c_has_no_room_for_is_read_as_its_limit",
+   "path": "tools/asn1/codecs.py",
+   "old": "; past what C carries: {self.limit}; ",
+   "new": "; "
+  },
+  {
+   "label": "TC56 a protocol of another body left out of the check",
+   "expects": "test_every_protocol_whose_modules_compile_is_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    \"q773\": \"ber\",\n",
+   "new": ""
+  },
+  {
+   "label": "TC57 a source named as not held without its reason",
+   "expects": "test_every_protocol_whose_modules_compile_is_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    \"q775\": \"its modules define classes of the notation, and no type\",\n",
+   "new": "    \"q775\": \"no type\",\n"
+  },
+  {
+   "label": "TC58 a source both held and named as not held",
+   "expects": "test_every_protocol_whose_modules_compile_is_held",
+   "path": "tools/asn1/codecs.py",
+   "old": "    \"etsi-its\": \"buper\",\n}\n",
+   "new": "    \"etsi-its\": \"buper\",\n    \"q775\": \"ber\",\n}\n"
   }
  ]
 }

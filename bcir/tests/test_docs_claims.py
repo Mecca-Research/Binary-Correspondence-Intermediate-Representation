@@ -69,23 +69,22 @@ def test_every_claim_the_docs_assert_is_true_today() -> None:
 def test_a_claim_that_stops_being_true_is_caught() -> None:
     """The mode that matters: the code moves and the summary does not.
 
-    Simulated the way it would really happen — an ECN notation group returning to the
-    refusal table — rather than by deleting the predicate. An earlier draft of this test
-    inserted the regression BEFORE the real table was built, so the module overwrote it and
-    the checker passed; the check was fine and the simulation was not.
+    Simulated the way it would really happen, rather than by deleting the predicate: a
+    module of the ECN rail that was retired is in the tree again, as the merge of an old
+    branch would bring it, while the documents go on saying that the codec is the one rail.
     """
     with tempfile.TemporaryDirectory() as tmp:
         root = _worktree(tmp)
         with open(
-            os.path.join(root, "bcir", "asn1", "ecn_syntax.py"), "a", encoding="utf-8"
+            os.path.join(root, "bcir", "asn1", "ecn_syntax.py"), "w", encoding="utf-8"
         ) as handle:
-            handle.write('\n_UNSUPPORTED_KEYWORDS["CONTENTS-ENCODING"] = "simulated"\n')
+            handle.write("SYNTAX_VERSION = 0\n")
         done = _run(root)
-        assert done.returncode == 1, "a returning refusal must fail the check"
-        assert "ecn-refusal-list-empty" in done.stderr
+        assert done.returncode == 1, "a module of the retired rail must fail the check"
+        assert "ecn-first-rail-retired" in done.stderr
         assert "NO LONGER TRUE" in done.stderr
         # The message has to say what the code looks like NOW, or the reader investigates twice.
-        assert "CONTENTS-ENCODING" in done.stderr
+        assert "bcir/asn1/ecn_syntax.py" in done.stderr
 
 
 def test_a_document_that_drops_its_marker_is_caught() -> None:
@@ -111,8 +110,8 @@ def test_a_marker_naming_no_predicate_is_caught() -> None:
         _edit(
             root,
             os.path.join("docs", "BCIR_LANGREF.md"),
-            "<!-- claim: ecn-three-parts-built -->",
-            "<!-- claim: ecn-three-parts-buit -->",
+            "<!-- claim: ecn-codec-parts-built -->",
+            "<!-- claim: ecn-codec-parts-buit -->",
         )
         done = _run(root)
         assert done.returncode == 1, "an unknown claim name must fail the check"
@@ -168,11 +167,11 @@ def test_the_registry_is_listable_without_running_the_predicates() -> None:
     )
     assert done.returncode == 0
     for name in (
-        "ecn-refusal-list-empty",
+        "ecn-first-rail-retired",
         "jer-has-all-three-rails",
         "r25-covers-parameterization",
         "asn1-c-twins-exist",
-        "ecn-three-parts-built",
+        "ecn-codec-parts-built",
     ):
         assert name in done.stdout, name
 

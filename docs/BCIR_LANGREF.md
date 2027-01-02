@@ -381,10 +381,14 @@ The law has no operation for JER's encoding instructions yet, nor for the identi
 descriptor ([`BCIR_ASN1_JSON_ROADMAP.md`](BCIR_ASN1_JSON_ROADMAP.md) §5.3). The oracle holds the first to
 X.697 (§17.2), and hashes the second (§17.5).
 
-**X.692 ECN encoding-definition legality (R25).** Over the `bcir.ecn.*` operations, which
-mirror [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py)'s `EcnModule`: a module holds encoding
-classes assigned from built-in ones (clause 11), one §16.5 concatenation structure whose
-textual order is the transmission order, and the encoding objects that realize those classes.
+**X.692 ECN encoding-definition legality (R25).** Over the `bcir.ecn.*` operations. A
+`bcir.ecn.module` holds what an encoding definition module says of one encoding object set:
+encoding classes assigned from built-in ones (clause 16), one §16.5 concatenation structure
+whose textual order is the transmission order, and the encoding objects of the set. The oracle
+twin is X.692's codec ([`ecn_defined.py`](../bcir/asn1/ecn_defined.py) with `ecn_spec.py` and
+`ecn_plan.py`): for each rule `test_asn1_ecn_law_parity` has the fixture that trips the law and
+a text in the notation that the codec refuses for the same reason, or the reason why the
+notation cannot write what the IR can.
 
 R25 exists for a sharper version of R24's reason. An encoding definition module is written
 once and applied to *many* types, so a fault that only fires on the right value can sit in one
@@ -393,11 +397,15 @@ in hand: §9.5.2's one object per class in a set; §21.11.5's Comparison require
 three range conditions and forbidden to the first five; §22.2.2.2's `ALIGNED TO ANY` requiring
 a start pointer; §22.8.2.2's `USING` present **if and only if** the determination is not
 `not-needed`, with §22.8.2.3 and §22.8.2.5 confining each transform list to one determination;
-§22.12.2.3 and §21.14.5 on the unit a bit reversal divides; §23.7.2.4's one of `IF`/`IF-ALL`/
-`ELSE`; §23.7.2.7's `subtract:lower-bound` only under a condition that guarantees a lower
-bound; and §22.1.2.8's `REPLACE STRUCTURE` forbidding `INSERT AT HEAD` and requiring
-`ENCODED BY`. Negative fixtures are in `mlir/test/passes/verify_ecn.mlir`, one per rule, with
-two positive modules so an over-firing law is caught too.
+§22.12.2.3, §22.12.2.2 and §21.14.5 on the unit a bit reversal divides, which may be the
+repetitions of a repetition space but not for a reversal by halves; §23.7.2.4's one of
+`IF`/`IF-ALL`/`ELSE`; §23.7.2.7's `subtract:lower-bound` only under a condition that
+guarantees a lower bound; §22.1.2.8's `REPLACE STRUCTURE` forbidding `INSERT AT HEAD` and
+requiring `ENCODED BY`; `REPLACE STRUCTURE` excluding every other group (§23.1.2.2 and its kin
+in each category), which a replacement of components does not; and Annex C.1's governor for
+each kind of dummy parameter, for a value the type of a class's field (§17.2.4) and never a
+type alone. Negative fixtures are in `mlir/test/passes/verify_ecn.mlir`, one per rule, with
+positive modules, the frame header first, so an over-firing law is caught too.
 
 The bit-level *values* — patterns, widths, transform operands — stay in the oracle, for the
 same reason the ASN.1 ops carry a type's shape and not its values: "this pattern is 0101" is
@@ -1857,6 +1865,14 @@ type that the constraint is on.
   PRESENT, ABSENT or OPTIONAL where the standard has them. The constraint it gives a component is one
   on that component's own type, read the same way, `CONTAINING` included. One with a contents, table or
   user-defined constraint in it stands alone (§51.8.3).
+- **A form of an earlier edition is read only where the caller names it.** An earlier edition let such an
+  inner type constraint stand beside other elements, and X.880's module of 1994 writes a user-defined
+  constraint so, in one side of a union. Named by the clause that refuses it (`parser.EARLIER`, `--earlier
+  "X.680 51.8.3"`; `BCIR_AL_READ_USER_DEFINED_BESIDE` on the C++ front end), the form is read, and the module
+  says what it says without that constraint, which no model reads. Under the name a contents or a table
+  constraint beside other elements is refused all the same, and so is any of the three in what an `EXCEPT`
+  leaves out: a constraint that no model reads leaves nothing out. Nothing names a form by default; the
+  grammar corpus names this one for X.880's module, in its manifest entry.
 - **What no encoding rule sees leaves the octets alone.** An inner type constraint on a type with
   components changes no encoding. The generated C has one struct and one codec for a type and all its
   subtypes of that kind, and an encoding instruction given to the type holds for them
@@ -2118,7 +2134,7 @@ Nor does anything say whether braces after such a name in an object are actual p
 object that cannot be read otherwise needs what is missing. A name that a module at hand does not have is
 another matter: it is refused as one that this module does not offer, whether a type needs it or not.
 
-### 17.4 X.692 ECN — all three parts
+### 17.4 X.692 ECN
 
 ECN is where an encoding stops being a fixed rule and becomes a **specification with its own
 digest**. Two rails have it.
@@ -2150,13 +2166,32 @@ digest**. Two rails have it.
 - **In C.** `cgen_ecn_codec.py` writes the plan of a specification as constant tables, and `runtime/c/bcir_ecn_codec.c`
   encodes and decodes by them, with the oracle's octets, values and refusals (`bcir/tests/test_cgen_ecn_codec.py`).
   The runtime is freestanding, allocates nothing and does not call itself: what is at work stands in scratch memory
-  that the caller gives, and too little of it is an answer of its own. How much a specification needs is not told
-  ahead of a call. Two boundaries are the runtime's: a number has
+  that the caller gives, and too little of it is an answer of its own. How much is enough, two more functions tell
+  ahead of a call: `bcir_ecn_decode_scratch` for a message of so many octets, and `bcir_ecn_encode_scratch` for a value
+  of so many values into an output of so many octets. They add up numbers that the generator counts into the tables,
+  and look at no message and no value. With the amount that is told a call does not answer that the memory is too
+  small. It is enough for every message of the size, so it is a few times what one call takes; it is more where a
+  structure stands within itself, and where the tables have elements without bits it is what 2^20 of them take, which
+  is how many a message may have. How deep a structure may stand within itself is counted by the bits that stand
+  before the next level, so that the amount is enough for a message that is cut as well. A caller that lets a message
+  have fewer elements without bits says so (`bcir_ecn_bounds`): `bcir_ecn_decode_within` refuses a message beyond
+  that as it refuses one beyond the runtime's own bound, and `bcir_ecn_decode_scratch_within` tells what is enough
+  for the others. A bound is made tighter and never wider. What is counted is what the oracle counts with the same
+  bound (`ecn_codec.Bounds`): each element that is read in no bits, and within a type that PER encodes as one the
+  elements of its lists and the characters of its strings alone. A message within the bound is read as it is without
+  one. One that is beyond it and refused besides is refused on both rails; where PER encodes a string as one with
+  what it contains, the oracle reads what the string contains once it has read what stands around it, and the
+  runtime where the string stands, so each says what it meets first. Two boundaries are the runtime's: a number has
   64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
-  most. The generator refuses by name what it does not write as tables: the options of an encoder (§17.7), a random
-  order (§22.10.4), open types (§23.10), every built-in set but PER-BASIC-UNALIGNED (§18.2), contents by the rules
-  after `ENCODED BY` (§22.11.2.2), and of PER-BASIC-UNALIGNED what has an extension marker or named bits, and the
-  types whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
+  most. The four sets of PER have tables (§18.2). The ALIGNED variant fills up to an octet where X.691 §11.1.4 has
+  one begin, and a decoder refuses another bit than a zero there. By CANONICAL-PER the elements of a SET OF stand in
+  the order of their encodings (X.691 §22.1) and no component is there at its DEFAULT (§19.5), and a decoder refuses
+  what is otherwise. A set in that order has tables where the oracle has the set and all within it in one operation.
+  Where an object of the specification encodes something within it, the oracle refuses the plan, and the generator
+  refuses it in the same words. The generator refuses by name what it does not write as tables: the options of an
+  encoder (§17.7), a random order (§22.10.4), open types (§23.10), the sets of BER, DER and CER (§18.2), contents by
+  the rules after `ENCODED BY` (§22.11.2.2), and of PER what has an extension marker or named bits, and the types
+  whose contents are X.690's (REAL, OBJECT IDENTIFIER, the time types, GeneralString and its like).
 - **What is refused by name, with its clause:** what no structure of an ASN.1 type, no built-in set and no form of
   Annex D asks for. The longest list is of BER, CER and DER around a part of another object (§18.2.4), of the options
   in another form than the defined syntax beside a handle (§17.7.3), of a random order beside a component that is there
@@ -2165,16 +2200,13 @@ digest**. Two rails have it.
 Where the text leaves something open or says two things, the module that has the choice says which reading it has, in
 the words before its code.
 
-**The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
-user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
-transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) and R25 stand on
-it, and it stays until they stand on the other. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
-for `#BCIR-CHECKSUM`, which a reader has to allow.
-
-`_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
-built and is refused where a clause forbids the way it was written — which is the useful
-kind of refusal, since it cites the subclause that says so.
+**The rail before it is retired** (2027-01-02, by the owner's decision). It had the class, object and object-set
+model, the encodings that a user defines, and a reader of clause 20's defined syntax; it wrote and did not read, and
+its generated C was an encoder alone. R25 and the frame header stood on it until 2027-01-01 and stand on the codec
+(`BCIR-FrameHeader.ecn`, `ecn_plan.frame_header_codec`). Its reader took a text of the frame header that is not
+X.692's in four places, each of which the codec refuses (`test_asn1_ecn_frame`), and for every value of the header it
+gave the octets that the codec gives. The packet codecs (`bcir/net/`) run on the codec: each of their nine modules is
+X.692's own notation but for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 ECN answers a question the other rules cannot: a scaled-length frame header that none of
 DER, canonical PER, COER or CJER reproduces. Canonical PER lands on the same octet *count*
@@ -2289,9 +2321,9 @@ and reject work outside it. The current profiles are:
   The shared Python schema/oracle additionally implements the documented subsets of
   X.681 information objects, X.682 constraints/table resolution, X.683
   parameterization, canonical aligned/unaligned PER, COER/OER, CXER/XER, Python-oracle
-  JER with all six X.697 instruction families, and <!-- claim: ecn-three-parts-built -->**all three parts of ECN** — the
-  built-in model, the user-defined half, and clause 20's defined syntax read from module
-  text (§17.4). Each profile
+  JER with all six X.697 instruction families, and <!-- claim: ecn-codec-parts-built -->**X.692's ECN as a codec** — the
+  notation read from module text, the built-in sets, clause 20's defined syntax, and a plan
+  that encodes and decodes, in Python and as tables for C (§17.4). Each profile
   has its own explicit exclusions and C coverage in
   [`BCIR_ASN1_BUILDOUT_ROADMAP.md`](BCIR_ASN1_BUILDOUT_ROADMAP.md); the MLIR
   `asn1_rules` attribute names every one of them, and R24's emission check is stated

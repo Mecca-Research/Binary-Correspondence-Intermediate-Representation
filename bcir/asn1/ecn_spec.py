@@ -1109,10 +1109,12 @@ class Specification:
 
     @staticmethod
     def _value_governor(governor, module: Module, scope: Scope) -> None:
-        if isinstance(governor, tuple):
-            module.cls(governor[0], scope)
-        elif governor != "INTEGER":
-            raise EcnError(f"a dummy parameter of the type {governor} is not read (X.692 C.1)")
+        if not isinstance(governor, tuple):
+            raise EcnError(
+                f"the type {governor} governs no dummy parameter: a value has the type of a class's field for its "
+                "governor (X.692 C.1 a, 17.2.4)"
+            )
+        module.cls(governor[0], scope)
 
     def settle(self) -> None:
         """That whatever was made for a name since the last time is right, as far as its actual parameters are known."""

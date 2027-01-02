@@ -80,9 +80,6 @@
     "bcir_dma.c": {
       "verdict": "clean"
     },
-    "bcir_ecn.c": {
-      "verdict": "clean"
-    },
     "bcir_ecn_codec.c": {
       "verdict": "clean"
     },

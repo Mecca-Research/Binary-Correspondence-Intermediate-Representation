@@ -49,22 +49,22 @@
    "label": "SB-4 a general constraint within an inner one beside other elements",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        if _holds_general(read) and not isinstance(read, constraints.Unmodelled):\n",
-   "new": "        if False:\n"
+   "old": "        beside = _holds_general(read) and not isinstance(read, constraints.Unmodelled)\n",
+   "new": "        beside = False\n"
   },
   {
    "label": "SB-5 a general constraint within an inner one forgotten",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        self._general = _holds_general(self.parse_inner_constraint()) or self._general\n",
-   "new": "        self.parse_inner_constraint()\n"
+   "old": "        self._general = _holds_general(inner) or self._general\n",
+   "new": "        self._general = self._general\n"
   },
   {
    "label": "SB-6 a general constraint of one component forgotten with the next",
    "expects": "test_each_rule_of_the_notation_gives_its_verdict",
    "path": "bcir/frontends/asn1/parser.py",
-   "old": "        self._general = _holds_general(self.parse_inner_constraint()) or self._general\n",
-   "new": "        self._general = _holds_general(self.parse_inner_constraint())\n"
+   "old": "        self._general = _holds_general(inner) or self._general\n",
+   "new": "        self._general = _holds_general(inner)\n"
   },
   {
    "label": "SB-7 PATTERN with a value of any type",

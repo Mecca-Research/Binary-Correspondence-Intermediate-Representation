@@ -62,9 +62,8 @@ def module_source(name: str) -> str:
     installed wheel, and a checkout-relative `open("bcir/asn1/...")` resolves
     against the CWD — so it works when a test happens to run from the repo
     root and fails everywhere else, including in the wheel that ships the
-    very file it is opening. `ecn_syntax.frame_header_source` has read its
-    module this way since it was written; this is the same predicate, now
-    shared by all three (L14).
+    very file it is opening. The frame header's text (`ecn_plan.FRAME_HEADER`)
+    is read by this predicate too: one for every module of the package (L14).
     """
     from importlib import resources
 

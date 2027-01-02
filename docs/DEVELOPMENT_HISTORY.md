@@ -289,6 +289,415 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-02 — IF-5: a caller's bound on what takes no bits, the scratch memory that it takes, and two counts of the runtime repaired on the way**
+  (`runtime/c/bcir_ecn_codec.c`, `bcir/asn1/cgen_ecn_codec.py`, `bcir/asn1/ecn_codec.py`, `bcir/asn1/schema.py`;
+  `test_cgen_ecn_codec.py`, `test_asn1_x692_bits.py`, `runtime/c/test_ecn_codec.c`, `runtime/c/fuzz_ecn_codec.c`).
+  - **What this is.** The runtime of X.692's codec tells ahead of a call how much scratch memory is enough. Where the
+    tables have elements that take no bits, that was what 2^20 of them take, which is how many any message may have:
+    megabytes for a message of a few octets. A caller that knows its messages to have fewer says so now, and is told
+    what those take.
+  - **What is built.** `bcir_ecn_bounds` has the most elements without bits that a caller lets one message have.
+    `bcir_ecn_decode_within` reads a message within it as `bcir_ecn_decode` reads it, and refuses one beyond it with
+    `BCIR_ECN_BOUND`; `bcir_ecn_decode_scratch_within` tells the amount for it. A bound above the runtime's is the
+    runtime's, and no bounds are the call without. The oracle has the same bound (`ecn_codec.Bounds`, on `Codec.read`
+    and `Codec.decode`): it is the bound of one message, and it is made tighter and never wider
+    (`schema.fewer_empty`). For `SEQUENCE OF SEQUENCE OF NULL` 33,565,948 octets are told without a bound, 11,516
+    within a bound of none and 32 more for each element: 11,676 for the messages with five at the most.
+  - **What was wrong, found with small bounds.**
+    - *What is counted.* The runtime counted each element that it read in no bits. The oracle reads a type that PER
+      encodes as one with `per`, which counts the elements of lists and the characters of strings alone. So the two
+      had two bounds. A list of 1,048,577 structures with a bit and a NULL in each, 131,090 octets that the oracle
+      reads, was refused by the runtime for the NULLs; a list of 524,289 structures of one NULL was refused at half
+      the bound. At 2^20 no test had shown it. The tables say now where the Python rail has a structure, a choice or
+      a string with its contents as one operation (`as_one`), and the runtime leaves the components, the alternative
+      and the contents uncounted there.
+    - *How deep a message goes.* What is told counts a structure within itself as deep as the bits of the message
+      pay for. A level was counted by all the bits that it always has. But a decoder is within the next level when
+      it has read only the bits before it, and a message that is cut has nothing of what stands behind. For
+      `Load ::= SEQUENCE { within Load OPTIONAL, x INTEGER (0..255) }` two octets of ones lead sixteen levels deep,
+      and two were counted: with the 17,226 octets that were told the runtime answered that the memory was too
+      small, where the oracle refuses the message. Where the tables have elements without bits, the megabytes for
+      those had covered it. The fuzz target found it in 612 executions once it asked within a bound. A level counts
+      now by the bits that stand before the next one: those that say which components are there, and the
+      components that stand before it and are always there; those that say an alternative, or how many elements a
+      list has (`_Needs._lap`).
+  - **A reading.** Where PER encodes a string as one with what it contains, the Python rail reads what the string
+    contains once it has read all that stands around it, and the runtime where the string stands. Both count the
+    same, so a message is within a bound for both or for neither. Of a message that is beyond a bound and refused
+    besides, each says what it meets first, the bound or the refusal. The test rail takes either there and nowhere
+    else (`contents_as_one`).
+  - **Evidence.** Within three of seven bounds between none and 21, the runtime answers 1,389,552 questions as the
+    oracle does with the same bound, each with as much scratch memory as it tells for the bound: over 800 random
+    specifications two deep, 266 four deep and 4,838 codecs of random types by the four sets of PER, with damaged
+    encodings; 73,915 of the answers are the bound. The five messages at 2^20 have the oracle's answers. Seven types
+    that are within themselves before something that is always there have the oracle's answers for messages of
+    ones, cut at each of eight lengths. The harness in C holds for each of its encodings that there is a least
+    bound, below which the message is refused for the bound and from which on it is read as without one, and that
+    what is told grows with the bound up to what is told without one. The fuzz target asks each message within a
+    bound as well: 246,774 executions under ASan and UBSan on LLVM 23, no finding. Each defect of
+    `cgen-ecn-codec.json` and `asn1-x692-codec.json` that is new or stands on a changed line is caught by the test
+    that its row names.
+  - **Known and not fixed.** An encoder has no such bound, and needs none: it has a value for each element. What a
+    bound is to be for a protocol, its caller works out: no message has more elements without bits than it has
+    values and characters. The runtime does not say how many a message had.
+
+- **2027-01-02 — IF-5: the ECN rail that came first is retired, and X.692's codec is the one ECN rail**
+  (the owner's decision; `bcir/asn1/`, `runtime/c/`, `bcir/tests/`, `tools/`).
+  - **What this is.** BCIR had two ECN rails. The first wrote only, read its own form of the notation, and had
+    generated C that was an encoder alone. X.692's codec, which reads the Recommendation's notation and encodes
+    and decodes, took R25 and the frame header on 2027-01-01, and nothing but the first rail's own tests stood
+    on that rail after it. The owner retired it.
+  - **What is out of the tree.** Ten modules (`ecn.py`, `ecn_user.py`, `ecn_syntax.py`, `ecn_props.py`,
+    `ecn_param.py`, `ecn_link.py`, `ecn_encode.py`, `ecn_mapping.py`, `ecn_transform.py`, `cgen_ecn.py`); its
+    text of the frame header, `BCIR-FrameHeader-before.ecn`; the runtime `bcir_ecn.c` with its header and its
+    harness `test_ecn.c`, and the C gate's section `ecn`; twelve test modules with the fixtures that
+    `test_cgen_ecn` drew; and the fault table `cgen-ecn.json`. 29 files and 23,958 lines.
+  - **What was carried onto the codec, not dropped.**
+    - *The gate.* Encodings of one's own definition were taken up on a proof that something was missing: no rule
+      of the standards writes the frame header, and CANONICAL-PER takes as many octets and gives other ones.
+      The test that runs that proof was the first rail's. It is in `test_asn1_ecn_frame` now, against the
+      codec's octets.
+    - *The checksum extension.* Its witnesses on the first rail are gone from `test_asn1_if7`.
+      `test_asn1_ecn_checksum` has the two published values (RFC 1071's sum of the printed IPv4 header, `b861`,
+      and CRC-32's check value, `cbf43926`), the refusal of a name that is no extension of BCIR's, and what a
+      module says of the extensions that it uses.
+    - *INT-TO-CHARS.* `test_asn1_canonical_bytes` held the first rail's transform to the digits of 24.7.4. It
+      holds the codec's now, which is stricter: it takes back what the transform writes and nothing else
+      (24.2.8), so a sign that is not needed and a zero before the number are refused as well.
+    - *Two claims of the documents.* They asked the first rail's reader whether its list of refusals was empty
+      and whether its three parts were files. `ecn-codec-parts-built` asks for the codec's parts, and
+      `ecn-first-rail-retired` fails when a file of the retired rail is in the tree again.
+  - **What was cut from a module that stays.** `ecn_bcir.py` had the half of the checksum that the first rail's
+    concatenation called (a field reserved and patched after the encoding was written, the reader of the
+    object's text, the key of its grammar). The codec sets and checks the field itself, and the half is gone.
+  - **The lists.** The runtime manifest (a library, a harness, a section and a freestanding check fewer), the C
+    subset ratchet, the memory classification, the analyzer's units and the gate's script no longer name the
+    runtime. `asn1-ecn-law.json` lost the three rows of the first rail, `if7.json` the seven of the checksum
+    on it, and `asn1-ecn-checksum.json` gained two for what the codec's test now also holds.
+  - **The last evidence of the two rails side by side.** On the tree before this one, which CI passed whole,
+    the first rail gave the codec's octets for each of the 256 values of the frame header, from its own text
+    and from objects put together by hand. The layout worked out by hand holds the same octets from here on.
+  - **What stays of it.** Section G of the ASN.1 build-out roadmap is the record of how that rail was built,
+    and is marked so: the readings of X.692, the traps and the divergences that it found are the
+    Recommendation's, whatever reads it.
+
+- **2027-01-01 — CI: the test of the two decode orders counts many measurements, where it took one**
+  (`bcir/tests/test_asn1_native_bench.py`).
+  - **What was wrong.** CI's Python suite on LLVM 23 and Python 3.15 failed at
+    `test_the_oracle_ordering_is_inverted_by_the_native_measurement`: "the Python harness no longer reports JER as
+    the faster decode". Nothing on that test's path had changed. The test took one measurement of each candidate,
+    the one after the other: the least of five runs of a decode that takes some fifteen microseconds. Where other
+    tests run beside it, a burst of load falls on the one candidate's runs and misses the other's, and the order
+    turns.
+  - **What is built.** The test measures the two back to back in 33 rounds, the one first and then the other
+    first, and holds that the harness reports JER as the faster in most of them.
+  - **Evidence.** On this host with Python 3.15.2 one measurement as it was turned in 1 of 300 on a quiet machine,
+    and in 12 and 14 of 2,000 under load that comes and goes (8 and 16 processes on 4 cores). The least times over
+    32 rounds, tried first, did not turn in 600 trials under such load but once came within 2% of it. Counted in
+    rounds, JER is the faster in at least 29 of 33 in each of 600 trials under such load, and in at least 31
+    without it; a majority takes 17. Asked the other way the count is 0 of 33, so the test still fails when the
+    order is the other. The module passes in the thorough tier on Python 3.13, 3.15 and 3.11.
+
+- **2027-01-01 — IF-5: the test rail matches what is read of an absent component as its DEFAULT is written**
+  (`bcir/tests/ecn_codec_rail.py`; `test_cgen_ecn_codec.py`).
+  - **What was wrong.** CI's oracle jobs run the thorough tier, and the scratch work's tests had been run in the
+    quick one. In the thorough tier the test of random types stopped with an error of the rail itself, for one
+    seed in two hundred under CANONICAL-PER. The rail puts the elements of a set in order beside what is read of
+    them, and matched a component that nobody gave with its DEFAULT in full. The oracle reads such a component as
+    its DEFAULT as that is written: a component which the DEFAULT itself leaves to a DEFAULT of its own is read as
+    nothing. So no element matched what was read, and the rail went past the end of a list.
+  - **What is built.** The rail matches as the oracle reads. A test of the quick tier has the case: a set in order
+    whose elements have `c SEQUENCE { x BOOLEAN, y INTEGER (0..3) DEFAULT 1 } DEFAULT { x TRUE }`.
+  - **Evidence.** The codec was not at fault: with the rail repaired the C's answers for that seed are the
+    oracle's by each set of PER, with plenty of scratch memory and with the amount told. The changed modules in
+    the thorough tier: 197 passed and this one failed before; the codec's two modules pass whole after. The new
+    test stops with the same error on the rail as it was.
+
+- **2027-01-01 — IF-5: the analyzer's two findings in the codec's C, and a second gate that I had not run**
+  (`runtime/c/bcir_ecn_codec.c`).
+  - **What was wrong.** CI's static analysis was red on the head that has the packed encoding rules. `clang
+    --analyze` says that `put` may shift by 64, and clang 23 says as well that `utf8_octet` may shift by a count
+    below nought. Neither happens. The first count is what an octet has room for, eight at most; the second is
+    kept below a character's size by the one caller. Both are new with this work: the ALIGNED variant writes its
+    zeros through `put` 64 at a time, which gave the analyzer a number to go by, and the octets of UTF-8 are new.
+    On the changed C I had run the compilers with their warnings, the sanitizers, the fuzz target and the gate's
+    section, and not the analyzer, which is a gate of its own (`tools/c/analyze_hosted.sh`).
+  - **What is built.** `put` takes fewer bits than an octet has room for where fewer than eight are left. That is
+    what it did, written so that the bound is plain: it writes the same octets as before at every offset, for
+    every size up to 64 and for many numbers. `utf8_octet` tells the analyzer alone what its caller keeps, as
+    `bcir_tensor.c` does, so the machine code stays what was run.
+  - **Evidence.** The whole of `analyze_hosted.sh` passes on clang 18 and on clang 23, 37 units without a
+    diagnostic. The gate's section passes with gcc, clang 18 and clang 23, the harness under ASan and UBSan, and the
+    C subset's ratchet; the fuzz target found nothing in a bounded run.
+
+- **2027-01-01 — IF-1S: the gate of the C++ library names the entry that the earlier reading added, and the suite reads its list without a compiler**
+  (`tools/cpp/check_solver.sh`, `runtime/cpp/fuzz_asn1_lower.cpp`; `test_build_manifest.py`; `cpp-facade.json`).
+  - **What was wrong.** The corpus slice gave the C++ lowering a second entry, `bcir_asn1_census_read`, for a module
+    that is read by a form of an earlier edition. The gate of the hosted library holds the library's strong symbols
+    to a list that it has for each façade, and the list did not name the entry. The C runtime job was red on x86-64,
+    on aarch64 and on clang 23, in its last step. Nothing local had said so: the Python suite builds the library for
+    its own tests and never read that list, and I had not run the gate before the push.
+  - **What is built.** The list names the entry. `test_build_manifest` reads the gate's list beside the façades'
+    headers: every function that a header declares is in the list of its unit, the list has no other, and the units
+    that the gate builds are the façades that it lists. It needs no compiler, so the quick tier fails where the gate
+    would. The fuzz target asks the new entry too: without a form it is `bcir_asn1_census`, a form of an earlier
+    edition is read to an end and changes nothing of what X.680 (02/2021) reads, and a read that is none of them is
+    an argument refused.
+  - **Evidence.** The gate's check alone, on the list as it was pushed, differs as CI said, and is the same with
+    the entry named. The whole gate passes on LLVM 23 and on the host's compilers, its replay of the lowering's fuzz
+    target under ASan and UBSan among them. `cpp-facade.json` has four defects of the list, each caught by the test.
+
+- **2027-01-01 — IF-5: a type that contains itself, and a NULL that the whole encoding ends: what the scratch work found on the way, repaired**
+  (`bcir/asn1/ecn_generated.py`, `bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.c`;
+  `test_asn1_x692_sets.py`, `test_cgen_ecn_codec.py`).
+  - **What was wrong.**
+    - *A structure without an end.* X.692 11.3.4.3 d) gives what a string contains the structure of the type that is
+      contained. That structure was made anew each time that it was asked. For `Load ::= OCTET STRING (CONTAINING
+      Load)`, and for two strings that contain each other, it had no end, and the planner that walks all of it did
+      not come back. A type that contains itself through a SEQUENCE, a list or a CHOICE was planned, since the
+      components of a constructor are made once.
+    - *A shape without an end.* With the structure repaired the generator went round the plan of such a string for
+      the shape of its values, up to Python's limit. The runtime has what a string contains as the value itself, and
+      a string that contains nothing but itself has no value.
+    - *The space of a NULL.* Where the end of the whole encoding ends the space of a NULL, and an octet stands behind
+      the encoding, the space has more units than the pattern takes. The oracle refuses that: the bits behind the
+      pattern belong to nothing. The runtime cut the space to the pattern wherever what was left could be what
+      #OUTER adds, and asked that of a space which had already given #OUTER the rest of its last unit: six bits and
+      two, a whole octet, which #OUTER never adds (25.3.4). So it read the value of the octets before. Random
+      specifications three deep found it, one in four hundred.
+  - **What is built.** The structure of what a string contains is made once for a type and the module that writes
+    it. The generator marks an operation whose shape it is working out, and refuses by name a string that contains
+    itself and nothing else: X.680 3.8.61 leaves it to the writer of a module that a type has a value. The runtime
+    keeps the space of a NULL as long as it is, as it keeps a number's.
+  - **Evidence.** A structure that had no end has six to eleven places. Each of seven types that contain themselves
+    is planned by each set of PER, as one and part by part; the four that have values have the encodings of the
+    rules, and tables whose answers are the oracle's with as much scratch memory as is told. A small specification
+    of the NULL's case is a test: six questions on which the runtime as it was differs. Of 73,035 questions of 800
+    random specifications three deep and 22,012 of 240 four deep, the runtime answers all as the oracle does, but
+    for five where the test rail's 128 kilobytes of scratch memory were too few; with the amount that the runtime
+    tells those have the oracle's answers too.
+  - **Known and not fixed.** What is told for a specification with elements without bits is large. A message of 75
+    bits that is a list of 65,538 empty strings takes 2.1 megabytes to decode, and 369 are told for it: the count
+    goes by what the specification admits for a message of that length, not by the message.
+
+- **2027-01-01 — IF-23: RFC 9846's requirements traced to lines and tests, two repaired, and a packet for an outside review**
+  (`bcir/tls/engine.py`; `test_tls_traced.py`, `test_tls.py`; `tls-traced.json`;
+  `docs/security/TLS13_REVIEW_PACKET.md`).
+  - **What it is.** The engine is research-grade because nobody outside has reviewed it, and no work here changes
+    that. What can be done here is a packet that a reviewer can work from, and one more pass by a method that had
+    not been used: a helper session took every sentence of RFC 9846 sections 4 to 9 and appendices C to E that has
+    a word of BCP 14, and traced it to the line that holds it and to the test that would fail without that line.
+    Where no fault row named a check, the check was taken out of a copy of the tree and the tests and the
+    interoperability gate were run. Each finding came with a program that shows it; I ran them before and after.
+  - **What was wrong.**
+    - *An alert in the clear under a read key.* Until the handshake was complete, an alert record without
+      protection was read whatever key was in use. A server that read accepted early data took a `close_notify` in
+      the clear and reported the peer's orderly close: whoever was on the path could cut early data short that way
+      (§6.1). A client that had read its ServerHello took any alert in the clear as its server's. An existing test
+      asserted the second case.
+    - *The server's groups.* `peer_groups` was set when EncryptedExtensions was read, before the server was
+      authenticated, and stayed after a handshake that failed (§4.3.7).
+  - **What is built.**
+    - A.1 gives one reason for an alert in the clear: a client that fails on what follows the ServerHello may have
+      no key yet. So a server that reads under the client's handshake key and has opened nothing under it reads
+      one, and nobody else does once a read key is in use (`Connection._alert_in_the_clear`).
+    - The server's groups are kept apart until the handshake is complete.
+    - `test_tls_traced` has a test for each repair and for each check that the trace found held without a witness:
+      messages out of their place, the form of a CertificateRequest and of a client's Certificate, what each ticket
+      hides, the versions on the records of the hellos, an octet behind an extension at each place where one is
+      read, the group of a retry, what is not known being passed over, the name of a resumption, and others.
+      `tls-traced.json` has each of those checks as a fault that its test catches.
+    - The packet says what is asked of a reviewer, how to run every gate, what the engine has been held to, what
+      has not been done, where each requirement is held and tested, and which choices need a reviewer's judgment.
+  - **Known and not fixed.** One condition that no test missed was no gap: a second ClientHello that carries
+    `early_data` is refused before the line that left it out of early data (TL-60 has the test), and that line's
+    condition is removed since. The bound on dummy change_cipher_spec records is against the letter of §5
+    and is declared. No side channel was analysed, no second implementation's test suite was run, and OpenSSL is
+    the one live peer: the packet's section 5 has the list.
+
+- **2027-01-01 — IF-5: the scratch memory of X.692's codec in C, told ahead of a call**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`; `test_cgen_ecn_codec.py`,
+  `runtime/c/test_ecn_codec.c`, `runtime/c/fuzz_ecn_codec.c`).
+  - **What it is.** The C codec could not say how much scratch memory a call needs: a caller learned it from the
+    answer `BCIR_ECN_SCRATCH`. Two functions tell it now, from the tables alone. `bcir_ecn_decode_scratch` takes the
+    octets of a message. `bcir_ecn_encode_scratch` takes how many values a value is made of and the octets of the
+    output. Neither looks at a message or a value, allocates, or calls itself.
+  - **How it is counted.** The generator counts what each operation of a plan takes (`_Needs`), in octets, and
+    writes nine numbers into the tables of the codec. What is at work at once is the deepest way through the plan,
+    and one way around it for each level of a structure within itself, up to the 64 levels that the runtime allows.
+    What lasts is counted once for what stands once in a value. An element of a list, or a structure within itself,
+    takes bits of its own, so a message of so many bits has no more of them than its bits pay for; an element
+    without bits is counted by the runtime, 2^20 for a message; an encoder has a value for each. The runtime holds
+    the sizes of its records to those that the generator counts with, and does not compile where one is greater.
+  - **What it costs.** Over the values of the fixtures that have no structure within itself, the amount told is 1.7
+    to 3.3 times the least that is enough for a decoder, and 1.6 to 3.7 times for an encoder with an output of the
+    encoding's size; the median is 2.1 and 2.4. For the fixture with a structure within itself it is 5 to 8 times
+    and 9 to 17 times, as it is counted as deep as the bits or the values let it go. For the fixture with elements
+    without bits a decoder is told 32 megabytes: what 2^20 of them take.
+  - **In the runtime.** What a field is told in characters is kept in room of the element's own, which it has once.
+    It was kept anew each time that it changed, up to the 100 times that an encoder goes over a value.
+  - **Evidence.** With the amount told no call answers `BCIR_ECN_SCRATCH`: over the fixtures and bits near their
+    encodings, over every row of the oracle and of the module by each set of PER, over random specifications and
+    random types with damaged encodings, 64 levels deep, with 2^20 elements without bits, and over lists of
+    thousands of elements of a bit or a few. The numbers of 19 small plans are worked by hand from the rules. The
+    harness holds each term of the two sums, and the fuzz target holds the amount on every message and on every
+    value that it writes. `cgen-ecn-codec.json` has 74 more rows, each seen caught by the test that it names.
+  - **What the first count missed.** A string's octets end on an eighth one in the scratch memory, and the first
+    count had them to the octet. A list of thousands of strings of one bit took a fifth more than was told. No row
+    and no random type had such a list; the test of long lists has one of each small type now, and an element that
+    PER encodes is counted to the octet. An encoder that has operations of PER alone keeps nothing of a value, so
+    it is told no more for a long list than for a short one.
+  - **Found on the way.** `Load ::= OCTET STRING (CONTAINING Load)` is never planned: the oracle's planner does not
+    come back from it (`ecn_plan._uniform`). And for one random specification of depth 3 in 400 (seed 205 of
+    `asn1_x692_peer`) the C takes an encoding with bits behind it that the oracle refuses, where a NULL's space goes
+    to the end of #OUTER in units of three bits. Both are so on the tree before this work, and neither is repaired
+    here: the entry on a type that contains itself, of the same day, repairs both.
+
+- **2027-01-01 — IF-5: the four sets of PER in X.692's codec in C**
+  (`bcir/asn1/cgen_ecn_codec.py`, `runtime/c/bcir_ecn_codec.{c,h}`, `bcir/asn1/ecn_builtin.py`;
+  `test_cgen_ecn_codec.py`, `cgen_ecn_codec_rows.py`, `test_asn1_x692_sets.py`).
+  - **What it is.** The owner sent X.691 and asked for the packed encoding rules in the C codec. The tables had
+    PER-BASIC-UNALIGNED alone. They have PER-BASIC-ALIGNED, PER-CANONICAL-ALIGNED and PER-CANONICAL-UNALIGNED now,
+    as the set that a specification names and as the set that completes it. The ALIGNED variant is a mark on what
+    begins an octet (X.691 11.1.4, 11.5.7, 11.9, 16, 17, 30.5). CANONICAL-PER is two marks: the elements of a SET
+    OF stand in the order of their encodings (22.1), and no component is there at its DEFAULT (19.5).
+  - **A set in order.** An encoder encodes each element by itself in the scratch memory, puts the encodings in
+    order with a heap, and writes them where the set stands, aligned as that place asks. A decoder compares each
+    element with the one before it as it reads, and keeps none of them for that. What an encoder reads back of a
+    set it compares whatever the order.
+  - **What stays refused.** BER, DER and CER, by name. Contents by the rules after `ENCODED BY`: the oracle has the
+    octets of such contents as the value and the runtime the value itself, so tables for them do not follow from
+    the rest. A set in order where an object of the specification encodes something within it: the oracle refuses
+    that plan, and the generator refuses it in the same words.
+  - **What was wrong in the oracle.** A bit string that contains an encoding by rules of whole octets was taken
+    with bits that are no whole octets where a set has the type as one, and refused where its parts are encoded
+    one by one. Both refuse it now (`ecn_builtin._strictly`).
+  - **Readings.** X.691 11.5.7.4 leaves the number of a number's octets to other clauses, of which only 13.2.6 a)
+    says how it is encoded: that is taken for an enumeration and a choice too. 22.1 is held on each element as it
+    is by itself, with its own alignment. Zeros before an octet are held on a decoder under BASIC-PER too. The
+    generator's docstring has each reading.
+  - **Evidence.** Each of the 258 rows that name PER-BASIC-UNALIGNED is asked by each other set. 240 rows have what
+    the ALIGNED variant aligns, behind a bit, and 54 what CANONICAL-PER leaves no choice of, as one and part by
+    part. Random types run by each set, with and without DEFAULTs. The gate's section holds -O0 and -O3 to one
+    answer. Two runs of the fuzz target on LLVM 23 under ASan and UBSan, 3.46 million executions from the
+    fixtures' seeds, found nothing. `cgen-ecn-codec.json` has 94 more rows and six that moved, each seen caught by
+    the test that it names, and `asn1-x692-sets.json` one for the oracle's repair.
+  - **No row.** Three statements of the runtime have no fault row, as no table that the generator writes shows
+    them. The comparison of two elements fills the shorter one with zeros, and no encoding of PER begins another
+    one of its type. What an encoder reads back of a set is the set that it was given, so a comparison that lets
+    one element stand for two is not told from the right one. And a set is always aligned before what a string
+    in it contains begins, so that a new run forgets the sets around it changes nothing.
+
+- **2027-01-01 — IF-5: R25 and the frame header on X.692's codec, and five readings settled against the text**
+  (`bcir/asn1/ecn_defined.py`, `ecn_spec.py`, `ecn_plan.py`, `ecn_props.py`, `BCIR-FrameHeader.ecn`;
+  `mlir/include/BCIR/BCIREcnOps.td`, `mlir/lib/passes/BCIRVerifyPass.cpp`, `mlir/test/passes/verify_ecn.mlir`;
+  `test_asn1_ecn_law_parity.py`, `test_asn1_ecn_frame.py`; `asn1-ecn-law.json`).
+  - **What it is.** The slice that #838 left open and named at the head of the interface roadmap. Law R25 and the
+    frame header stood on the ECN rail before X.692's codec, a rail that writes only; both stand on the codec now.
+  - **What was wrong.**
+    - *A range.* `test-range` compares the range of a class's bounds. X.692 says what a range is once, in E.12: the
+      upper bound minus the lower bound. The rail before the codec compared that and one more, so `(0..256)` was no
+      range of 256 or less. Repaired in `IntegerBounds.satisfies` and `SizeBounds.satisfies`.
+    - *A replacement.* The law refused every other property group beside any replacement, and its fixture asserted
+      that of a replacement of components. The clauses of 23 say it where the whole structure is replaced (23.1.2.2,
+      23.5.2.2, 23.12.2.3 and their kin; 23.3.2.2 and 23.7.2.5 of their one REPLACE, which is that one).
+    - *A reversal.* 22.12.2.3 lets BIT-REVERSAL be set where MULTIPLE OF is `repetitions`. The law had a number of
+      bits and no way to say `repetitions`, so it refused that.
+    - *A governor.* C.1's production lists a type alone among the governors of a dummy parameter. Its rules a) to
+      d) give a value the type of a class's field, and 17.2.4 says that this notation "shall be used". The codec
+      read `INTEGER` as a governor; the law and the older rail did not.
+    - *The frame header's text.* The older reader took a text that is not X.692's notation in four places: a
+      structure assigned to a name without `#`, a concatenation's object without ENCODING-SPACE (23.5.1), #OUTER's
+      padding without PADDING (25.1.1), and a pad of two bits without a pattern (23.12.2.2).
+  - **What is built.**
+    - *The law.* `REPLACE STRUCTURE` alone excludes the other groups. `space_unit_repetitions` says that MULTIPLE OF
+      is `repetitions`: a reversal over repetitions passes, one by halves is refused (22.12.2.2), and so is an object
+      that gives both a number of bits and `repetitions`. A `bcir.ecn.module` is declared to be one encoding object
+      set as it is applied, which is the scope of 9.5.2 and 18.1.7.
+    - *The codec.* A type alone governs no dummy parameter (C.1 a, 17.2.4). The values of clause 21 that the law
+      numbers have names in `ecn_defined` (`PADDINGS`, `HANDLE_VALUES`, `REPLACED`, `COMPARISONS`,
+      `RANGE_CONDITIONS`, and `enumerated` for the words of a syntax), which its own readers use.
+    - *The parity.* `test_asn1_ecn_law_parity` reads the enumerations out of the ODS and out of the codec, and has
+      for each rule of R25 the words of the law's diagnostic, the fixture that trips it, and a text in the notation
+      that the codec refuses for the same reason. Two rules have no such text, since the IR has a list where the
+      notation has one place or a set; the test says so and shows the nearest text being read. What the law lets
+      through now, the codec reads.
+    - *The frame header.* `BCIR-FrameHeader.ecn` is X.692's notation, with the set that is applied.
+      `ecn_plan.frame_header_codec` writes and reads it: each of the 256 values gives the octets that the layout
+      gives by hand, and comes back. The older reader keeps its own text as `BCIR-FrameHeader-before.ecn`, which
+      lists the four places; the older rail gives the same octets from it for every value. The generated C of the
+      codec does the same from compiled tables: `test_cgen_ecn_frame` asks the program beside the oracle for every
+      value, for what a field has no room for, and for octets that are short or have other bits where the header
+      carries nothing.
+  - **Known and not fixed.** The rail before the codec is still in the tree, with `cgen_ecn.py` over
+    `runtime/c/bcir_ecn.c`. Nothing but its own tests stands on it, and it is not removed here: the owner decides.
+    A decoder of the header passes over its reserved bits and over what fills its last octet, as 23.12.4.2 and
+    25.3.4 say, so several octet strings are read as one value.
+
+- **2027-01-01 — IF-1S: ITU-T's and ETSI's modules in the corpus, and one form of an earlier edition read where it is named**
+  (`bcir/frontends/asn1/parser.py`, `lower.py`, `corpus.py`, `spec.py`, `bcir/frontends/threegpp.py`,
+  `tools/asn1/corpus.py`, `tools/asn1/cli.py`, `runtime/cpp/bcir_asn1_parse.hpp`, `bcir_asn1_lower.cpp`;
+  `test_asn1_bodies.py`, `asn1_earlier_rows.py`; `asn1-bodies.json`).
+  - **What it is.** The owner allowed ITU-T's and ETSI's hosts, so the corpus takes what the two bodies publish as
+    files: X.880, Q.773 and Q.775 from ITU-T's file area, TS 101 671 from ETSI's deliveries, and the ITS modules
+    (the Common Data Dictionary, CAM and DENM) from ETSI's forge at pinned commits. The RFCs in force for OCSP's
+    nonce and for CMP came with them at the owner's word (RFC 9654 and RFC 9810; RFC 9811 has no module). A source
+    may be its `parts`, files with a pin each. An archive may hold files and no document. A source says what its
+    files are encoded in where that is not UTF-8, and no file is read by a guess. Nothing of either body is vendored.
+  - **What was in the way.** X.880's module of 1994 writes a user-defined constraint in one side of a union of inner
+    type constraints. X.680 (02/2021) 51.8.3 refuses that, and the front end was right to. MAP's operations, CAP's
+    and the supplementary services' all import that module, so none of them could compile. The owner chose a named
+    reading over a change of the rule: the form is read where the caller names it, by the clause that refuses it,
+    and nowhere else. Under the name a contents or a table constraint beside other elements stays refused, since a
+    model would read it of values that it does not constrain, and so does any of the three in what an EXCEPT leaves
+    out. Both front ends have it, both command lines take the name, and the corpus names it for that one module.
+  - **What it moved.** The census had 247 rows, 185 of them compiled. It has 271, and 215 compiled. Fourteen rows
+    that were refused compile: nine of MAP's, the three of the supplementary services, two of CAP's. Of the 24 new
+    rows 16 compile: the nine of X.880, Q.773 and Q.775, two of TS 101 671, the three ITS modules and the two of
+    RFC 9654.
+  - **What it did not close, and why.** The PKCS rows wait for the X.500 family of 1997, and through PKCS #9 the CMP
+    of RFC 9810 does. That family's closure was fetched from ITU-T and measured, 59 modules with X.411, X.413, X.419,
+    X.420, X.402, X.227, X.228, X.881 and X.882: X.520's `SelectedAttributeTypes` imports X.411's
+    `MTSAbstractService`, and what follows from it ends at `ISO8571-FTAM` of ISO/IEC 8571-4, which ISO sells. None
+    of it is pinned. Lawful Interception waits for `TS101909201`, and CAP for its CS1 and CS2 data types: ETSI
+    prints them in PDFs alone, and the corpus takes no module from the layout of a page.
+  - **Their generated C.** The check that holds the generated C of 3GPP's protocols to the oracle
+    (`tools/asn1/codecs.py`) takes X.880 and Q.773, in BER, and the ITS modules, in unaligned PER: 11, 19 and 407
+    types, and nothing found. X.880's `Priority` is `INTEGER (0..MAX)`, of which the check draws a value past 64
+    bits: the C has no room for one, reads its octets as its limit, and the check counts that where it had called
+    it a finding. Q.775 and TS 101 671 are named as not held, each with the reason.
+  - **A license's later name.** The RFCs since 2021 call a Code Component's terms the Revised BSD License, as the
+    Trust Legal Provisions do. A vendored source's entry names the one that its RFC names, its files carry that
+    name, and pinning refuses an RFC whose own statement names the other.
+  - **Witnesses.** `asn1-bodies.json` has 49 defects and the C++ front end's table ten more (AL234 to AL243), each
+    caught by the test that it names. Eleven rows of five older tables anchored in lines that this slice moved;
+    they are re-anchored and were seen caught again. Both front ends say the same of every row of
+    `asn1_earlier_rows`, as X.680 has it now and under the form's name. The new sources were fetched from their
+    publishers by their pins, and the census of all 271 modules held.
+- **2027-01-01 — IF-19: HACL\*'s full build as a provider**
+  (`bcir/hosted/crypto/evercrypt.py`, `tools/crypto/vectors.py`; `test_crypto_evercrypt.py`, `crypto-evercrypt.json`;
+  CI's `crypto-providers`).
+  - **What it is.** The owner approved the build of HACL\* that IF-19 waited for. The provider `evercrypt` loads the
+    built `libevercrypt.so` through `ctypes` and gives the contract ChaCha20-Poly1305, AES-GCM with keys of 128 and
+    256 bits, X25519, Ed25519, ECDSA and ECDH over P-256, RSA-PSS, HMAC, SHA-2 and SHA-3, with HKDF and X9.63's
+    derivation over them. The caller or `BCIR_HACL_LIBRARY` names the library. There is no default path, and
+    without a library the provider is unavailable. `hacl` stays what CPython builds in.
+  - **What it found.** No vector failed: of 28,393, the provider runs 7,713, of which 7,637 pass and 76 are refused by
+    the declared policy (AES-GCM nonces that are not 96 bits). Reading the library for its preconditions found what its headers do
+    not say or leave to the caller, and the binding answers for each:
+    - before `EverCrypt_AutoConfig2_init` the library takes the CPU for one without features and refuses AES-GCM;
+    - `EverCrypt_AEAD_encrypt_expand` does not look at the length of a ChaCha20-Poly1305 nonce;
+    - `Hacl_HKDF_expand_*` puts the whole of `info` on the stack, so HKDF is the contract's own over HACL\*'s HMAC;
+    - the header of RSA-PSS asks for exponents as long as the modulus, and the code reads as many octets as their
+      bits need;
+    - EverCrypt compares whole tags alone, so a GCM tag cut short is opened by sealing twice;
+    - HACL\* leaves ECDSA's secret number to its caller: it is drawn from the system and checked by the library.
+  - **The pin.** `tools/crypto/vectors.py --fetch-hacl` fetches the C distribution at one commit and refuses it unless
+    the digest over every file is the pinned one. CI builds a copy of it, holds the binding's prototypes to the
+    library's own headers, runs the known answers, and requires the provider in the vector gate.
+  - **What is left.** libcrux's ML-KEM and ML-DSA need an approval of their own.
+  - **Faults.** `crypto-evercrypt.json` (46), against a stand-in that holds every call to what the function reads, so
+    that neither the table nor the unit tests need the library.
 - **2027-01-01 — Where each ASN.1 encoding rule fits, and fields read where they lie**
   (`bcir/asn1/placement.py`, `bcir/asn1/views.py`, `bcir/asn1/layout.py`, `tools/asn1/placement.py`,
   `tools/asn1/cli.py`; `test_asn1_placement.py`, `test_asn1_placement_record.py`, `test_asn1_views.py`; the record

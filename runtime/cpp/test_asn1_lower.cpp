@@ -9,6 +9,7 @@
 //
 //   key SOURCE TEXT                                  bcir_asn1_ast_key
 //   census FLAGS ORDER COUNT (SOURCE NAME TEXT)...   bcir_asn1_census
+//   census-read FLAGS ORDER COUNT (SOURCE NAME TEXT READS)...   bcir_asn1_census_read, READS a number for each
 //
 // every string in hex (`-` spells the empty one). bcir/tests/test_cpp_asn1_lower.py writes the cases and holds the
 // answers to the oracle's `lower._key(parse_module(...))` and `corpus.census(...)`.
@@ -97,6 +98,7 @@ std::string hex(const char *p, std::size_t n) {
 
 struct Case {
   std::vector<std::string> sources, names, texts;
+  std::vector<unsigned> reads;  // one for each module, or none at all: `bcir_asn1_census`
   std::string order;
   unsigned flags = 0;
 };
@@ -107,8 +109,12 @@ bcir_af_status census(const Case &c, const bcir_host_allocator *al, std::vector<
     mods[k] = {c.sources[k].data(), c.sources[k].size(), c.names[k].data(), c.names[k].size(), c.texts[k].data(),
                c.texts[k].size()};
   for (;;) {
-    bcir_af_status s = bcir_asn1_census(mods.data(), mods.size(), c.order.data(), c.order.size(), c.flags, al,
-                                        out.data(), out.size(), &len);
+    bcir_af_status s =
+        c.reads.empty()
+            ? bcir_asn1_census(mods.data(), mods.size(), c.order.data(), c.order.size(), c.flags, al, out.data(),
+                               out.size(), &len)
+            : bcir_asn1_census_read(mods.data(), c.reads.data(), mods.size(), c.order.data(), c.order.size(), c.flags,
+                                    al, out.data(), out.size(), &len);
     if (s != BCIR_AF_ERR_CAPACITY || len < out.size()) return s;
     out.assign(len + 1, '\0');
   }
@@ -131,7 +137,7 @@ std::string answer(const std::string &line) {
       if (s != BCIR_AF_ERR_CAPACITY) break;
       out.assign(len + 1, '\0');
     }
-  } else if (mode == "census") {
+  } else if (mode == "census" || mode == "census-read") {
     Case c;
     std::string oh;
     std::size_t count = 0;
@@ -144,7 +150,13 @@ std::string answer(const std::string &line) {
       c.sources.push_back(x);
       c.names.push_back(y);
       c.texts.push_back(z);
+      if (mode == "census-read") {
+        unsigned reads = 0;
+        if (!(words >> reads)) return "malformed";
+        c.reads.push_back(reads);
+      }
     }
+    if (mode == "census-read" && c.reads.empty()) return "malformed";
     s = census(c, nullptr, out, len);
   } else {
     return "malformed";
@@ -377,6 +389,68 @@ void test_the_refusals_of_its_own() {
         len == 0);
 }
 
+// A form of an earlier edition (`parser.EARLIER`): read for the module whose read names it, and for no other.
+void test_a_module_is_read_as_the_caller_names_it() {
+  const std::string head = " DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+                           "S ::= SEQUENCE { a INTEGER OPTIONAL, b BOOLEAN, c OCTET STRING }\n"
+                           "T ::= S (WITH COMPONENTS {..., a ABSENT} | WITH COMPONENTS {..., a PRESENT, ";
+  const std::string odd = head + "b (CONSTRAINED BY {-- as the text says --})})\nEND\n";
+  const std::string plain = head + "b})\nEND\n";
+  const std::string held = head + "c (CONTAINING INTEGER)})\nEND\n";
+  const std::string left_out = " DEFINITIONS AUTOMATIC TAGS ::= BEGIN\n"
+                               "S ::= SEQUENCE { a INTEGER OPTIONAL, b BOOLEAN }\n"
+                               "T ::= S (WITH COMPONENTS {..., a PRESENT} EXCEPT "
+                               "WITH COMPONENTS {..., b (CONSTRAINED BY {-- as the text says --})})\nEND\n";
+  auto rows = [](std::initializer_list<std::string> bodies, const unsigned *reads, bcir_af_status *status = nullptr) {
+    std::vector<std::string> names, texts;
+    for (const std::string &body : bodies) {
+      names.push_back(std::string(1, static_cast<char>('E' + names.size())));
+      texts.push_back(names.back() + body);
+    }
+    std::vector<bcir_asn1_module> mods;
+    for (std::size_t k = 0; k < texts.size(); ++k)
+      mods.push_back({"s", 1, names[k].data(), 1, texts[k].data(), texts[k].size()});
+    std::vector<char> out(8192, 'z');
+    std::size_t len = 99;
+    const bcir_af_status s = bcir_asn1_census_read(mods.data(), reads, mods.size(), nullptr, 0, BCIR_AL_INVENTORY,
+                                                   nullptr, out.data(), out.size(), &len);
+    if (status) *status = s;
+    if (s != BCIR_AF_OK) CHECK(len == 99 && out[0] == 'z');  // nothing written on a refusal of the call
+    return s == BCIR_AF_OK ? std::string(out.data(), len) : std::string();
+  };
+  auto has = [](const std::string &text, const char *part) { return text.find(part) != std::string::npos; };
+  const char *const alone = "is written alone, without an extension marker or another element (X.680 51.8.3)";
+  const unsigned none = 0, named = BCIR_AL_READ_USER_DEFINED_BESIDE, unknown = 2u;
+  // no read, and a read of nothing, are the census as X.680 (02/2021) has it
+  const std::string refused = rows({odd}, nullptr);
+  CHECK(has(refused, "\"status\": \"refused\", \"stage\": \"parse\"") && has(refused, alone));
+  CHECK(rows({odd}, &none) == refused);
+  // named, the module is read, and says what it says without the constraint that no model reads
+  const std::string read = rows({odd}, &named);
+  CHECK(has(read, "\"status\": \"compiled\"") && !has(read, "refused"));
+  CHECK(read == rows({plain}, nullptr) && read == rows({plain}, &named));
+  // a contents constraint beside another element, and what an EXCEPT leaves out, are refused under the name too
+  CHECK(has(rows({held}, &named), alone) && rows({held}, &named) == rows({held}, nullptr));
+  CHECK(has(rows({left_out}, &named), alone) && rows({left_out}, &named) == rows({left_out}, nullptr));
+  // each module by its own read: the first of two is read so, and the second is not
+  const unsigned first[2] = {named, none}, second[2] = {none, named}, both[2] = {named, named};
+  auto count = [](const std::string &text, const char *part) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+  };
+  const std::string one = rows({odd, odd}, first), other = rows({odd, odd}, second);
+  CHECK(count(one, "\"status\": \"compiled\"") == 1 && count(one, "\"status\": \"refused\"") == 1);
+  CHECK(has(one, "M \"s/E\" {\"status\": \"compiled\"") && has(one, "M \"s/F\" {\"status\": \"refused\""));
+  CHECK(has(other, "M \"s/E\" {\"status\": \"refused\"") && has(other, "M \"s/F\" {\"status\": \"compiled\""));
+  CHECK(count(rows({odd, odd}, both), "\"status\": \"compiled\"") == 2);
+  // a read that is none of them is the caller's mistake, whichever module has it
+  bcir_af_status s = BCIR_AF_OK;
+  CHECK(rows({plain}, &unknown, &s).empty() && s == BCIR_AF_ERR_ARG);
+  const unsigned late[2] = {named, named | unknown};
+  CHECK(rows({plain, plain}, late, &s).empty() && s == BCIR_AF_ERR_ARG);
+}
+
 std::string chain(int depth) {  // A0 ::= SEQUENCE { x A1 } ... : each level a named type entered
   std::string t = "M DEFINITIONS ::= BEGIN\n";
   for (int k = 0; k < depth; ++k) t += "A" + std::to_string(k) + " ::= SEQUENCE { x A" + std::to_string(k + 1) + " }\n";
@@ -587,6 +661,7 @@ int main(int argc, char **argv) {
   }
   test_the_oracles_census();
   test_the_refusals_of_its_own();
+  test_a_module_is_read_as_the_caller_names_it();
   test_depth();
   test_determinism();
   test_templates_cost_in_proportion();

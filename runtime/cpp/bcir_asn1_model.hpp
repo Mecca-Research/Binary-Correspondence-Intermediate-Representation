@@ -3243,6 +3243,7 @@ inline LNode *from_module(const Module &mod, Pool &pool) {
   n->c1 = from_node(mod.oid, pool);
   n->s2 = mod.tag_default;
   n->f1 = mod.extensible;
+  n->f2 = mod.user_defined_beside;  // how it was read: for what reads a piece of its text again, and in no key
   from_list(mod.imports, n->l1, pool);
   n->hss = mod.has_exports;
   for (const S &w : mod.exports) n->ss.push_back(w);

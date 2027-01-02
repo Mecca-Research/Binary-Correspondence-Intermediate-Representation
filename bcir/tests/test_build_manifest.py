@@ -2150,3 +2150,41 @@ def test_a_pinned_tool_whose_bytes_moved_is_a_finding():
         assert len(moved) == 1 and moved[0].startswith("cc ") and "reconfigure" in moved[0], moved
         gone = pins_tool.drift({"cc": (str(Path(tmp) / "absent"), pinned)})
         assert len(gone) == 1 and "cannot be read" in gone[0], gone
+
+
+#: A function that a façade's header declares: a declaration that begins a line, outside comments.
+_FACADE_DECLARED = re.compile(
+    r"^(?!typedef|static|#)[A-Za-z_][A-Za-z0-9_ \*]*?\b(bcir_[a-z0-9_]+)\(", re.M
+)
+
+
+def test_the_cpp_gate_lists_for_each_facade_what_its_header_declares():
+    """tools/cpp/check_solver.sh holds the library's strong symbols to the list that it has for each
+    façade, and a C++ compiler has to be there for that. A function added to a façade and not to the
+    list was red in three CI jobs and in no run of this suite (PR #901). Each façade's header is C:
+    every function that it declares is in the gate's list for its unit, and the list has no other.
+    What is read is a declaration that begins a line; a header with none that is read so is refused."""
+    gate = (_ROOT / "tools" / "cpp" / "check_solver.sh").read_text(encoding="utf-8")
+    block = re.search(r"^solvers=\((.*?)\)$", gate, re.S | re.M)
+    units = re.search(r"^library=\((.*?)\)$", gate, re.S | re.M)
+    assert block is not None and units is not None, "the gate lists no solvers, or no units"
+    listed = {
+        name: set(names.split())
+        for name, names in re.findall(r'"([a-z0-9_]+):([^"]*)"', block.group(1))
+    }
+    built = set(re.findall(r"/bcir_([a-z0-9_]+)\.cpp", units.group(1)))
+    assert built == set(listed) and len(listed) > 10, (
+        "the units that the gate builds are not the façades that it lists",
+        sorted(built ^ set(listed)),
+    )
+    for name, want in sorted(listed.items()):
+        header = (_ROOT / "runtime" / "cpp" / f"bcir_{name}.h").read_text(encoding="utf-8")
+        declared = set(_FACADE_DECLARED.findall(re.sub(r"/\*.*?\*/", "", header, flags=re.S)))
+        assert declared, (name, "its header declares no function that is read here")
+        assert declared == want, (
+            name,
+            "in the header alone",
+            sorted(declared - want),
+            "in the gate's list alone",
+            sorted(want - declared),
+        )

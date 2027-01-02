@@ -1252,10 +1252,13 @@ def corpus() -> list[tuple[str, str]]:
     sources = os.environ.get("BCIR_ASN1_SOURCES")
     if sources:
         for source in asn1_corpus.load_manifest()["sources"]:
-            path = os.path.join(sources, asn1_corpus.source_file(source))
-            if not source.get("vendored") and os.path.isfile(path):
-                with open(path, "rb") as fh:
-                    out += [(m.key, m.text) for m in asn1_corpus.extract_source(source, fh.read())]
+            if source.get("vendored"):
+                continue
+            try:
+                data = asn1_corpus.read_source(sources, source)
+            except asn1_corpus.CorpusError:
+                continue  # one that was not fetched: the ones that are there are read
+            out += [(m.key, m.text) for m in asn1_corpus.extract_source(source, data)]
     paths = glob.glob(os.path.join(_ROOT, "bcir", "asn1", "*.asn1"))
     paths += glob.glob(os.path.join(_ROOT, "bcir", "frontends", "asn1", "testdata", "*.asn1"))
     for path in sorted(paths):

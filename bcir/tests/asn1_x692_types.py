@@ -1,5 +1,6 @@
-"""Random modules of ASN.1 with the types that `cgen_ecn_codec` has tables for under PER-BASIC-UNALIGNED: all sizes and
-bounds that its encodings turn on, no extension marker, and names for types that stand in others and in themselves."""
+"""Random modules of ASN.1 with the types that `cgen_ecn_codec` has tables for under the sets of PER: all sizes and
+bounds that their encodings turn on, no extension marker, and names for types that stand in others and in themselves.
+With `defaults` some components have a DEFAULT, of a simple type or of one with parts (X.691 19.5)."""
 
 from __future__ import annotations
 
@@ -16,15 +17,32 @@ _LETTERS = (
 )
 _NEAR = (0, 1, -1, 5, 127, 128, 255, 256, 65535, 65536, 1 << 31, 1 << 62, -(1 << 62))
 _WIDE = (0, 1, 2, 3, 4, 7, 8, 9, 254, 255, 256, 257, 65535, 65536)
+#: Types with a DEFAULT of theirs: what a value is at it, a sender of CANONICAL-PER never writes.
+_DEFAULTS = (
+    "BOOLEAN DEFAULT TRUE",
+    "INTEGER (0..7) DEFAULT 3",
+    "INTEGER DEFAULT -1",
+    "INTEGER (0..70000) DEFAULT 300",
+    "ENUMERATED { red(5), blue(9) } DEFAULT blue",
+    'IA5String (SIZE (0..3)) DEFAULT "ab"',
+    "OCTET STRING DEFAULT 'A5'H",
+    "BIT STRING (SIZE (3)) DEFAULT '101'B",
+    "SEQUENCE { x BOOLEAN, y INTEGER (0..3) DEFAULT 1 } DEFAULT { x TRUE }",
+    "SEQUENCE OF INTEGER (0..3) DEFAULT { 1, 2 }",
+    "CHOICE { u BOOLEAN, w INTEGER (0..300) } DEFAULT w : 256",
+)
 
 
 class _Draw:
     """The types, each of which has values: a type stands in one behind it, or within itself where it is optional. What
     a string contains comes back from the octets of DER, where a SET OF is in order: no module has both."""
 
-    def __init__(self, r: Random):
+    def __init__(self, r: Random, defaults: bool = False):
         self.r, self.names, self.later = r, ["Load", "Two", "Three", "Four"], []
-        self.contains = r.random() < 0.5
+        self.contains = (
+            r.random() < 0.5 and not defaults
+        )  # whose octets of DER have no DEFAULT in them
+        self.defaults = defaults
 
     def body(self) -> str:
         parts = []
@@ -86,7 +104,9 @@ class _Draw:
         if pick <= 1:
             parts = []
             for name in _NAMES[: r.randrange(least, 5)]:
-                if r.random() < 0.08:
+                if self.defaults and r.random() < 0.3:
+                    parts.append(f"{name} {r.choice(_DEFAULTS)}")
+                elif r.random() < 0.08:
                     parts.append(f"{name} {r.choice(self.names)} OPTIONAL")
                 else:
                     parts.append(f"{name} {self.type(deep)}{r.choice(('', '', ' OPTIONAL'))}")
@@ -99,6 +119,6 @@ class _Draw:
         return f"{name} {size and f'({size}) '}OF {self.type(deep)}"
 
 
-def drawn(r: Random) -> str:
+def drawn(r: Random, defaults: bool = False) -> str:
     """The assignments of a module with the types Load, Two, Three and Four."""
-    return _Draw(r).body()
+    return _Draw(r, defaults).body()

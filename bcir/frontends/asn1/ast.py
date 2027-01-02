@@ -706,6 +706,9 @@ class ModuleNode:
     #: The modules that its external references name, where it has no IMPORTS clause to say which it
     #: takes from (X.680 13.17). What the assignments say already, so of no comparison.
     externals: tuple[str, ...] = field(default=(), compare=False)
+    #: The forms of an earlier edition that it was read with (`parser.EARLIER`), for what reads a
+    #: piece of its text again. How it was read, and no part of what it says.
+    earlier: frozenset = field(default=frozenset(), compare=False)
 
     def type_assignments(self) -> dict[str, object]:
         return {a.name: a.type for a in self.assignments if isinstance(a, TypeAssignment)}

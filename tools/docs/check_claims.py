@@ -18,7 +18,7 @@ they summarise changes. A human reread finds them eventually; this finds them th
 
 HOW IT WORKS. A summary sentence whose truth depends on the code carries a marker:
 
-    <!-- claim: ecn-refusal-list-empty -->
+    <!-- claim: ecn-first-rail-retired -->
 
 and this file holds a predicate of the same name that asks the CODE whether the claim holds.
 Three failures are reported, and the third is the one that catches the drift:
@@ -63,28 +63,44 @@ def _exists(*parts: str) -> bool:
 # correction obvious without a second investigation.
 
 
-def _claim_ecn_refusal_list_empty() -> tuple[bool, str]:
-    """X.692's unbuilt-group refusal list is empty: every notation group is implemented."""
-    sys.path.insert(0, ROOT)
-    from bcir.asn1.ecn_syntax import SYNTAX_VERSION, _UNSUPPORTED_KEYWORDS
+#: The ECN rail that came first, which wrote only: retired on 2027-01-02. X.692's codec is the one ECN rail.
+_FIRST_ECN_RAIL = (
+    ("bcir", "asn1", "ecn.py"),
+    ("bcir", "asn1", "ecn_user.py"),
+    ("bcir", "asn1", "ecn_syntax.py"),
+    ("bcir", "asn1", "ecn_props.py"),
+    ("bcir", "asn1", "ecn_param.py"),
+    ("bcir", "asn1", "ecn_link.py"),
+    ("bcir", "asn1", "ecn_encode.py"),
+    ("bcir", "asn1", "ecn_mapping.py"),
+    ("bcir", "asn1", "ecn_transform.py"),
+    ("bcir", "asn1", "cgen_ecn.py"),
+    ("bcir", "asn1", "BCIR-FrameHeader-before.ecn"),
+    ("runtime", "c", "bcir_ecn.c"),
+    ("runtime", "c", "bcir_ecn.h"),
+)
 
-    rows = sorted(_UNSUPPORTED_KEYWORDS)
-    return (
-        not rows,
-        f"_UNSUPPORTED_KEYWORDS holds {len(rows)} row(s) at SYNTAX_VERSION "
-        f"{SYNTAX_VERSION}: {rows}",
-    )
+
+def _claim_ecn_first_rail_retired() -> tuple[bool, str]:
+    """No file of the ECN rail that came first is in the tree: the codec is the one ECN rail."""
+    back = ["/".join(path) for path in _FIRST_ECN_RAIL if _exists(*path)]
+    return not back, f"in the tree again: {back}" if back else "none of its files is in the tree"
 
 
-def _claim_ecn_three_parts_built() -> tuple[bool, str]:
-    """All three parts of ECN are built: the model, the user-defined half, the syntax."""
+def _claim_ecn_codec_parts_built() -> tuple[bool, str]:
+    """X.692's codec is whole: the notation, what a specification says, its plan, the bits, and C."""
     parts = {
-        "part 1 (model, EDM/ELM, built-in sets)": ("bcir", "asn1", "ecn.py"),
-        "part 2 (user-defined encodings)": ("bcir", "asn1", "ecn_user.py"),
-        "part 3 (clause 20 defined syntax)": ("bcir", "asn1", "ecn_syntax.py"),
+        "the notation read from module text": ("bcir", "asn1", "ecn_notation.py"),
+        "what a specification says": ("bcir", "asn1", "ecn_spec.py"),
+        "clause 20's defined syntax": ("bcir", "asn1", "ecn_defined.py"),
+        "the built-in sets": ("bcir", "asn1", "ecn_builtin.py"),
+        "the plan": ("bcir", "asn1", "ecn_plan.py"),
+        "the codec": ("bcir", "asn1", "ecn_codec.py"),
+        "the plan as tables for C": ("bcir", "asn1", "cgen_ecn_codec.py"),
+        "the C that encodes and decodes by them": ("runtime", "c", "bcir_ecn_codec.c"),
     }
     missing = [name for name, path in parts.items() if not _exists(*path)]
-    return not missing, f"missing: {missing}" if missing else "all three modules present"
+    return not missing, f"missing: {missing}" if missing else "every part present"
 
 
 def _claim_jer_has_all_three_rails() -> tuple[bool, str]:
@@ -233,10 +249,10 @@ def _claim_gen_unicode_profiles_refused() -> tuple[bool, str]:
 
 
 _CLAIMS = {
-    "ecn-refusal-list-empty": _claim_ecn_refusal_list_empty,
+    "ecn-first-rail-retired": _claim_ecn_first_rail_retired,
     "gen-ll1-has-no-c-emitter": _claim_gen_ll1_has_no_c_emitter,
     "gen-unicode-profiles-refused": _claim_gen_unicode_profiles_refused,
-    "ecn-three-parts-built": _claim_ecn_three_parts_built,
+    "ecn-codec-parts-built": _claim_ecn_codec_parts_built,
     "jer-has-all-three-rails": _claim_jer_has_all_three_rails,
     "r25-covers-parameterization": _claim_r25_covers_parameterization,
     "asn1-c-twins-exist": _claim_asn1_c_twins_exist,

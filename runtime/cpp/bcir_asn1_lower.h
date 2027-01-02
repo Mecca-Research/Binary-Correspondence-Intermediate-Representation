@@ -70,6 +70,18 @@ bcir_af_status bcir_asn1_census(const bcir_asn1_module *modules, size_t count, c
                                 unsigned flags, const bcir_host_allocator *allocator, char *out, size_t cap,
                                 size_t *out_len);
 
+/* How one module of a census is read, beside what X.680 (02/2021) says: a form of an earlier edition that the caller
+ * names for it (`parser.EARLIER`). USER_DEFINED_BESIDE is the one there is: an inner type constraint that holds a
+ * user-defined constraint stands beside other elements of a constraint, which 51.8.3 refuses and X.880's module of
+ * 1994 writes. A user-defined constraint is one that no model reads, there as where it stands alone. */
+#define BCIR_AL_READ_USER_DEFINED_BESIDE 1u
+
+/* `bcir_asn1_census` with `reads[k]` for `modules[k]`, a sum of BCIR_AL_READ_*: NULL is none for every module, which
+ * is `bcir_asn1_census`. ERR_ARG names a read that is none of them. */
+bcir_af_status bcir_asn1_census_read(const bcir_asn1_module *modules, const unsigned *reads, size_t count,
+                                     const char *order, size_t order_len, unsigned flags,
+                                     const bcir_host_allocator *allocator, char *out, size_t cap, size_t *out_len);
+
 /* `_key(parse_module(text, source))`, or ERR_SYNTAX with the refusal's words, as `bcir_asn1_print_module` gives
  * them. */
 bcir_af_status bcir_asn1_ast_key(const char *text, size_t len, const char *source,

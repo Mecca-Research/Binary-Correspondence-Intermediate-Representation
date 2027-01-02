@@ -1055,11 +1055,11 @@
    "new": "            pass\n"
   },
   {
-   "label": "XE-148 a dummy parameter of a type that is not read (C.1)",
+   "label": "XE-148 a dummy parameter that a type alone governs (C.1 a, 17.2.4)",
    "expects": "test_each_rule_of_the_names_gives_its_verdict",
    "path": "bcir/asn1/ecn_spec.py",
-   "old": "            raise EcnError(f\"a dummy parameter of the type {governor} is not read (X.692 C.1)\")\n",
-   "new": "            pass\n"
+   "old": "        if not isinstance(governor, tuple):\n            raise EcnError(\n",
+   "new": "        if not isinstance(governor, tuple):\n            return\n            raise EcnError(\n"
   },
   {
    "label": "XE-149 an application to a structure that no type generates (12.2.2)",

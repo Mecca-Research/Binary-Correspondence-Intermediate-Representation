@@ -70,7 +70,7 @@ include = ["bcir*"]
 # what the X.680 front-end compiles into the projection's type model, and the RFC 5280
 # excerpt is what the third-party conformance test reads. An sdist/wheel without them
 # installs a package whose own tests cannot run. `*.ecn` is the same for X.692's encoding
-# definition modules: `BCIR-FrameHeader.ecn` is the specification the ECN gate encodes.
+# definition modules: `BCIR-FrameHeader.ecn` is the specification that X.692's codec reads.
 [tool.setuptools.package-data]
 "bcir.hosted.training" = ["unicode_tables.json", "unicode_breaks.json", "LICENSE-UNICODE.txt"]
 "bcir.asn1" = ["*.asn1", "*.ecn", "unicode-latin.der"]

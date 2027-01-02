@@ -210,27 +210,31 @@ std::vector<bcir_asn1_module> abi(const Set &set) {
   return mods;
 }
 
+// The census of a set: `bcir_asn1_census`, or with `reads` `bcir_asn1_census_read`, which names a form of an earlier
+// edition for each module.
 bcir_af_status facade(const Set &set, unsigned flags, const bcir_host_allocator *al, char *out, std::size_t cap,
-                      std::size_t *len) {
+                      std::size_t *len, const unsigned *reads = nullptr) {
   std::vector<bcir_asn1_module> mods = abi(set);  // built before the watch: the harness's own allocation
   static Watched watched;
   std::pmr::memory_resource *was = std::pmr::set_default_resource(&watched);
   g_global_news = 0;
   g_watching = true;
-  bcir_af_status s = bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, flags, al, out, cap, len);
+  bcir_af_status s =
+      reads ? bcir_asn1_census_read(mods.data(), reads, mods.size(), nullptr, 0, flags, al, out, cap, len)
+            : bcir_asn1_census(mods.data(), mods.size(), nullptr, 0, flags, al, out, cap, len);
   g_watching = false;
   std::pmr::set_default_resource(was);
   if (g_global_news) violated("the census allocated from the global heap");
   return s;
 }
 
-Answer run(const Set &set, unsigned flags, const bcir_host_allocator *al = nullptr) {
+Answer run(const Set &set, unsigned flags, const bcir_host_allocator *al = nullptr, const unsigned *reads = nullptr) {
   std::size_t total = 256;
   for (const std::string &t : set.texts) total += t.size() * 2;
   std::vector<char> buf(total, '\x5a');
   for (;;) {
     std::size_t len = 0;
-    bcir_af_status s = facade(set, flags, al, buf.data(), buf.size(), &len);
+    bcir_af_status s = facade(set, flags, al, buf.data(), buf.size(), &len, reads);
     if (s == BCIR_AF_ERR_CAPACITY) {
       HOLD(len > buf.size());  // CAPACITY only where the answer does not fit
       buf.assign(len + 1, '\x5a');
@@ -388,6 +392,21 @@ int one_input(const std::uint8_t *data, std::size_t size) {
   HOLD((a.status == BCIR_AF_ERR_TEXT) == !all_utf8);
   Answer again = run(set, BCIR_AL_INVENTORY);
   HOLD(again.status == a.status && again.out == a.out);
+  // `bcir_asn1_census_read`: with no form named for any module it is `bcir_asn1_census`; a form of an earlier edition
+  // is read to an end as well; and a read that is none of them is an argument refused.
+  std::vector<unsigned> reads(set.texts.size(), 0u);
+  Answer plain = run(set, BCIR_AL_INVENTORY, nullptr, reads.data());
+  HOLD(plain.status == a.status && plain.out == a.out);
+  reads.assign(set.texts.size(), BCIR_AL_READ_USER_DEFINED_BESIDE);
+  Answer earlier = run(set, BCIR_AL_INVENTORY, nullptr, reads.data());
+  HOLD(earlier.status == a.status || earlier.status == BCIR_AF_OK || earlier.status == BCIR_AF_ERR_DEPTH);
+  HOLD((earlier.status == BCIR_AF_ERR_TEXT) == !all_utf8);
+  if (!reads.empty()) {
+    char none[8];
+    std::size_t len = 0;
+    reads[size % reads.size()] = BCIR_AL_READ_USER_DEFINED_BESIDE << 1;
+    HOLD(facade(set, BCIR_AL_INVENTORY, nullptr, none, sizeof none, &len, reads.data()) == BCIR_AF_ERR_ARG);
+  }
   if (a.status == BCIR_AF_ERR_TEXT) {
     tally.text++;
   } else if (a.status == BCIR_AF_ERR_DEPTH) {
@@ -400,6 +419,13 @@ int one_input(const std::uint8_t *data, std::size_t size) {
     HOLD(bare.status == BCIR_AF_OK);
     std::vector<Row> bare_rows = rows_of(bare.out, false);
     HOLD(rows.size() == set.texts.size() && bare_rows.size() == rows.size());
+    if (earlier.status == BCIR_AF_OK) {  // what X.680 (02/2021) reads, the earlier form reads as the same
+      std::vector<Row> others = rows_of(earlier.out, true);
+      HOLD(others.size() == rows.size());
+      for (std::size_t j = 0; j < rows.size(); ++j)
+        if (starts(rows[j].json, "{\"status\": \"compiled\""))
+          HOLD(others[j].json == rows[j].json && others[j].inventory == rows[j].inventory);
+    }
     Answer without = run(set, BCIR_AL_INVENTORY | BCIR_AL_ABSENT);
     HOLD(without.status == BCIR_AF_OK || without.status == BCIR_AF_ERR_DEPTH);
     if (without.status == BCIR_AF_OK) {

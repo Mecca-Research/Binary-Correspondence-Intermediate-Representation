@@ -718,6 +718,8 @@ class Unmodelled(Unevaluated):
     #: Whether it is an inner type constraint with a contents, table or user-defined constraint in it, at
     #: any depth (§51.8.3).
     general: bool = field(default=False, compare=False, repr=False)
+    #: Whether one of those is a contents or a table constraint, which a model reads.
+    read: bool = field(default=False, compare=False, repr=False)
 
     def __str__(self) -> str:
         return f"({self.text})"
