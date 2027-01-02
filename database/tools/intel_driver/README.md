@@ -97,3 +97,9 @@ belong in Modular AI.
 See the [Intel driver profile](phase2/README.md) for the Haswell and
 HAM research register, optional projection unit, guarded timing choices,
 native StreamPack preparation and scoped evidence engine.
+
+## Phase 3
+
+See [training and layout calibration](phase3/README.md) for tied-input
+gradient cancellation, blocked backward projection, StreamPack lifetimes,
+per-batch evidence reuse and measured compiler decisions.
