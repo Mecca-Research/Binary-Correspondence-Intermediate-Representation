@@ -61,7 +61,9 @@ typedef enum bcir_asm_kernel_id {
     BCIR_ASM_KERN_GQA_HM_FP32_DECODE    = 18,
     BCIR_ASM_KERN_Q8_GEMV_4ROW          = 19,
     BCIR_ASM_KERN_GEMM_PREPACK_EPILOGUE = 20,
-    BCIR_ASM_KERN_COUNT                 = 21
+    BCIR_ASM_KERN_GQA_HM_Q8_DECODE      = 21,
+    BCIR_ASM_KERN_LMH_CE_STRIP          = 22,
+    BCIR_ASM_KERN_COUNT                 = 23
 } bcir_asm_kernel_id;
 
 typedef struct bcir_asm_kernel_desc {
@@ -336,6 +338,9 @@ BCIR_DT_API int bcir_asm_avx2_q15_topk(
  * Transparent Huge Pages (MADV_HUGEPAGE) to engage Haswell's 32-entry 2 MiB
  * L1 DTLB (64 MiB zero-page-walk reach). Zero heap; returns 0 on success, -1 else. */
 BCIR_DT_API int bcir_asm_thp_advise(void *ptr, size_t bytes);
+/* Advise Linux kernel NOT to compact a cold streaming arena into 2 MiB THP
+ * (MADV_NOHUGEPAGE), confining hugepages strictly to <= 64 MiB hot rings. */
+BCIR_DT_API int bcir_asm_thp_nohuge(void *ptr, size_t bytes);
 
 /* Symmetric block-32 Q8_0 weight packing & AVX2 vpmaddubsw+vpmaddwd GEMV (KERN_19).
  * Weights quantized into int8 [-127, 127] (zero vpmaddubsw saturation) with one FP32
@@ -398,6 +403,63 @@ BCIR_DT_API void bcir_asm_avx2_mm_kblock_dw_gnorm_pool(
     bcir_tensor_pool *pool, int ta, int tb, size_t m, size_t n, size_t k,
     float alpha, const float *a, const float *b, float beta, float *c,
     double *sq_norm_out);
+
+/* ============================================================================
+ * Haswell-EP v4: Tropical (max,+) Exact Pruning, Scaled/In-Place CE,
+ * Q8_0 KV-Cache Decode (KERN_21), and NDT-MEM Strip LMH+CE (KERN_22)
+ * ============================================================================ */
+
+/* Scaled / in-place fused Softmax Cross-Entropy (KERN_13 v4).
+ * Identical to bcir_asm_avx2_ce_loss_pool() except d_logits_out MAY alias
+ * logits (in-place overwrite for L3-pinned strip execution) and gradients are
+ * normalized by global_n_valid (when > 0; else local valid count). Returns the
+ * unnormalized sum of valid row losses so callers can sum strips bit-identically. */
+BCIR_DT_API double bcir_asm_avx2_ce_loss_sum_scaled_pool(
+    bcir_tensor_pool *pool, size_t n_rows, size_t vocab,
+    const float *logits, const uint32_t *targets, size_t global_n_valid,
+    float *d_logits_out, double *row_losses_scratch);
+
+/* Read (and optionally reset) exact Tropical (max,+) 6x16 block-pruning
+ * telemetry counters recorded by KERN_16 v4 Flash GQA forward & backward. */
+BCIR_DT_API void bcir_asm_avx2_flash_gqa_prune_stats(
+    uint64_t *fwd_total_out, uint64_t *fwd_pruned_out,
+    uint64_t *bwd_total_out, uint64_t *bwd_pruned_out,
+    int reset);
+
+/* Head-major block-32 symmetric Q8_0 KV-cache pack & GQA decode (KERN_21).
+ * Half the footprint of F16C KV with zero vcvtph2ps Port-5 stalls: Q*K runs via
+ * AVX2 vpmaddubsw+vpmaddwd and P*V widens int8 via Port-1 vpmovsxbd+vcvtdq2ps.
+ * k_q8/v_q8 layout: [n_kv_heads, max_ctx_stride, nb * 32],
+ * k_sc/v_sc layout: [n_kv_heads, max_ctx_stride, nb], nb = ceil(d_h / 32). */
+BCIR_DT_API void bcir_asm_avx2_q8_kv_pack_row(
+    size_t d_h, const float *row_fp32, int8_t *row_q8, float *row_scales);
+BCIR_DT_API void bcir_asm_avx2_gqa_headmajor_q8_decode_pool(
+    bcir_tensor_pool *pool, size_t n_heads, size_t n_kv_heads, size_t d_h,
+    size_t ctx_len, size_t max_ctx_stride, float scale,
+    const float *q_fp32,
+    const int8_t *k_q8, const float *k_scales,
+    const int8_t *v_q8, const float *v_scales,
+    float *out_fp32);
+
+/* NDT-MEM M_strip=96 L3-pinned chunked LM_Head + KERN_13 (in-place) + dH + dW
+ * (KERN_22). Eliminates full [M, V] logit & d_logit buffers (-64..256 MiB RSS).
+ * Caller supplies strip_buf of at least strip_rows * vocab floats (recommended
+ * strip_rows = 96 -> 1.5 MiB for V=4096, 3.0 MiB for V=8192) and row_losses_scratch
+ * of at least strip_rows doubles (optional). If dw_lmh_out != NULL, writes exact
+ * dW_lmh [vocab, d] and optional deterministic FP64 ||dW_lmh||_2^2.
+ * Returns mean cross-entropy loss over valid targets (target < vocab). */
+BCIR_DT_API double bcir_asm_avx2_lmh_ce_strip_pool(
+    bcir_tensor_pool *pool, size_t rows, size_t d, size_t vocab,
+    size_t strip_rows,
+    const float *h_in,
+    const float *w_lmh_packed_t, /* pack_b(tb=1, V, D) for H @ W^T */
+    const float *w_lmh_packed_n, /* pack_b(tb=0, D, V) for dL @ W (optional if dh_out==NULL) */
+    const uint32_t *targets,
+    float *strip_buf,            /* [strip_rows * vocab] L3-resident scratch */
+    double *row_losses_scratch,  /* [strip_rows] optional */
+    float *dh_out,               /* [rows, d] optional */
+    float *dw_lmh_out,           /* [vocab, d] optional */
+    double *dw_sq_norm_out);
 
 #ifdef __cplusplus
 }
