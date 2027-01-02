@@ -56,7 +56,7 @@ from bcir.asn1 import tool
 from bcir.asn1.admit import canonical, same_value
 from bcir.asn1.codec import Strictness, from_tlv, to_tlv
 from bcir.asn1.der import der_violations, require_der
-from bcir.asn1.ecn_transform import IntToChars
+from bcir.asn1.ecn_transforms import Kind, Source, chain
 from bcir.asn1.jer_bounded import JerBoundedError, JerLimits, scan
 from bcir.asn1.oer import OerRules, decode_oer, encode_oer
 from bcir.asn1.per import PerVariant, decode_per, encode_per
@@ -65,6 +65,7 @@ from bcir.asn1.tags import Tag, TagClass, Universal
 from bcir.asn1.tlv import Tlv, decode_one, encode_tlv
 from bcir.asn1.values import Asn1Error, decode_string
 from bcir.frontends.asn1 import compile_module
+from bcir.tests.test_asn1_x692 import _transforms
 
 _INT = Primitive(Universal.INTEGER, "INTEGER")
 
@@ -384,20 +385,15 @@ def test_int_to_chars_inverts_over_the_clauses_repertoire_only() -> None:
     """`int()` accepts PEP 515 underscores and every Unicode decimal digit.
 
     Neither is in §24.7.4's repertoire, so `4_2` and `۴۲` (ARABIC-INDIC DIGIT FOUR, TWO)
-    were character strings the type does not contain, decoded as 42. The encoder would
-    then re-emit ASCII `42`, so the round trip was not byte-preserving either.
+    are character strings that the transform never writes, and a decoder that took them
+    as 42 would write ASCII `42` again: two spellings of one number. X.692's codec takes
+    back what the transform writes and nothing else (24.2.8), so a sign that is not
+    needed and a zero before the number are refused with them.
     """
-    transform = IntToChars()
-    for text, want in (
-        ("42", 42),
-        ("  42  ", 42),
-        ("+42", 42),
-        ("-0042", -42),
-        ("007", 7),
-        ("0", 0),
-        ("-0", 0),
-    ):
-        assert transform.inverse_one(text) == want, text
+    transform = chain(_transforms("{ INT-TO-CHARS }"), Source(Kind("integer")), True)
+    for value in (0, 7, 42, -42, 1000, -1):
+        assert transform.back(transform.apply(value)) == value, value
+    assert transform.apply(-42) == "-42" and transform.back("-42") == -42
 
     for text, why in (
         ("4_2", "a PEP 515 underscore"),
@@ -405,14 +401,22 @@ def test_int_to_chars_inverts_over_the_clauses_repertoire_only() -> None:
         ("۴۲", "ARABIC-INDIC digits"),
         ("４２", "FULLWIDTH digits"),
         ("4٠2", "an ARABIC-INDIC zero mid-string"),
+        ("  42  ", "spaces about the number"),
+        ("-", "a sign alone"),
     ):
-        assert "24.7.4" in _refused(
-            lambda t=text: transform.inverse_one(t), f"{text!r} ({why}) as an INT-TO-CHARS field"
+        assert "is no number that INT-TO-CHARS writes" in _refused(
+            lambda t=text: transform.back(t), f"{text!r} ({why}) as an INT-TO-CHARS field"
         )
-
-    # Round-tripping the encoder's own output is unaffected.
-    for value in (0, 7, 42, -42, 1000, -1):
-        assert transform.inverse_one(transform.apply_one(value)) == value, value
+    for text, why in (
+        ("+42", "a sign that the transform does not write"),
+        ("-0042", "zeros before the number"),
+        ("007", "zeros before the number"),
+        ("-0", "a zero with a sign"),
+        ("", "no character"),
+    ):
+        assert "is no result of the transform" in _refused(
+            lambda t=text: transform.back(t), f"{text!r} ({why}) as an INT-TO-CHARS field"
+        )
 
 
 # --- X.690 11.5, 11.6; X.691 19.5, 22.1; X.696 31.8, 31.9: each part is encoded once ---------

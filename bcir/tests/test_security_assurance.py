@@ -4351,15 +4351,16 @@ def test_packaged_asn1_modules_are_read_from_the_package() -> None:
     wheel that ships the file — so the packaged runner had excluded the
     whole module for it."""
     from bcir.asn1 import ARTIFACT_BUNDLE_MODULE, STREAMPACK_MODULE, module_source
-    from bcir.asn1.ecn_plan import FRAME_HEADER
-    from bcir.asn1.ecn_syntax import FRAME_HEADER_MODULE, frame_header_source
+    from bcir.asn1.ecn_plan import FRAME_HEADER, frame_header_codec
     from bcir.tests.run_all import _REPO_ONLY_MODULES
 
-    for name in (STREAMPACK_MODULE, ARTIFACT_BUNDLE_MODULE, FRAME_HEADER_MODULE, FRAME_HEADER[0]):
+    for name in (STREAMPACK_MODULE, ARTIFACT_BUNDLE_MODULE, FRAME_HEADER[0]):
         text = module_source(name)
         assert text.strip(), name
-    # The ECN reader is the same predicate, not a second copy of it.
-    assert frame_header_source() == module_source(FRAME_HEADER_MODULE)
+    # The frame header's codec is made of that text: the ECN reader has no second way to a module.
+    assert frame_header_codec().encode(
+        {"payloadOctets": 40, "version": 5, "urgent": True}
+    ) == bytes.fromhex("aa00")
     # No module reads a packaged resource through the working directory.
     # Checked over the SYNTAX, not the text: a docstring explaining the
     # defect is not the defect, and a textual scan flags its own prose.

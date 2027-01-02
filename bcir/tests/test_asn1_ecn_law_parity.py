@@ -13,8 +13,8 @@ witness is a claim rather than a check, and a law that the oracle does not hold 
 of one rail alone. Where the notation cannot write what the IR can (an attribute is a list
 where the notation has a set), the pair says so and shows the nearest text being read.
 
-Five places where the rail before the codec (`ecn_user`, `ecn_syntax`) and this law read
-X.692 otherwise were settled against the text when R25 moved here; each has a test below:
+Five places where the rail before the codec, which is retired, and this law read X.692
+otherwise were settled against the text when R25 moved here; each has a test below:
 the range of `test-range` (E.12), what `REPLACE STRUCTURE` alone excludes (23.1.2.2 and its
 kin), a set as the scope of 9.5.2 and 18.1.7, the governor of a value dummy (C.1 a, 17.2.4),
 and a reversal over repetitions (22.12.2.2, 22.12.2.3).
@@ -163,9 +163,9 @@ def test_a_range_is_the_upper_bound_less_the_lower_one():
 
     "The range (upper bound minus lower bound)". 21.11 names the test and gives no other
     arithmetic, so the values of `(0..256)` have a range of 256 and not of 257. The rail
-    before the codec counted the values; `test_asn1_ecn_user` holds the two rails together on
-    the boundary. The law has nothing to compute here: its condition carries the comparison
-    and the number, and no bounds.
+    before the codec counted the values, and was set right before it was retired. The law
+    has nothing to compute here: its condition carries the comparison and the number, and
+    no bounds.
     """
     assert defined._holds("test-range", "less-than-or-equal-to", 256, 0, 256)
     assert not defined._holds("test-range", "less-than-or-equal-to", 255, 0, 256)

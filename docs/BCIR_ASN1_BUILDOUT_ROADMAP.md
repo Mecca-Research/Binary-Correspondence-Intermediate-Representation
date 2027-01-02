@@ -62,7 +62,7 @@ rule.
 | X.683 | 8824-4:2021 | Parameterization | **built**, and held to the text clause by clause (`bcir/tests/asn1_x683_rules.py`) — parameterized types, values, value sets, classes, objects and object sets, the rules of cl. 8 on the templates themselves, every kind of dummy (type, value, value set, class, object, object set) substituted lexically, actuals of every form, and §9.8's templates of another module with the actual's names and tagging environment. What is read beyond the standard, and the bound of 64 nested instances, are in LangRef §17.3 |
 | X.690 | 8825-1:2021 | BER / CER / DER | **built** (DER out, BER in), clauses 8 to 11 held to octets worked by hand. CER is no rule of BCIR's own (§9.2) and is written and read for one consumer, X.692's set of that name ([`cer.py`](../bcir/asn1/cer.py)) |
 | X.691 | 8825-2:2021 | PER | **built** (CANONICAL-PER out, BASIC-PER in; both variants; held to the octets that other implementations write) |
-| X.692 | 8825-3:2021 | ECN | **built**, and held to the text clause by clause (`bcir/tests/asn1_x692_rules.py` for the notation, `asn1_x692_bits.py`, `asn1_x692_maps.py` and `asn1_x692_sets.py` for the bits): a codec for the encodings that a specification defines, out and in — the notation of clauses 7 to 20 with Annexes A to C, the properties of 21 to 23, the value mappings of 19, the transforms of 24, `#OUTER`, and the seven built-in sets. What it refuses by name is in LangRef §17.4. The rail before it ([`ecn_user.py`](../bcir/asn1/ecn_user.py), [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py)), which this roadmap's section G tells the story of, writes only; the packet codecs, the generated C and the law rail's **R25** stand on it until they have moved |
+| X.692 | 8825-3:2021 | ECN | **built**, and held to the text clause by clause (`bcir/tests/asn1_x692_rules.py` for the notation, `asn1_x692_bits.py`, `asn1_x692_maps.py` and `asn1_x692_sets.py` for the bits): a codec for the encodings that a specification defines, out and in — the notation of clauses 7 to 20 with Annexes A to C, the properties of 21 to 23, the value mappings of 19, the transforms of 24, `#OUTER`, and the seven built-in sets. What it refuses by name is in LangRef §17.4. The packet codecs, the generated C and the law rail's **R25** stand on it. The rail before it, which this roadmap's section G tells the story of, wrote only and was retired on 2027-01-02 |
 | X.693 | 8825-4:2021 | XER | **built** — BASIC-XER and CXER, each out and in: clauses 8 and 9, with the parts of X.680, X.681 and X.691 that they lean on, held to the standard clause by clause by [`asn1_x693_rows.py`](../bcir/tests/asn1_x693_rows.py); EXTENDED-XER by design excluded (§9.2) |
 | X.694 | 8825-5:2021 | Mapping W3C XML Schema into ASN.1 | out of scope (see §7) |
 | X.695 | 8825-6:2021 | Registration of PER encoding instructions | nothing to build: it has the way by which they are approved and published, and none of them. X.691 §9.3.1 asks for an error where one is not known, so the notation is refused by name |
@@ -437,7 +437,16 @@ SEQUENCE (X.680 §25.3, decided after substitution).
 **Not built.** `ObjectFromObject` (§15), and the self-referential link fields of §13.2 b),
 whose column set is deliberately infinite.
 
-### G. X.692 ECN · **BUILT-IN MODEL LANDED; USER-DEFINED HALF REOPENED ON EVIDENCE**
+### G. X.692 ECN · **BUILT AS X.692'S CODEC; THE FIRST RAIL, WHOSE RECORD THIS IS, RETIRED**
+
+> **Read this first (2027-01-02).** ECN in BCIR is X.692's codec: the notation, a specification's plan, and a codec that
+> encodes and decodes, in Python and as tables for C (LangRef §17.4; the interface roadmap's §3). What follows is the
+> record of the rail that came first. It wrote only, and the owner retired it on 2027-01-02: the modules, the
+> generated C and the tests that this section names (`ecn.py`, `ecn_user.py`, `ecn_syntax.py`, `ecn_props.py`,
+> `ecn_transform.py`, `ecn_mapping.py`, `ecn_link.py`, `ecn_param.py`, `ecn_encode.py`, `cgen_ecn.py`,
+> `BCIR-FrameHeader-before.ecn`) are out of the tree. The section stays for what it found in X.692's text: the
+> readings, the traps and the divergences are the Recommendation's and hold for any implementation. Law R25 and its
+> catalogue of rules below are in force, on the codec.
 
 The Encoding Control Notation: a language for **defining encodings**, in which encoding
 classes are declared, encoding objects realize them, and encoding object sets are
@@ -453,11 +462,11 @@ BER and PER object sets, and the one-object-per-class checks. It now also contai
 user-defined half: bit-level encoding spaces with stated widths, justification within a
 space, `#PAD` fields that carry no abstract value, transmission order chosen by the object
 rather than the type, `INT-TO-INT` and `INT-TO-BITS` transforms with an inverse each, and
-`#OUTER`. It now also **parses the ECN surface syntax**: [`ecn_syntax.py`](../bcir/asn1/ecn_syntax.py)
+`#OUTER`. It now also **parses the ECN surface syntax**: `ecn_syntax.py`
 reads clause 20's defined syntax — the bracket-optional keyword grammar that clause 23's
 `WITH SYNTAX` statements spell out — from an `ENCODING-DEFINITIONS` module, resolving clause
 11's class assignments and §16.5's `ConcatenationStructure`, and
-[`BCIR-FrameHeader-before.ecn`](../bcir/asn1/BCIR-FrameHeader-before.ecn) is this section's own workload
+`BCIR-FrameHeader-before.ecn` is this section's own workload
 as that reader takes it (the module in X.692's own notation, which X.692's codec reads, is
 [`BCIR-FrameHeader.ecn`](../bcir/asn1/BCIR-FrameHeader.ecn)). It produces `aa00` byte-for-byte against the Python-assembled
 objects, which makes it a second opinion rather than a second spelling. No ECN representation
@@ -556,8 +565,8 @@ Three clause readings are worth recording because the obvious implementation get
   two identical source bitstrings make the transform not a function.
 
 The module layering moved to make room. Clause 21's property types are now
-[`ecn_props.py`](../bcir/asn1/ecn_props.py) and clause 24 is
-[`ecn_transform.py`](../bcir/asn1/ecn_transform.py), with `ecn_user` re-exporting both — a
+`ecn_props.py` and clause 24 is
+`ecn_transform.py`, with `ecn_user` re-exporting both — a
 file-layout decision, not a change to the public surface.
 
 **Repetition, and the categories that turn out to need it.** The plan for this slice was
@@ -684,7 +693,7 @@ lets an ASN.1 `INTEGER` be encoded as a concatenation of fields, or a four-way C
 compact integer — neither of which is a transform on bits. §19.1.7's production lists **six**,
 not the five its own table of contents suggests: `MappingIntToBits` is §19.7.
 
-Three sentences in the clause are traps, and [`ecn_mapping.py`](../bcir/asn1/ecn_mapping.py)
+Three sentences in the clause are traps, and `ecn_mapping.py`
 exists largely for them:
 
 - **§19.5.5 orders `TRUE` before `FALSE`.** Every programming language orders booleans the
@@ -712,7 +721,7 @@ own NOTE separates it from the EDM — "There are two top-level productions in E
 this roadmap cited clause 14 for it until the text was read. §12.1.9 gives the ELM one job:
 "the sole function of an ELM is to apply encodings."
 
-[`ecn_link.py`](../bcir/asn1/ecn_link.py) builds §12.2.1's `ENCODE <class>,+ WITH <primary>
+`ecn_link.py` builds §12.2.1's `ENCODE <class>,+ WITH <primary>
 [COMPLETED BY <secondary>]`, §13.2.3's combined set, §13.2.10's application-point resolution,
 and the *link* itself. That link is what the two deviations were standing in for:
 
@@ -738,7 +747,7 @@ de-referencing is what makes clause 11's `#Version ::= #INT` do any work — one
 for `#INT` covers every class assigned from it.
 
 **Annex C is a rewrite of X.683, not a reference to it** — and the rewrite is two characters
-wide on each side. [`ecn_param.py`](../bcir/asn1/ecn_param.py) is that model: C.1's
+wide on each side. `ecn_param.py` is that model: C.1's
 `ParameterList ::= "{<" Parameter "," + ">}"` against X.683 §8.3's `"{" ... "}"`, the five
 things a dummy may stand for and the governor each one requires, C.4's ten actual-parameter
 alternatives against its eight correspondence rules, and §22.1.2's rules about the definitions
@@ -807,7 +816,7 @@ to read. §22.1.2.6 *classifies* the auxiliary fields; it never says how they ar
 is why citing it was the wrong answer to "what is missing".
 
 So the order for the remainder was fixed by that example rather than chosen, and the first
-step is **built**: [`ecn_encode.py`](../bcir/asn1/ecn_encode.py) is §17.5.1's `EncodeStructure`,
+step is **built**: `ecn_encode.py` is §17.5.1's `EncodeStructure`,
 and `ecn_syntax.py` reads it as a `#CONCATENATION` object body.
 
 **Three clauses demand the trailing `WITH <object set>`, for three different reasons**, and an
@@ -1189,7 +1198,7 @@ are not part of the encoding class parameter are auxiliary fields".
 
 So the dummy field is found by **computation** — the one whose class is the structure's single
 parameter — and every other field is auxiliary. Same shape as
-[`ecn_link.auxiliary_fields`](../bcir/asn1/ecn_link.py), which derives §22.1.2.6's other half
+`ecn_link.auxiliary_fields`, which derives §22.1.2.6's other half
 from the link rather than from a declaration.
 
 §22.1.2.1 is what makes the syntax easy to read and easy to get wrong: "exactly one of the

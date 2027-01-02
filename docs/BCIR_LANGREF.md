@@ -2134,7 +2134,7 @@ Nor does anything say whether braces after such a name in an object are actual p
 object that cannot be read otherwise needs what is missing. A name that a module at hand does not have is
 another matter: it is refused as one that this module does not offer, whether a type needs it or not.
 
-### 17.4 X.692 ECN — all three parts
+### 17.4 X.692 ECN
 
 ECN is where an encoding stops being a fixed rule and becomes a **specification with its own
 digest**. Two rails have it.
@@ -2191,18 +2191,13 @@ digest**. Two rails have it.
 Where the text leaves something open or says two things, the module that has the choice says which reading it has, in
 the words before its code.
 
-**The rail before it** has the class/object/object-set model with EDM/ELM and the seven sets by name (`ecn.py`); the
-user-defined half — bit-level encoding spaces, justification, `#PAD`, stated transmission order, clause 24's
-transforms and `#OUTER` (`ecn_user.py`); and clause 20's defined syntax read from an `ENCODING-DEFINITIONS` module
-(`ecn_syntax.py`). It writes and does not read. The older generated C (`cgen_ecn.py`, an encoder alone) stands on it.
-R25 and the frame header stood on it until 2027-01-01 and stand on the codec now (`BCIR-FrameHeader.ecn`,
-`ecn_plan.frame_header_codec`): its reader takes a text of the frame header that is not X.692's in four places, which
-`BCIR-FrameHeader-before.ecn` lists, and its `test-range` compared one more than the range until then. The packet codecs (`bcir/net/`) have moved: each of their nine modules is X.692's own notation but
-for `#BCIR-CHECKSUM`, which a reader has to allow.
-
-`_UNSUPPORTED_KEYWORDS` holds **no unbuilt group**. Every row remaining is a group that *is*
-built and is refused where a clause forbids the way it was written — which is the useful
-kind of refusal, since it cites the subclause that says so.
+**The rail before it is retired** (2027-01-02, by the owner's decision). It had the class, object and object-set
+model, the encodings that a user defines, and a reader of clause 20's defined syntax; it wrote and did not read, and
+its generated C was an encoder alone. R25 and the frame header stood on it until 2027-01-01 and stand on the codec
+(`BCIR-FrameHeader.ecn`, `ecn_plan.frame_header_codec`). Its reader took a text of the frame header that is not
+X.692's in four places, each of which the codec refuses (`test_asn1_ecn_frame`), and for every value of the header it
+gave the octets that the codec gives. The packet codecs (`bcir/net/`) run on the codec: each of their nine modules is
+X.692's own notation but for `#BCIR-CHECKSUM`, which a reader has to allow.
 
 ECN answers a question the other rules cannot: a scaled-length frame header that none of
 DER, canonical PER, COER or CJER reproduces. Canonical PER lands on the same octet *count*
@@ -2317,9 +2312,9 @@ and reject work outside it. The current profiles are:
   The shared Python schema/oracle additionally implements the documented subsets of
   X.681 information objects, X.682 constraints/table resolution, X.683
   parameterization, canonical aligned/unaligned PER, COER/OER, CXER/XER, Python-oracle
-  JER with all six X.697 instruction families, and <!-- claim: ecn-three-parts-built -->**all three parts of ECN** — the
-  built-in model, the user-defined half, and clause 20's defined syntax read from module
-  text (§17.4). Each profile
+  JER with all six X.697 instruction families, and <!-- claim: ecn-codec-parts-built -->**X.692's ECN as a codec** — the
+  notation read from module text, the built-in sets, clause 20's defined syntax, and a plan
+  that encodes and decodes, in Python and as tables for C (§17.4). Each profile
   has its own explicit exclusions and C coverage in
   [`BCIR_ASN1_BUILDOUT_ROADMAP.md`](BCIR_ASN1_BUILDOUT_ROADMAP.md); the MLIR
   `asn1_rules` attribute names every one of them, and R24's emission check is stated

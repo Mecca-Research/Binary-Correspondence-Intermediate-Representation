@@ -3,9 +3,7 @@
 // R25 (X.692 ECN encoding-definition legality) over the bcir.ecn.* ops. Oracle twin: X.692's
 // codec, bcir/asn1/ecn_defined.py over ecn_notation.py and ecn_spec.py, which reads a
 // definition from the notation and refuses what these rules refuse
-// (bcir/tests/test_asn1_ecn_law_parity.py holds the two together, rule by rule). The rail
-// before it, bcir/asn1/ecn_user.py and ecn_syntax.py, holds the same rules where it has
-// the construction.
+// (bcir/tests/test_asn1_ecn_law_parity.py holds the two together, rule by rule).
 //
 // What is checked HERE and not on the oracle rail: these are the faults decidable from the
 // SPECIFICATION alone, before any value exists. That distinction is sharper for ECN than for

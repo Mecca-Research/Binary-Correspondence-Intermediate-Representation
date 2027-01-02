@@ -5,10 +5,10 @@ outside the conformance claim, and refused unless enabled.
 is a claim every module this rail accepts has to keep true. A construct the Recommendation does
 not define, folded into the same grammar, would make that claim untestable -- a module that
 parses might be X.692 or might not. So an extension's classes are spelled `#BCIR-...`, a module
-reaches them only when the caller enables them by name (`ecn_syntax.parse_module(...,
-extensions={"checksum"})`), a module that uses one says so in its canonical form (and therefore
-in its digest), and without the switch the checker refuses it by name, citing this paragraph's
-reason (`docs/BCIR_ASN1_COMPILER_COMPARISON.md` §5.5, item 7).
+reaches them only when the caller enables them by name (`ecn_notation.parse_modules(...,
+extensions={"checksum"})`), a module that uses one says so where it is read (`Edm.extensions`)
+and in a line of its text where it is written again, and without the switch the reader refuses
+it by name, citing this paragraph's reason (`docs/BCIR_ASN1_COMPILER_COMPARISON.md` §5.5, item 7).
 
 **The checksum** (`#BCIR-CHECKSUM`): asn1scc's ACN `post-encoding-function` with
 `save-position`, the construct real protocols need and X.692 lacks -- a field whose value covers
@@ -23,10 +23,10 @@ encoding with those bits zero. Three algorithms, the three such fields most prot
 - `octets-sum-to-zero`, the octet that makes all octets of what it covers sum to zero modulo 256
   (the tables of ACPI and SMBIOS; `docs/kernel/BCIR_ACPI_AML_ROADMAP.md` 2.2).
 
-The rail that writes only (`ecn_user`) encodes and does not decode, so the decoder's half there
--- ACN's `post-decoding-validator` -- is `checksum_holds`: the field's octets against the checksum
-of the encoding with them zeroed. X.692's codec (`ecn_codec.py`, and `runtime/c/bcir_ecn_codec.c`
-from its tables) reads the field itself and refuses a sum that does not hold.
+X.692's codec (`ecn_codec.py`, and `runtime/c/bcir_ecn_codec.c` from its tables) sets the field
+when it writes, and when it reads it refuses a sum that does not hold. `checksum_holds` is ACN's
+`post-decoding-validator` for a caller that has octets and no codec: the field's octets against
+the checksum of what the field covers.
 """
 
 from __future__ import annotations
@@ -35,15 +35,12 @@ import zlib
 from dataclasses import dataclass
 from enum import Enum
 
-from .tags import Asn1Error
-
 #: The extensions this rail builds, by the name a caller enables them with.
 CHECKSUM = "checksum"
 EXTENSIONS = frozenset({CHECKSUM})
-#: The namespace: every extension class is spelled with this prefix, no X.692 class is.
-PREFIX = "#BCIR-"
-#: Each extension class, the extension that enables it, and the builtin key the grammar uses.
-CLASSES = {"#BCIR-CHECKSUM": (CHECKSUM, "bcir-checksum")}
+#: Each extension class and the extension that enables it. Every one is spelled `#BCIR-...`, as no class
+#: of X.692 is (`ecn_notation.EXTENSION`).
+CLASSES = {"#BCIR-CHECKSUM": CHECKSUM}
 
 
 class ChecksumAlgorithm(Enum):
@@ -125,102 +122,20 @@ class ChecksumSpec:
 
     algorithm: ChecksumAlgorithm
     covers: Coverage = Coverage.WHOLE
-    #: What `ecn_user`'s concatenation reads to treat a field as one a post-encoding procedure
-    #: fills: reserved where it sits, finished once the whole encoding is written.
-    post_encoding: bool = True
 
     @property
     def width(self) -> int:
         return self.algorithm.width
-
-    def reserve(self, name: str, out) -> None:
-        from .ecn_props import IntForm
-
-        if out.bit_length % 8:
-            raise Asn1Error(
-                f"ECN (BCIR extension): the checksum field {name!r} starts at bit "
-                f"{out.bit_length}; a checksum field is octet-aligned, so a validator can find "
-                f"it as octets"
-            )
-        out.mark_start(name)
-        out.reserve(name, self.width, IntForm.POSITIVE_INT)
-
-    def finish(self, name: str, out) -> None:
-        """Set the reserved field to the checksum of what it covers: the complete encoding, its
-        own bits zero (they are: a reserved field is zeros until patched), or the octets before
-        it."""
-        if out.bit_length % 8:
-            raise Asn1Error(
-                f"ECN (BCIR extension): a checksum covers whole octets, and the encoding before "
-                f"#OUTER's padding is {out.bit_length} bits"
-            )
-        octets = out.octets()
-        if self.covers is Coverage.PRECEDING:
-            octets = octets[: out.start_of(name) // 8]
-        out.patch(name, checksum(self.algorithm, octets))
-
-    def describe(self) -> str:
-        return f"bcir-checksum {self.algorithm.value} covers {self.covers.value}"
-
-
-def builtin(class_name: str, enabled) -> str:
-    """The grammar's builtin key for extension class `class_name`, refused unless its extension
-    is among `enabled`."""
-    found = CLASSES.get(class_name)
-    if found is None:
-        raise Asn1Error(
-            f"ECN: {class_name} is in BCIR's extension namespace ({PREFIX}...), and no extension "
-            f"defines it; the extensions are {', '.join(sorted(CLASSES))}"
-        )
-    extension, key = found
-    if extension not in set(enabled):
-        raise Asn1Error(
-            f"ECN: {class_name} is a BCIR extension, not X.692 -- outside the conformance "
-            f"claim, so this checker refuses it unless the caller enables "
-            f"extensions={{{extension!r}}}"
-        )
-    return key
-
-
-def parse_checksum_body(cursor, name: str) -> ChecksumSpec:
-    """`{ ALGORITHM internet-checksum | crc-32 | octets-sum-to-zero [COVERS whole | preceding] }`."""
-    cursor.expect("ALGORITHM")
-    token = cursor.next()
-    try:
-        algorithm = ChecksumAlgorithm(token.text)
-    except ValueError:
-        raise Asn1Error(
-            f"ECN (BCIR extension): {name}'s ALGORITHM is {token.text!r}; the algorithms are "
-            f"{', '.join(a.value for a in ChecksumAlgorithm)}"
-        ) from None
-    covers = Coverage.WHOLE
-    if cursor.accept("COVERS"):
-        token = cursor.next()
-        try:
-            covers = Coverage(token.text)
-        except ValueError:
-            raise Asn1Error(
-                f"ECN (BCIR extension): {name} COVERS {token.text!r}; it covers "
-                f"{' or '.join(c.value for c in Coverage)}"
-            ) from None
-    if not cursor.eof():
-        raise Asn1Error(
-            f"ECN (BCIR extension): {name} has more than an ALGORITHM and what it COVERS"
-        )
-    return ChecksumSpec(algorithm, covers)
 
 
 __all__ = [
     "CHECKSUM",
     "CLASSES",
     "EXTENSIONS",
-    "PREFIX",
     "Beginnings",
     "ChecksumAlgorithm",
     "ChecksumSpec",
     "Coverage",
-    "builtin",
     "checksum",
     "checksum_holds",
-    "parse_checksum_body",
 ]

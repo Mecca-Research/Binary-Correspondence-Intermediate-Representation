@@ -289,6 +289,46 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-02 — IF-5: the ECN rail that came first is retired, and X.692's codec is the one ECN rail**
+  (the owner's decision; `bcir/asn1/`, `runtime/c/`, `bcir/tests/`, `tools/`).
+  - **What this is.** BCIR had two ECN rails. The first wrote only, read its own form of the notation, and had
+    generated C that was an encoder alone. X.692's codec, which reads the Recommendation's notation and encodes
+    and decodes, took R25 and the frame header on 2027-01-01, and nothing but the first rail's own tests stood
+    on that rail after it. The owner retired it.
+  - **What is out of the tree.** Ten modules (`ecn.py`, `ecn_user.py`, `ecn_syntax.py`, `ecn_props.py`,
+    `ecn_param.py`, `ecn_link.py`, `ecn_encode.py`, `ecn_mapping.py`, `ecn_transform.py`, `cgen_ecn.py`); its
+    text of the frame header, `BCIR-FrameHeader-before.ecn`; the runtime `bcir_ecn.c` with its header and its
+    harness `test_ecn.c`, and the C gate's section `ecn`; twelve test modules with the fixtures that
+    `test_cgen_ecn` drew; and the fault table `cgen-ecn.json`. 29 files and 23,958 lines.
+  - **What was carried onto the codec, not dropped.**
+    - *The gate.* Encodings of one's own definition were taken up on a proof that something was missing: no rule
+      of the standards writes the frame header, and CANONICAL-PER takes as many octets and gives other ones.
+      The test that runs that proof was the first rail's. It is in `test_asn1_ecn_frame` now, against the
+      codec's octets.
+    - *The checksum extension.* Its witnesses on the first rail are gone from `test_asn1_if7`.
+      `test_asn1_ecn_checksum` has the two published values (RFC 1071's sum of the printed IPv4 header, `b861`,
+      and CRC-32's check value, `cbf43926`), the refusal of a name that is no extension of BCIR's, and what a
+      module says of the extensions that it uses.
+    - *INT-TO-CHARS.* `test_asn1_canonical_bytes` held the first rail's transform to the digits of 24.7.4. It
+      holds the codec's now, which is stricter: it takes back what the transform writes and nothing else
+      (24.2.8), so a sign that is not needed and a zero before the number are refused as well.
+    - *Two claims of the documents.* They asked the first rail's reader whether its list of refusals was empty
+      and whether its three parts were files. `ecn-codec-parts-built` asks for the codec's parts, and
+      `ecn-first-rail-retired` fails when a file of the retired rail is in the tree again.
+  - **What was cut from a module that stays.** `ecn_bcir.py` had the half of the checksum that the first rail's
+    concatenation called (a field reserved and patched after the encoding was written, the reader of the
+    object's text, the key of its grammar). The codec sets and checks the field itself, and the half is gone.
+  - **The lists.** The runtime manifest (a library, a harness, a section and a freestanding check fewer), the C
+    subset ratchet, the memory classification, the analyzer's units and the gate's script no longer name the
+    runtime. `asn1-ecn-law.json` lost the three rows of the first rail, `if7.json` the seven of the checksum
+    on it, and `asn1-ecn-checksum.json` gained two for what the codec's test now also holds.
+  - **The last evidence of the two rails side by side.** On the tree before this one, which CI passed whole,
+    the first rail gave the codec's octets for each of the 256 values of the frame header, from its own text
+    and from objects put together by hand. The layout worked out by hand holds the same octets from here on.
+  - **What stays of it.** Section G of the ASN.1 build-out roadmap is the record of how that rail was built,
+    and is marked so: the readings of X.692, the traps and the divergences that it found are the
+    Recommendation's, whatever reads it.
+
 - **2027-01-01 — CI: the test of the two decode orders counts many measurements, where it took one**
   (`bcir/tests/test_asn1_native_bench.py`).
   - **What was wrong.** CI's Python suite on LLVM 23 and Python 3.15 failed at

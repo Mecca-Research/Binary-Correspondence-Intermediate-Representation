@@ -27,7 +27,6 @@
   "bcir.tests.test_asn1_ecn_frame:test_a_value_that_a_field_has_no_room_for_is_refused",
   "bcir.tests.test_asn1_ecn_frame:test_a_decoder_passes_over_the_bits_that_carry_nothing",
   "bcir.tests.test_asn1_ecn_frame:test_an_encoding_that_is_short_or_long_is_refused",
-  "bcir.tests.test_asn1_ecn_frame:test_the_rail_before_the_codec_writes_the_same_octets",
   "bcir.tests.test_asn1_ecn_frame:test_the_text_is_x692s_notation_where_the_earlier_text_is_not",
   "bcir.tests.test_asn1_ecn_frame:test_a_set_without_an_object_that_the_header_needs_is_refused",
   "bcir.tests.test_cgen_ecn_frame:test_the_program_writes_aa_00_and_reads_it_back",
@@ -35,8 +34,7 @@
   "bcir.tests.test_cgen_ecn_frame:test_what_the_header_refuses_the_program_refuses",
   "bcir.tests.test_cgen_ecn_frame:test_what_stands_behind_the_header_is_not_read_as_part_of_it",
   "bcir.tests.test_cgen_ecn_frame:test_the_program_passes_over_the_bits_that_carry_nothing",
-  "bcir.tests.test_cgen_ecn_frame:test_the_scratch_memory_that_is_told_is_enough_for_every_value",
-  "bcir.tests.test_asn1_ecn_user:test_a_range_is_the_upper_bound_less_the_lower_one"
+  "bcir.tests.test_cgen_ecn_frame:test_the_scratch_memory_that_is_told_is_enough_for_every_value"
  ],
  "faults": [
   {
@@ -94,20 +92,6 @@
    "path": "bcir/asn1/ecn_defined.py",
    "old": "            found = None if low is None or high is None else high - low\n",
    "new": "            found = None if low is None or high is None else high - low + 1\n"
-  },
-  {
-   "label": "EL-9 the rail before the codec counts the values of an integer's range again (E.12)",
-   "expects": "test_a_range_is_the_upper_bound_less_the_lower_one",
-   "path": "bcir/asn1/ecn_props.py",
-   "old": "            return comparison.holds(self.high - self.low, comparator)\n",
-   "new": "            return comparison.holds(self.high - self.low + 1, comparator)\n"
-  },
-  {
-   "label": "EL-10 the rail before the codec counts the sizes of a range again (E.12)",
-   "expects": "test_a_range_is_the_upper_bound_less_the_lower_one",
-   "path": "bcir/asn1/ecn_props.py",
-   "old": "            return comparison.holds(self.high - self.low, comparator)  # E.12, as for an integer\n",
-   "new": "            return comparison.holds(self.high - self.low + 1, comparator)  # E.12, as for an integer\n"
   },
   {
    "label": "EL-11 a type alone governs a value dummy on the codec (C.1 a, 17.2.4)",
@@ -192,13 +176,6 @@
    "path": "bcir/asn1/BCIR-FrameHeader.ecn",
    "old": "  pduOuter #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING zero }\n",
    "new": "  pduOuter #OUTER ::= { PADDING MULTIPLE OF octet POST-PADDING one }\n"
-  },
-  {
-   "label": "EL-23 the text of the rail before the codec has another length unit than the module",
-   "expects": "test_the_rail_before_the_codec_writes_the_same_octets",
-   "path": "bcir/asn1/BCIR-FrameHeader-before.ecn",
-   "old": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:4 }\n",
-   "new": "  octetsToUnits #TRANSFORM ::= { INT-TO-INT divide:2 }\n"
   },
   {
    "label": "EL-24 the law's fixture has another size for the version than the module",

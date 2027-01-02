@@ -71,9 +71,8 @@ system. Read `.claude/context/BCIR_DIGEST.md` first.
   `ecn_notation.py`, `ecn_defined.py`, `ecn_generated.py`, `ecn_structure.py` and `ecn_spec.py` for what a specification
   says, `ecn_plan.py` for what it decides, `ecn_codec.py`, `ecn_builtin.py`, `ecn_mappings.py`, `ecn_transforms.py` and `cer.py`
   for the bits, and `bcir/net/packets.py` runs on it; its generated C is `cgen_ecn_codec.py`, the plan as tables, over
-  `runtime/c/bcir_ecn_codec.c`, which encodes and decodes; the rail before it, `ecn.py`, `ecn_user.py`, `ecn_syntax.py` and their
-  kin, writes only: R25 and the frame header (`BCIR-FrameHeader.ecn`, `ecn_plan.frame_header_codec`) stand on the codec, and
-  nothing but that rail's own tests and `cgen_ecn.py` over `runtime/c/bcir_ecn.c` stands on it until the owner retires it; BCIR's own ECN extensions,
+  `runtime/c/bcir_ecn_codec.c`, which encodes and decodes; R25 and the frame header (`BCIR-FrameHeader.ecn`,
+  `ecn_plan.frame_header_codec`) stand on it, and the rail before it, which wrote only, was retired by the owner on 2027-01-02; BCIR's own ECN extensions,
   outside X.692 and refused unless enabled, are `ecn_bcir.py`), its C twins in `runtime/c/`; the front end's C++ twins
   (PORT-9) are `runtime/cpp/bcir_asn1_front.cpp` and `bcir_asn1_lower.cpp`. The grammar corpus is
   `bcir/frontends/asn1/testdata/corpus/`: a front-end change that moves a census row reruns `python3 tools/asn1/corpus.py --sources DIR --fetch --update`,

@@ -12,8 +12,11 @@ What is held here:
 * A decoder passes over the reserved bits and over what fills the last octet (23.12.4.2, 25.3.4): several octet
   strings are read as one value, by X.692's own words. It refuses an encoding that is too short, and an octet
   behind the header (25.3.5).
-* The rail before the codec (`ecn_user`, `ecn_syntax`), which writes only, gives the same octets for every value from
-  its own text of the header. That text is not X.692's notation in four places, and the codec refuses each of them.
+* Four forms that the header's text had for the rail before this codec are not X.692's notation: each is put into the
+  module and refused. That rail wrote only and is retired; for every value it gave the octets of this layout.
+* No rule of the standards writes the header: DER, CANONICAL-PER in both variants, COER and the canonical JSON each
+  encode the value of the worked example, and none gives AA 00. This is the gate by which encodings of one's own
+  definition were taken up: it is run, and it fails on the day on which one of those rules gives these octets.
 
 Law R25's first positive fixture is this module; `test_asn1_ecn_law_parity`, which reads the law rail's files and so
 runs in a checkout alone, holds the two together. Nothing here needs more than the package has.
@@ -23,11 +26,14 @@ from __future__ import annotations
 
 from bcir.asn1 import module_source
 from bcir.asn1.codec import Asn1Error
-from bcir.asn1.ecn import CONCATENATION
+from bcir.asn1.constraints import ValueRange
 from bcir.asn1.ecn_plan import FRAME_HEADER, Planner, frame_header_codec
 from bcir.asn1.ecn_spec import link
-from bcir.asn1.ecn_syntax import frame_header_module, frame_header_source
-from bcir.asn1.ecn_user import encode_with_user, legacy_frame_objects
+from bcir.asn1.jer import JerRules, encode_jer
+from bcir.asn1.oer import OerRules, encode_oer
+from bcir.asn1.per import PerRules, PerVariant, encode_per
+from bcir.asn1.schema import Component, Module, Primitive, Sequence
+from bcir.asn1.tags import Universal
 
 
 def _by_hand(octets: int, version: int, urgent: bool) -> bytes:
@@ -104,16 +110,41 @@ def test_an_encoding_that_is_short_or_long_is_refused():
     )
 
 
-def test_the_rail_before_the_codec_writes_the_same_octets():
-    """Two readers of two texts, and one layout. The rail that writes only reads its own text of the header, and has
-    the header's objects put together by hand as well: each gives what the codec gives, for every value."""
-    codec = frame_header_codec()
-    before = frame_header_module()
-    read, assembled, outer = before.object_set(), legacy_frame_objects(), before.outer()
-    for value in _values():
-        octets = codec.encode(value)
-        assert encode_with_user(read, "#Frame-header", value, outer=outer) == octets, value
-        assert encode_with_user(assembled, CONCATENATION, value, outer=outer) == octets, value
+def test_no_rule_of_the_standards_writes_the_header():
+    """The proof that something was missing, run and not claimed. The type is what an application holds: a version, a
+    flag and a number of octets. Each rule that stood to choose from encodes its value, and none gives the header's
+    octets. CANONICAL-PER takes as many octets and gives other ones, so that what those rules lack is the layout and
+    not the size. Were one of them to give these octets, X.692's own encodings would have no reason here."""
+
+    def bounded(low: int, high: int) -> Primitive:
+        return Primitive(Universal.INTEGER, "INTEGER", constraint=ValueRange(low, high))
+
+    header = Sequence(
+        (
+            Component("version", bounded(0, 7)),
+            Component("urgent", Primitive(Universal.BOOLEAN, "BOOLEAN")),
+            Component("payloadOctets", bounded(0, 60)),
+        ),
+        name="FrameHeader",
+    )
+    value = {"version": 5, "urgent": True, "payloadOctets": 40}
+    target = frame_header_codec().encode(value)
+    assert target == bytes.fromhex("aa00")
+    per = {
+        variant: encode_per(header, value, variant=variant, rules=PerRules.CANONICAL)
+        for variant in (PerVariant.ALIGNED, PerVariant.UNALIGNED)
+    }
+    written = {
+        "DER": Module("<frame>", (), {"T": header}).encode("T", value),
+        "CANONICAL-PER-ALIGNED": per[PerVariant.ALIGNED],
+        "CANONICAL-PER-UNALIGNED": per[PerVariant.UNALIGNED],
+        "COER": encode_oer(header, value, rules=OerRules.CANONICAL),
+        "CJER": encode_jer(header, value, rules=JerRules.CANONICAL),
+    }
+    for rule, octets in written.items():
+        assert octets and octets != target, (rule, octets.hex())
+    for octets in per.values():
+        assert len(octets) == len(target), octets.hex()
 
 
 def _codec_of(text: str):
@@ -128,42 +159,35 @@ def _changed(text: str, old: str, new: str) -> str:
 
 
 def test_the_text_is_x692s_notation_where_the_earlier_text_is_not():
-    """The four places where the text of the rail before the codec is not X.692's, each put back into the module and
-    refused; and that earlier text as it is."""
+    """Four forms that the text of the rail before the codec had, none of them X.692's: each is put into the module,
+    and the module is refused."""
     text = module_source(FRAME_HEADER[0])
     assert _codec_of(text).encode(
         {"payloadOctets": 40, "version": 5, "urgent": True}
     ) == bytes.fromhex("aa00")
-    earlier = frame_header_source()
-    for old, new, refused, before in (
+    for old, new, refused in (
         (
             "#Frame-header ::= #CONCATENATION {",
             "#Frame-header ::= #CONCATENATION FrameHeader-structure ::= #Frame-header {",
             "'::=' stands where #ENCODINGS is needed",
-            "FrameHeader-structure ::= #Frame-header {",
         ),
         (
             "{ ENCODING-SPACE CONCATENATION ORDER textual ALIGNMENT none }",
             "{ CONCATENATION ORDER textual ALIGNMENT none }",
             "'CONCATENATION' stands where ENCODING-SPACE is needed",
-            "{ CONCATENATION ORDER textual ALIGNMENT none }",
         ),
         (
             "{ PADDING MULTIPLE OF octet POST-PADDING zero }",
             "{ MULTIPLE OF octet POST-PADDING zero }",
             "'MULTIPLE' stands after the definition",
-            "{ MULTIPLE OF octet POST-PADDING zero }",
         ),
         (
             " PAD-PATTERN bits:'0'B",
             "",
             "a pad of a given size has a pattern with a bit in it (X.692 23.12.2.2)",
-            "reservedBits #Reserved ::= { ENCODING-SPACE SIZE 2 MULTIPLE OF bit }",
         ),
     ):
         assert refused in _refusal(_codec_of, _changed(text, old, new)), old
-        assert earlier.count(before) == 1, before
-    assert "stands where #ENCODINGS is needed" in _refusal(link, frame_header_source())
 
 
 def test_a_set_without_an_object_that_the_header_needs_is_refused():

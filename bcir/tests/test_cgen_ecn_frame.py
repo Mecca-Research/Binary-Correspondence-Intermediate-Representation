@@ -7,7 +7,7 @@ the same value written again; the same refusal of what a field has no room for; 
 short, long, or have other bits than zeros where the header carries nothing.
 
 This is where the frame header's generated C stands since R25 and the header moved onto X.692's codec. The generated
-C of the rail before it (`cgen_ecn`, an encoder alone) wrote the header from that rail's own text.
+C of the rail before it, an encoder alone that wrote the header from that rail's own text, is retired with that rail.
 
 Needs a C compiler and the runtime's source, which a checkout has: without them nothing here is asked.
 """

@@ -112,8 +112,8 @@ JSON-LD `@id`, or content addressing. **BCIR should use none of them as its prim
 mechanism**, because ASN.1 already has a *typed*, *resolvable*, *standardized* cross-
 reference construct, and this repo has implemented it:
 
-- **X.681 information object classes and object sets** (`bcir/asn1/ecn.py`,
-  `bcir/asn1/schema.py::ObjectSetTable`) give a table whose rows are objects and whose
+- **X.681 information object classes and object sets**
+  (`bcir/asn1/schema.py::ObjectSetTable`) give a table whose rows are objects and whose
   columns are class fields — including **type** fields, so a row can name a *type*.
 - **X.682 §10.19/§10.20 table and component-relation constraints** select a row from the
   value of a sibling component. This is a reference with a **resolution law**, not a
