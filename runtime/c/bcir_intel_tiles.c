@@ -54,21 +54,50 @@ static void scalar(size_t m, size_t k, size_t n, size_t row, size_t col,
 #ifndef BCIR_TILE_UNROLL
 #define BCIR_TILE_UNROLL 4
 #endif
-#define TILE(NAME, ISA, LANES, MR, V, READ, WRITE, MULADD, ADD, BROADCAST, HIGH) \
-__attribute__((target(ISA))) \
-static void NAME(size_t m, size_t k, size_t n, size_t row, size_t col, \
-                 const float *x, const float *w, const float *c, float *y) { \
-    float local[MR * BCIR_MM_KBLOCK]; \
-    for (size_t i = 0; i < m; i += MR) { \
-        size_t nr = m-i < MR ? m-i : MR; \
-        const float *a[MR]; \
+/* Phase 4, opt-in. The historical path gathers one row at a time.
+ * The alternative reads consecutive columns from each source row.
+ * Use an odd number of 64-byte lines per destination row, preserving
+ * alignment without mapping all rows to a small subset of L1D sets.
+ * Full and short blocks use at most MR * (448 + 16) floats. */
+#ifndef BCIR_TILE_PANEL
+#define BCIR_TILE_PANEL 0
+#endif
+#if BCIR_TILE_PANEL == 1
+#define PANEL_STORAGE(MR) \
+    _Alignas(64) float local[MR * (((BCIR_MM_KBLOCK+15)/16 | 1)*16)]
+#define PANEL_ROWS(MR) \
+        if (col != 1) { \
+            size_t pitch = (((k+15)/16) | 1)*16; \
+            for (size_t p = 0; p < k; ++p) \
+                for (size_t r = 0; r < nr; ++r) \
+                    local[r*pitch+p] = x[i+r+p*col]; \
+            for (size_t r = 0; r < nr; ++r) a[r] = local+r*pitch; \
+        } else { \
+            for (size_t r = 0; r < nr; ++r) a[r] = x+(i+r)*row; \
+        }
+#elif BCIR_TILE_PANEL == 0
+#define PANEL_STORAGE(MR) float local[MR * BCIR_MM_KBLOCK]
+#define PANEL_ROWS(MR) \
         for (size_t r = 0; r < nr; ++r) { \
             a[r] = x+(i+r)*row; \
             if (col != 1) { \
                 for (size_t p = 0; p < k; ++p) local[r*k+p] = a[r][p*col]; \
                 a[r] = local+r*k; \
             } \
-        } \
+        }
+#else
+#error "unknown BCIR_TILE_PANEL"
+#endif
+
+#define TILE(NAME, ISA, LANES, MR, V, READ, WRITE, MULADD, ADD, BROADCAST, HIGH) \
+__attribute__((target(ISA))) \
+static void NAME(size_t m, size_t k, size_t n, size_t row, size_t col, \
+                 const float *x, const float *w, const float *c, float *y) { \
+    PANEL_STORAGE(MR); \
+    for (size_t i = 0; i < m; i += MR) { \
+        size_t nr = m-i < MR ? m-i : MR; \
+        const float *a[MR]; \
+        PANEL_ROWS(MR) \
         for (size_t r = nr; r < MR; ++r) a[r] = a[0]; \
         for (size_t j = 0; j < n; j += 2*LANES) { \
             int both = n-j >= 2*LANES; \

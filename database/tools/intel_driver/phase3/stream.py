@@ -217,10 +217,13 @@ class Window:
     mutation and no callbacks between validation and completion.
     """
 
+    def _prepare(self, trainer, profile, budget):
+        return ham.prepare(trainer, profile, budget)
+
     def __init__(self, trainer, profile, budget, epoch, optimizer):
         if not isinstance(epoch, Epoch):
             raise ValueError("missing program epoch")
-        self._prepared = ham.prepare(trainer, profile, _integer(budget, low=1))
+        self._prepared = self._prepare(trainer, profile, _integer(budget, low=1))
         self._epoch = epoch
         self._optimizer = optimizer
         self._topology = profile.topology
