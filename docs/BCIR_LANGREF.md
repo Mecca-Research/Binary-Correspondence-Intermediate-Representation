@@ -2172,7 +2172,16 @@ digest**. Two rails have it.
   and look at no message and no value. With the amount that is told a call does not answer that the memory is too
   small. It is enough for every message of the size, so it is a few times what one call takes; it is more where a
   structure stands within itself, and where the tables have elements without bits it is what 2^20 of them take, which
-  is how many a message may have. Two boundaries are the runtime's: a number has
+  is how many a message may have. How deep a structure may stand within itself is counted by the bits that stand
+  before the next level, so that the amount is enough for a message that is cut as well. A caller that lets a message
+  have fewer elements without bits says so (`bcir_ecn_bounds`): `bcir_ecn_decode_within` refuses a message beyond
+  that as it refuses one beyond the runtime's own bound, and `bcir_ecn_decode_scratch_within` tells what is enough
+  for the others. A bound is made tighter and never wider. What is counted is what the oracle counts with the same
+  bound (`ecn_codec.Bounds`): each element that is read in no bits, and within a type that PER encodes as one the
+  elements of its lists and the characters of its strings alone. A message within the bound is read as it is without
+  one. One that is beyond it and refused besides is refused on both rails; where PER encodes a string as one with
+  what it contains, the oracle reads what the string contains once it has read what stands around it, and the
+  runtime where the string stands, so each says what it meets first. Two boundaries are the runtime's: a number has
   64 bits (`BCIR_ECN_RANGE` beyond them, never a wrong number), and a list of transforms works on 64 elements at the
   most. The four sets of PER have tables (§18.2). The ALIGNED variant fills up to an octet where X.691 §11.1.4 has
   one begin, and a decoder refuses another bit than a zero there. By CANONICAL-PER the elements of a SET OF stand in

@@ -7,6 +7,9 @@
  *   exactly where the message has one.
  * - With less scratch memory there is the same answer, or that the memory is too small. With as much as the runtime
  *   tells ahead of the call it is never too small, for a message as for a value that is written.
+ * - Within a bound that a caller sets on the elements that take no bits, which the two octets of the scratch memory
+ *   say as well, there is the same answer, or that the message is beyond the bound; the scratch memory that is told
+ *   for the bound is enough, and no more than is told without one.
  * - What was read can be written without what the decoder marks, which nobody has to give. Not each message is one that
  *   an encoder writes, so it may refuse; but what it writes is read as the same value, and is written the same way
  *   again. An output that is too small is told with the size that is needed.
@@ -113,7 +116,37 @@ static int is_same(const bcir_ecn_value *one, const bcir_ecn_value *other) {
   return 1;
 }
 
-static void one_message(const bcir_ecn_codec *codec, size_t least, const uint8_t *data, size_t size) {
+/* Within a caller's bound: the answer that there is without one, `got` with `value` and `bits`, or that the message is
+ * beyond the bound, by the scratch memory that is told for the bound. `told` is what is told without one. */
+static void within_a_bound(const bcir_ecn_codec *codec, uint32_t most, const uint8_t *data, size_t size,
+                           bcir_ecn_status got, const bcir_ecn_value *value, uint64_t bits, size_t told) {
+  const bcir_ecn_value *read = NULL;
+  bcir_ecn_bounds bounds;
+  bcir_ecn_status status;
+  bcir_ecn_why why;
+  uint64_t used = 0;
+  uint8_t *given = (uint8_t *)ecn_room(size);
+  size_t room;
+  bounds.empty = 1u << 20;
+  hold(bcir_ecn_decode_scratch_within(codec, &bounds, size) == told, "the runtime's own bound is told another amount");
+  hold(bcir_ecn_decode_scratch_within(codec, NULL, size) == told, "no bounds are told another amount");
+  bounds.empty = most;
+  room = bcir_ecn_decode_scratch_within(codec, &bounds, size);
+  hold(room != 0u && room <= told, "more scratch memory is told within a bound than without one");
+  if (room > MOST) return;
+  if (size) memcpy(given, data, size);
+  status = bcir_ecn_decode_within(codec, &bounds, given, size, &read, &used, ecn_room(room), room, &why);
+  hold(status != BCIR_ECN_ARG && status != BCIR_ECN_CAPACITY, "a decoder within a bound says that it was asked wrong");
+  hold(status != BCIR_ECN_SCRATCH, "the scratch memory that is told within a bound is too small");
+  hold((status == BCIR_ECN_OK) == (read != NULL), "a value within a bound without a message that has it");
+  hold((status == BCIR_ECN_OK) == (why.what == NULL), "a cause within a bound without a refusal");
+  if (got == BCIR_ECN_SCRATCH) return;
+  hold(status == got || status == BCIR_ECN_BOUND, "another answer within a bound than without one, or the bound");
+  if (status != BCIR_ECN_OK) return;
+  hold(used == bits && strcmp(shown(read, ECN_MARKED), shown(value, ECN_MARKED)) == 0, "another value within a bound");
+}
+
+static void one_message(const bcir_ecn_codec *codec, size_t least, uint32_t most, const uint8_t *data, size_t size) {
   const bcir_ecn_value *value = NULL, *less = NULL, *back = NULL, *enough = NULL;
   uint64_t bits = 0, few = 0, written = 0, used = 0, again = 0, all = 0;
   uint8_t *out = NULL, *more = NULL;
@@ -132,6 +165,7 @@ static void one_message(const bcir_ecn_codec *codec, size_t least, const uint8_t
     hold(got == BCIR_ECN_SCRATCH || (first == got && all == bits),
          "another answer with the scratch memory that is told");
   }
+  within_a_bound(codec, most, data, size, got, value, bits, told);
   if (got != BCIR_ECN_OK || write_again(codec, value, &out, &written) != BCIR_ECN_OK) return;
   got = read_message(codec, out, (size_t)((written + 7u) / 8u), SCRATCH, &back, &used);
   if (got == BCIR_ECN_SCRATCH) return;
@@ -147,7 +181,8 @@ static void one_message(const bcir_ecn_codec *codec, size_t least, const uint8_t
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   const size_t codecs = sizeof kCodecs / sizeof kCodecs[0];
   if (size < HEAD) return 0;
-  one_message(kCodecs[data[0] % codecs], 8u * (data[1] * 256u + data[2]) % (SCRATCH + 8u), data + HEAD, size - HEAD);
+  one_message(kCodecs[data[0] % codecs], 8u * (data[1] * 256u + data[2]) % (SCRATCH + 8u),
+              (uint32_t)(data[1] ^ data[2]) % 24u, data + HEAD, size - HEAD);
   ecn_clean();
   return 0;
 }

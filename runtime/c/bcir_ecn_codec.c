@@ -172,6 +172,7 @@ struct frame {
   uint8_t opened, turned;
   uint8_t more, small; /* whether another length follows, and whether the last one was of fewer than four blocks */
   uint8_t lined;       /* of a list in order: whether PER has aligned something in the element at hand */
+  uint8_t uncounted;   /* of a part of a type that PER encodes as one: it is not counted where it takes no bits */
   uint16_t was, entered;
   uint32_t level;
   const op_t *op;
@@ -233,7 +234,8 @@ typedef struct machine {
   value_t result;   /* what an operation has read */
   uint8_t there;    /* whether an element was there */
   uint32_t level;
-  uint32_t empties; /* the elements without bits of the whole message */
+  uint32_t empties; /* the elements without bits of the whole message, */
+  uint32_t most;    /* and how many of them it may have: the bound, or the caller's below it */
   uint16_t keys;
   uint16_t *open;   /* for each constructor that may stand within itself, the level it was entered at last, plus 1 */
   const uint8_t *made; /* the complete encoding that was written last within another one, */
@@ -328,6 +330,7 @@ static frame *push(machine *m, uint8_t kind, const op_t *op) {
   f->catches = 0;
   f->opened = 0;
   f->turned = 0;
+  f->uncounted = 0;
   f->entered = 0;
   f->op = op;
   f->sorted.span = NULL;
@@ -4046,9 +4049,11 @@ static int take_item(machine *m, const op_t *op, growing *g, uint64_t *pos, uint
   return grow(m, g, item);
 }
 
-/* An element that takes no bits is counted for the whole message. */
+/* An element that takes no bits is counted for the whole message: each one that is read, but within a type that PER
+ * encodes as one the elements of lists and the characters of strings alone, which is what the Python rail counts there
+ * (`schema.empty_element`). A part of such a type is `uncounted`. */
 static int count_empty(machine *m, uint64_t many, const char *name) {
-  if (many > MAX_EMPTY || m->empties > MAX_EMPTY - (uint32_t)many)
+  if (many > m->most || m->empties > m->most - (uint32_t)many)
     return fail(m, BCIR_ECN_BOUND, name, "the message has more elements that take no bits than the bound on them");
   m->empties += (uint32_t)many;
   return 1;
@@ -4585,6 +4590,7 @@ static void read_parts(machine *m, frame *f) {
       }
       made = to_read(m, one->op, start, f->end);
       if (made != NULL && head == NULL && is_auxiliary(one)) made->cell = &f->made[f->part];
+      if (made != NULL) made->uncounted = p->as_one;
     } else {
       int there = is_there(m, one->optional, p->each, m->pos, f->end, &f->pos), catches;
       if (there < 0) return;
@@ -4667,6 +4673,7 @@ static void read_chosen(machine *m, frame *f) {
     made = to_read(m, c->parts.member[i].op, pos, f->end);
     if (made == NULL) return;
     made->cell = f->cell;
+    made->uncounted = c->parts.as_one;
     further(m, f->way, i, &made->way);
     return;
   }
@@ -4907,7 +4914,7 @@ static void read_element(machine *m, frame *f) {
     r->here->done = 1;
     m->begun = r->here->start;
     r->here = f->here;
-    if (m->pos == f->pos && !count_empty(m, 1u, f->op->name)) return;
+    if (m->pos == f->pos && !f->uncounted && !count_empty(m, 1u, f->op->name)) return;
     m->there = 1;
     pop(m);
     return;
@@ -5003,6 +5010,7 @@ static void read_whole(machine *m, frame *f) {
   const bcir_ecn_whole *whole = f->whole;
   run *r = &m->run;
   uint64_t used, filled;
+  frame *made;
   if (f->stage == 0u) {
     f->stage = 1;
     if (whole->reversal) {
@@ -5012,7 +5020,8 @@ static void read_whole(machine *m, frame *f) {
       }
       if (!turn(m, whole->unit, whole->reversal, 0u, r->in.have)) return;
     }
-    to_read(m, whole->op, 0u, r->in.have);
+    made = to_read(m, whole->op, 0u, r->in.have);
+    if (made != NULL) made->uncounted = f->uncounted;
     return;
   }
   used = m->pos;
@@ -5038,6 +5047,7 @@ static void read_whole(machine *m, frame *f) {
 static void read_contents(machine *m, frame *f) {
   const op_t *op = f->op;
   const bcir_ecn_contents *c = op->of.contents;
+  frame *made;
   if (f->stage == 0u) {
     f->stage = 1;
     read_op(m, op->op, f->pos, f->end, f->way);
@@ -5047,7 +5057,8 @@ static void read_contents(machine *m, frame *f) {
     f->stage = 2;
     f->at = m->pos;
     f->count = c->octets ? 8u * (uint64_t)m->result.count : m->result.count;
-    to_read_whole(m, c->whole, m->result.of.octets, f->count, m->run.mirror);
+    made = to_read_whole(m, c->whole, m->result.of.octets, f->count, m->run.mirror);
+    if (made != NULL) made->uncounted = c->as_one;
     return;
   }
   if (m->pos < f->count && !c->whole->ignore) {
@@ -5168,6 +5179,7 @@ static machine *begin(const bcir_ecn_codec *codec, void *scratch, size_t size) {
   m->low = (sizeof *m + 7u) & ~(size_t)7u;
   if (m->low > m->high) return NULL;
   m->keys = codec->keys;
+  m->most = MAX_EMPTY;
   m->open = (uint16_t *)lasting(m, codec->withins * sizeof *m->open);
   if (m->open == NULL) return NULL;
   for (i = 0; i < codec->withins; i++) m->open[i] = 0;
@@ -5224,13 +5236,22 @@ static size_t told(uint64_t octets) {
   return octets > SIZE_MAX ? SIZE_MAX : (size_t)octets;
 }
 
-size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size) {
+/* How many elements without bits a message may have by a caller's bounds: never more than by the runtime's. */
+static uint32_t most_empty(const bcir_ecn_bounds *bounds) {
+  return bounds == NULL || bounds->empty > MAX_EMPTY ? MAX_EMPTY : bounds->empty;
+}
+
+size_t bcir_ecn_decode_scratch_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, size_t size) {
   const bcir_ecn_needs *n = codec == NULL ? NULL : codec->needs;
   uint64_t levels = MAX_LEVELS, total;
   if (n == NULL) return 0;
   if (n->lap != 0u && bits_of(size) / n->lap < levels) levels = bits_of(size) / n->lap;
   total = and_more(at_once(codec, levels), and_more(n->read, times(n->read_each, size)));
-  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));
+  return told(and_more(total, times(n->read_empty, (uint64_t)most_empty(bounds) + 1u)));
+}
+
+size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size) {
+  return bcir_ecn_decode_scratch_within(codec, NULL, size);
 }
 
 size_t bcir_ecn_encode_scratch(const bcir_ecn_codec *codec, size_t values, size_t capacity) {
@@ -5261,6 +5282,12 @@ bcir_ecn_status bcir_ecn_encode(const bcir_ecn_codec *codec, const bcir_ecn_valu
 bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data, size_t size,
                                 const bcir_ecn_value **value, uint64_t *bits, void *scratch, size_t room,
                                 bcir_ecn_why *why) {
+  return bcir_ecn_decode_within(codec, NULL, data, size, value, bits, scratch, room, why);
+}
+
+bcir_ecn_status bcir_ecn_decode_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, const uint8_t *data,
+                                       size_t size, const bcir_ecn_value **value, uint64_t *bits, void *scratch,
+                                       size_t room, bcir_ecn_why *why) {
   machine *m;
   value_t *made;
   if (why != NULL) {
@@ -5273,6 +5300,7 @@ bcir_ecn_status bcir_ecn_decode(const bcir_ecn_codec *codec, const uint8_t *data
     return BCIR_ECN_ARG;
   m = begin(codec, scratch, room);
   if (m == NULL) return say_why(m, why);
+  m->most = most_empty(bounds);
   to_read_whole(m, codec->whole, data, bits_of(size), 0);
   if (go(m) == BCIR_ECN_OK) {
     made = (value_t *)lasting(m, sizeof *made);

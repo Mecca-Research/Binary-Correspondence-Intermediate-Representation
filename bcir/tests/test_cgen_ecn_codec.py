@@ -72,6 +72,7 @@ from bcir.tests.ecn_codec_rail import (
     Question,
     Rail,
     answered,
+    contents_as_one,
     differences,
     marked,
     specification,
@@ -1157,6 +1158,243 @@ def test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_eleme
             pairs.append(pair)
     counts = _hold(pairs, _told(questions), _CC, ("-O1",))
     assert counts == {("e", "OK"): len(pairs), ("d", "OK"): len(pairs)}, counts
+
+
+#: Structures within themselves behind which something always stands: of the bits that a level has, a decoder has read
+#: only those before the next level when it is within that.
+_BEHIND = (
+    "Load ::= SEQUENCE { within Load OPTIONAL, x INTEGER (0..255) }",
+    "Load ::= SEQUENCE { a BOOLEAN, within Load OPTIONAL, x INTEGER (0..4294967295) }",
+    "Load ::= CHOICE { deeper SEQUENCE { within Load, x INTEGER (0..65535) }, end NULL }",
+    "Load ::= SEQUENCE { within SEQUENCE (SIZE (0..1)) OF Load, x OCTET STRING (SIZE (4)) }",
+    'Load ::= SEQUENCE { within Load OPTIONAL, nulls SEQUENCE OF NULL, ones IA5String (FROM ("a")) (SIZE (0..7)) }',
+    "Load ::= SEQUENCE { o INTEGER (0..65535) OPTIONAL, within Load OPTIONAL, x INTEGER (0..255) }",
+    "Load ::= SEQUENCE { within Load OPTIONAL, x INTEGER (0..255), again Load OPTIONAL }",
+)
+
+
+def test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself():
+    """A decoder is within a structure as often as the bits that it has read pay for, and a message that is cut has
+    nothing of what stands behind: ones alone lead as deep as there are bits, or as every rail lets them. What is told
+    once counted a level by all the bits that it has, which was too little for such a message: the runtime said that,
+    where the oracle refuses the message. The bits that stand before the next level count (`_Needs._lap`)."""
+    if _CC is None:
+        return
+    pairs, questions = [], []
+    for by in (_PER, "PER-BASIC-ALIGNED"):
+        for types in _BEHIND:
+            for octets in (1, 2, 3, 5, 8, 9, 12, 40):
+                for cut in (
+                    "1" * (8 * octets),
+                    "1" * (8 * octets - 3) + "011",
+                    "10" * (4 * octets),
+                    "01" * (4 * octets),
+                ):
+                    questions += _read(len(pairs), cut)
+            pairs.append(_Pair(f"{by}: {types}", specification(f"Dock #ENCODINGS ::= {by}", types)))
+    counts = _hold(pairs, _told(questions))
+    assert counts["d", "REFUSED"] > 100 and counts["d", "BOUND"] > 20, counts
+    # a caller's bound on what takes no bits takes nothing from what a structure within itself needs
+    counts = _hold(pairs, _within(questions, Random(5)))
+    assert counts["d", "REFUSED"] > 100 and counts["d", "BOUND"] > 20, counts
+    laps = [cgen._Needs(cgen._Plan(pair.tables.whole), pair.tables.whole).lap for pair in pairs]
+    assert laps == [1, 2, 1, 1, 1, 2, 2] * 2, laps
+
+
+# --- the bounds that a caller sets ------------------------------------------------------------------------------------
+
+#: Some bounds on what takes no bits, below what the messages of these tests have of it and above.
+_BOUNDS = (0, 1, 2, 3, 5, 8, 21)
+
+
+def _within(questions: list[Question], r: Random) -> list[Question]:
+    """Each question that reads, under three of `_BOUNDS` and with as much scratch memory as the runtime tells for the
+    bound. All that is asked of one encoding under one bound stands together, the reading first."""
+    drawn: dict[tuple, list[int]] = {}
+    asked: dict[tuple, list[Question]] = {}
+    for one in questions:
+        if one.way == "e":
+            continue
+        if (one.codec, one.given) not in drawn:
+            drawn[one.codec, one.given] = r.sample(_BOUNDS, 3)
+        for empty in drawn[one.codec, one.given]:
+            bounded = one._replace(scratch=TOLD, empty=empty)
+            asked.setdefault((one.codec, one.given, empty), []).append(bounded)
+    return [
+        one for some in asked.values() for one in sorted(some, key=lambda q: "dag".index(q.way))
+    ]
+
+
+def test_a_callers_bound_on_what_takes_no_bits_is_the_oracles_for_random_specifications():
+    """`bcir_ecn_decode_within`: a message is read as it is without the bound, or refused for the bound, just where the
+    oracle does either with the same bound, and the scratch memory that is told for the bound is enough: over random
+    specifications, and damaged encodings of theirs."""
+    if _CC is None:
+        return
+    r = Random(20270102)
+    pairs, questions = _drawn(_some(40, 400, 5000))
+    counts = _hold(pairs, _within(questions, r), damaged=True)
+    pairs, questions = _drawn(_some(16, 150, 9000), 4, times=10)
+    counts += _hold(pairs, _within(questions, r), damaged=True)
+    assert min(counts["d", "OK"], counts["d", "BOUND"], counts["d", "REFUSED"]) > 40, counts
+
+
+def test_a_callers_bound_on_what_takes_no_bits_is_the_oracles_for_random_types():
+    """And over random types by each set of PER, which counts the elements of lists and the characters of strings that
+    take no bits, and no component, no alternative and not what a string contains (`bcir_ecn_parts.as_one`)."""
+    if _CC is None:
+        return
+    r = Random(20270102)
+    for by, defaults in ((_PER, False), (_PER, True), *((by, True) for by in own_rows.OTHERS)):
+        pairs, questions = [], []
+        for seed in _some(12, 100, 1000):
+            rr, some, values, kind = _typed(seed, by, defaults)
+            for pair in some:
+                sent = functools.partial(_as_sent, kind, canonical="CANONICAL" in by)
+                questions += _asked(len(pairs), pair, values, rr, 5, marks=True, sent=sent)
+                pairs.append(pair)
+        counts = _hold(pairs, _within(questions, r), damaged=True)
+        assert min(counts["d", "OK"], counts["d", "BOUND"], counts["d", "REFUSED"]) > 40, (
+            by,
+            counts,
+        )
+
+
+#: What is counted of a type that PER encodes as one: the elements of its lists and the characters of its strings that
+#: take no bits, and the message where it takes none. No component, no alternative, and not what a string contains. A
+#: type, a value of it, and how many of these the value has under UNALIGNED PER and under ALIGNED PER, which gives a
+#: character of an alphabet of one an octet.
+_WITHOUT_BITS = (
+    ("SEQUENCE OF SEQUENCE { a NULL, b BOOLEAN }", [{"a": NULL, "b": True}] * 5, 0, 0),
+    ("SEQUENCE OF SEQUENCE { a NULL }", [{"a": NULL}] * 4, 4, 4),
+    (
+        "SEQUENCE { a NULL, b SEQUENCE { }, c CHOICE { x NULL, y BOOLEAN }, d NULL OPTIONAL }",
+        {"a": NULL, "b": {}, "c": ("x", NULL), "d": NULL},
+        0,
+        0,
+    ),
+    (
+        "SEQUENCE { a OCTET STRING (CONTAINING SEQUENCE { }), b BIT STRING (CONTAINING SEQUENCE OF NULL) }",
+        {"a": Contained({}), "b": Contained([NULL] * 3)},
+        3,
+        3,
+    ),
+    (
+        'SEQUENCE { a IA5String (FROM ("a")) (SIZE (0..7)), b SEQUENCE OF NULL }',
+        {"a": "aaa", "b": [NULL] * 2},
+        5,
+        2,
+    ),
+    ("SEQUENCE OF SEQUENCE OF NULL", [[NULL] * 3, [NULL] * 2, []], 5, 5),
+    ("NULL", NULL, 1, 1),
+    ("SEQUENCE { a BOOLEAN }", {"a": True}, 0, 0),
+)
+
+
+def test_what_takes_no_bits_is_counted_as_the_oracle_counts_it():
+    """A message is within a bound exactly where it has no more of what the oracle counts. The runtime once counted each
+    component that takes no bits as well, and refused for its own bound a list of more than 2^20 structures with a bit
+    and a NULL in each, which the oracle reads."""
+    if _CC is None:
+        return
+    for by in (_PER, *own_rows.OTHERS):
+        pairs, questions, wanted = [], [], []
+        for types, value, loose, lined in _WITHOUT_BITS:
+            counted = loose if "UNALIGNED" in by else lined
+            pair = _Pair(
+                f"{by}: {types}", specification(f"Dock #ENCODINGS ::= {by}", f"Load ::= {types}")
+            )
+            encoding = pair.oracle.bits(value)
+            for empty in (None, counted, 1 << 20, (1 << 32) - 1, *range(counted)):
+                wanted.append("OK" if empty is None or empty >= counted else "BOUND")
+                questions += [
+                    Question(len(pairs), way, encoding, scratch=TOLD, empty=empty) for way in "dag"
+                ]
+            pairs.append(pair)
+        rail = Rail([pair.tables for pair in pairs], _CC, ("-O1",))
+        got = [one.status for one in rail.ask(questions)]
+        assert got[::3] == got[1::3] == got[2::3] == wanted, (by, got, wanted)
+        counts, differ = differences(rail, [pair.oracle for pair in pairs], questions)
+        assert not differ, (by, pairs[differ[0][0]].name, *differ[0])
+    # Where an object of the specification encodes a part, each element that is read in no bits counts: here each
+    # character, and the string that they are, which has no bits either.
+    how = f"TRANSFORMS {{ {own_rows._NO_BITS} }} REPETITION-ENCODING {{ REPETITION-SPACE {own_rows._BY_NUMBER} }}"
+    pair = _Pair(
+        "characters without bits", specification(after("#CHARS", how, "#INT (0..2097151)"))
+    )
+    rail = Rail([pair.tables], _CC, ("-O1",))
+    ask = [Question(0, "d", format(3, "021b"), scratch=TOLD, empty=empty) for empty in (3, 4, None)]
+    assert [one.status for one in rail.ask(ask)] == ["BOUND", "OK", "OK"]
+    counts, differ = differences(rail, [pair.oracle], ask)
+    assert not differ, differ[0]
+    if (
+        _THOROUGH
+    ):  # at the bound that every message has: more than 2^20 structures, a bit and a NULL in each
+        types = "Load ::= SEQUENCE OF SEQUENCE { a NULL, b BOOLEAN }"
+        pair = _Pair(types, specification(_P, types))
+        encoding = pair.oracle.bits([{"a": NULL, "b": True}] * ((1 << 20) + 1))
+        got = Rail([pair.tables], _CC, ("-O1",)).ask([Question(0, "d", encoding, scratch=TOLD)])[0]
+        assert (got.status, got.bits) == ("OK", len(encoding)), got[:2]
+
+
+def test_the_scratch_memory_that_is_told_within_a_bound_is_small_and_enough():
+    """`bcir_ecn_decode_scratch_within`: for each element without bits more that a caller lets a message have, what one
+    such element takes, up to the bound that every message has and no further; and nothing more for tables that have no
+    such element. With what is told a message is read, or refused for the bound, and never for the memory."""
+    if _CC is None:
+        return
+    types = "Load ::= SEQUENCE OF SEQUENCE OF NULL"
+    lists = _Pair(types, specification(_P, types))
+    plain = _Pair("a bit", specification(_P, "Load ::= SEQUENCE { a BOOLEAN }"))
+    encoding = lists.oracle.bits([[NULL] * 3, [NULL] * 2, []])  # five elements without bits
+    bounds = (None, *range(12), 1000, (1 << 20) - 1, 1 << 20, (1 << 20) + 1, (1 << 32) - 1)
+    ask = [
+        Question(i, "d", given, scratch=TOLD, empty=empty)
+        for i, given in ((0, encoding), (1, "1"))
+        for empty in bounds
+    ]
+    rail = Rail([lists.tables, plain.tables], _CC, ("-O1",))
+    got = rail.ask(ask)
+    many, none = got[: len(bounds)], got[len(bounds) :]
+    assert [one.status for one in many] == ["OK"] + ["BOUND"] * 5 + ["OK"] * 12, many
+    told_ = [one.told for one in many]
+    each = told_[2] - told_[1]
+    assert each > 0 and all(b - a == each for a, b in zip(told_[1:12], told_[2:13])), told_
+    assert told_[13] == told_[1] + 1000 * each and told_[14] == told_[1] + ((1 << 20) - 1) * each
+    # no bound of the caller's, the runtime's own, and any greater one, which is the runtime's
+    assert told_[0] == told_[15] == told_[16] == told_[17] == told_[1] + (1 << 20) * each, told_
+    # megabytes for any message of these tables, and kilobytes for the messages with five such elements at the most
+    assert told_[0] > (1 << 20) * 32 and told_[6] < 1 << 14, told_
+    assert len({one.told for one in none}) == 1 and {one.status for one in none} == {"OK"}, none
+    counts, differ = differences(rail, [lists.oracle, plain.oracle], ask)
+    assert not differ, differ[0]
+
+
+def test_a_message_beyond_a_bound_and_refused_besides_is_refused_by_both_rails():
+    """Where PER encodes a string as one with what it contains, the Python rail reads what the string contains once it
+    has read what stands around it (`PerLeaf._read`), and the runtime where the string stands. Both count the same, so
+    a message is within a bound for both or for neither. Of one that is beyond it and refused besides each says what it
+    meets first: here the oracle the bound, for the list behind the string, and the runtime what is wrong in the
+    string. The rail takes either there (`contents_as_one`), and nothing else."""
+    if _CC is None:
+        return
+    types = "Load ::= SET { a BIT STRING (CONTAINING Three), b SEQUENCE (SIZE (2..3)) OF SEQUENCE { } } "
+    types += "Three ::= SEQUENCE OF UTF8String"
+    pair = _Pair(types, specification(_P, types))
+    rail = Rail([pair.tables], _CC, ("-O1",))
+    assert rail.later == [True] and not contents_as_one(
+        _Pair("a bit", specification(_P, "Load ::= BOOLEAN")).tables
+    )
+    good = pair.oracle.bits({"a": Contained(["x"]), "b": [{}, {}]})
+    cut = "000010000000110111110000"  # the string's contents end within a length, and three structures stand behind it
+    ask = [Question(0, "d", good, scratch=TOLD, empty=empty) for empty in (1, 2, None)]
+    ask += [Question(0, "d", cut, scratch=TOLD, empty=empty) for empty in (2, 3, None)]
+    got = [one.status for one in rail.ask(ask)]
+    assert got == ["BOUND", "OK", "OK", "REFUSED", "REFUSED", "REFUSED"], got
+    said = [told(pair.oracle, "d", one.given, one.empty)[0] for one in ask]
+    assert said == ["BOUND", "OK", "OK", "BOUND", "REFUSED", "REFUSED"], said
+    counts, differ = differences(rail, [pair.oracle], ask)
+    assert not differ, differ[0]
 
 
 def test_a_default_that_leaves_a_component_to_its_own_default_is_matched_in_a_set_in_order():

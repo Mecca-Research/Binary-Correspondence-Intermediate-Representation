@@ -289,6 +289,58 @@ round trip reconstructs byte-identical native artifacts without changing BCAB v1
 
 ## 3. Condensed dated changelog
 
+- **2027-01-02 — IF-5: a caller's bound on what takes no bits, the scratch memory that it takes, and two counts of the runtime repaired on the way**
+  (`runtime/c/bcir_ecn_codec.c`, `bcir/asn1/cgen_ecn_codec.py`, `bcir/asn1/ecn_codec.py`, `bcir/asn1/schema.py`;
+  `test_cgen_ecn_codec.py`, `test_asn1_x692_bits.py`, `runtime/c/test_ecn_codec.c`, `runtime/c/fuzz_ecn_codec.c`).
+  - **What this is.** The runtime of X.692's codec tells ahead of a call how much scratch memory is enough. Where the
+    tables have elements that take no bits, that was what 2^20 of them take, which is how many any message may have:
+    megabytes for a message of a few octets. A caller that knows its messages to have fewer says so now, and is told
+    what those take.
+  - **What is built.** `bcir_ecn_bounds` has the most elements without bits that a caller lets one message have.
+    `bcir_ecn_decode_within` reads a message within it as `bcir_ecn_decode` reads it, and refuses one beyond it with
+    `BCIR_ECN_BOUND`; `bcir_ecn_decode_scratch_within` tells the amount for it. A bound above the runtime's is the
+    runtime's, and no bounds are the call without. The oracle has the same bound (`ecn_codec.Bounds`, on `Codec.read`
+    and `Codec.decode`): it is the bound of one message, and it is made tighter and never wider
+    (`schema.fewer_empty`). For `SEQUENCE OF SEQUENCE OF NULL` 33,565,948 octets are told without a bound, 11,516
+    within a bound of none and 32 more for each element: 11,676 for the messages with five at the most.
+  - **What was wrong, found with small bounds.**
+    - *What is counted.* The runtime counted each element that it read in no bits. The oracle reads a type that PER
+      encodes as one with `per`, which counts the elements of lists and the characters of strings alone. So the two
+      had two bounds. A list of 1,048,577 structures with a bit and a NULL in each, 131,090 octets that the oracle
+      reads, was refused by the runtime for the NULLs; a list of 524,289 structures of one NULL was refused at half
+      the bound. At 2^20 no test had shown it. The tables say now where the Python rail has a structure, a choice or
+      a string with its contents as one operation (`as_one`), and the runtime leaves the components, the alternative
+      and the contents uncounted there.
+    - *How deep a message goes.* What is told counts a structure within itself as deep as the bits of the message
+      pay for. A level was counted by all the bits that it always has. But a decoder is within the next level when
+      it has read only the bits before it, and a message that is cut has nothing of what stands behind. For
+      `Load ::= SEQUENCE { within Load OPTIONAL, x INTEGER (0..255) }` two octets of ones lead sixteen levels deep,
+      and two were counted: with the 17,226 octets that were told the runtime answered that the memory was too
+      small, where the oracle refuses the message. Where the tables have elements without bits, the megabytes for
+      those had covered it. The fuzz target found it in 612 executions once it asked within a bound. A level counts
+      now by the bits that stand before the next one: those that say which components are there, and the
+      components that stand before it and are always there; those that say an alternative, or how many elements a
+      list has (`_Needs._lap`).
+  - **A reading.** Where PER encodes a string as one with what it contains, the Python rail reads what the string
+    contains once it has read all that stands around it, and the runtime where the string stands. Both count the
+    same, so a message is within a bound for both or for neither. Of a message that is beyond a bound and refused
+    besides, each says what it meets first, the bound or the refusal. The test rail takes either there and nowhere
+    else (`contents_as_one`).
+  - **Evidence.** Within three of seven bounds between none and 21, the runtime answers 1,389,552 questions as the
+    oracle does with the same bound, each with as much scratch memory as it tells for the bound: over 800 random
+    specifications two deep, 266 four deep and 4,838 codecs of random types by the four sets of PER, with damaged
+    encodings; 73,915 of the answers are the bound. The five messages at 2^20 have the oracle's answers. Seven types
+    that are within themselves before something that is always there have the oracle's answers for messages of
+    ones, cut at each of eight lengths. The harness in C holds for each of its encodings that there is a least
+    bound, below which the message is refused for the bound and from which on it is read as without one, and that
+    what is told grows with the bound up to what is told without one. The fuzz target asks each message within a
+    bound as well: 246,774 executions under ASan and UBSan on LLVM 23, no finding. Each defect of
+    `cgen-ecn-codec.json` and `asn1-x692-codec.json` that is new or stands on a changed line is caught by the test
+    that its row names.
+  - **Known and not fixed.** An encoder has no such bound, and needs none: it has a value for each element. What a
+    bound is to be for a protocol, its caller works out: no message has more elements without bits than it has
+    values and characters. The runtime does not say how many a message had.
+
 - **2027-01-02 — IF-5: the ECN rail that came first is retired, and X.692's codec is the one ECN rail**
   (the owner's decision; `bcir/asn1/`, `runtime/c/`, `bcir/tests/`, `tools/`).
   - **What this is.** BCIR had two ECN rails. The first wrote only, read its own form of the notation, and had

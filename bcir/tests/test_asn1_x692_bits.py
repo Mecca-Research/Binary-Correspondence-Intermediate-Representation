@@ -552,3 +552,40 @@ def test_what_a_message_and_a_specification_cost_has_bounds():
     with _at_most(ecn_spec, "MAX_MADE", 6):
         said = _refusal(_codec.__wrapped__, text)
         assert "the names stand for more than 6 classes, objects and sets" in said, said
+
+
+def test_a_caller_keeps_a_message_to_fewer_elements_without_bits():
+    """`Bounds`: a message with more elements that take no bits than a caller lets it have is refused as one beyond the
+    bound that every message has. A bound is made tighter and never wider, and it is the bound of one message."""
+    listed = "#Load ::= #CONCATENATION { n #INT (0..255), l #SEQUENCE-OF { #NUL } } line #CONCATENATION ::= { ENCODING-SPACE } "
+    listed += "l {< REFERENCE:r >} #SEQUENCE-OF ::= { REPETITION-ENCODING { REPETITION-SPACE SIZE variable-with-determinant "
+    listed += "MULTIPLE OF repetitions DETERMINED BY field-to-be-set USING r } } load #Load ::= { ENCODE STRUCTURE { l { ENCODE "
+    listed += "STRUCTURE { STRUCTURED WITH l {< n >} } WITH PER-BASIC-UNALIGNED } STRUCTURED WITH line } WITH PER-BASIC-UNALIGNED }"
+    codec = _codec(rows.dock(listed, "load"))
+    value = {"n": 9, "l": [NULL] * 9}  # nine elements, and the list, which takes no bits either
+    bits, octets = "00001001", b"\x09"
+    assert codec.bits(value) == bits
+    for most in (10, 11, 1 << 20, 1 << 40):
+        assert codec.read(bits, ecn_codec.Bounds(most)) == (value, 8)
+        assert codec.decode(octets, ecn_codec.Bounds(empty=most)) == value
+    for most in (9, 1, 0, -5):
+        said = _bound(codec.read, bits, ecn_codec.Bounds(most))
+        assert f"more than {max(most, 0)} list elements" in said, said
+        said = _bound(codec.decode, octets, ecn_codec.Bounds(most))
+        assert f"more than {max(most, 0)} list elements" in said, said
+        assert (
+            codec.read(bits) == (value, 8) and codec.decode(octets) == value
+        )  # the next message has its own bound
+    assert ecn_codec.Bounds().empty == schema.MAX_EMPTY_ELEMENTS
+    with _at_most(
+        schema, "MAX_EMPTY_ELEMENTS", 9
+    ):  # the bound that every message has is below the caller's
+        said = _bound(codec.read, bits, ecn_codec.Bounds(1000))
+        assert "more than 9 list elements" in said, said
+    # the rails that count for themselves hold to the caller's bound within the message as well
+    types = "Load ::= SEQUENCE OF SEQUENCE OF NULL"
+    per = _codec("Dock #ENCODINGS ::= PER-BASIC-UNALIGNED", types)
+    bits = per.bits([[NULL] * 3, [NULL] * 2, []])
+    assert per.read(bits, ecn_codec.Bounds(5))[0] == [[NULL] * 3, [NULL] * 2, []]
+    said = _bound(per.read, bits, ecn_codec.Bounds(4))
+    assert said.startswith("PER: ") and "more than 4 list elements" in said, said

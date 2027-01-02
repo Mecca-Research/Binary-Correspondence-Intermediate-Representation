@@ -85,11 +85,13 @@ def through(rail: str, reference: "Reference", fn, *args, **kwargs):
 class _Message:
     """The message that is being written or read: what all that is in it has taken of a bound together."""
 
-    __slots__ = ("empty", "inner", "texts")
+    __slots__ = ("empty", "inner", "most", "texts")
 
     def __init__(self) -> None:
-        #: The list elements and the characters that took no bits of it (`empty_element`).
+        #: The list elements and the characters that took no bits of it (`empty_element`), and how many of them it
+        #: may have: the bound of every message, or what a caller has set below it (`fewer_empty`).
         self.empty = 0
+        self.most = MAX_EMPTY_ELEMENTS
         #: The texts being written now that strings contain, each a part of the one before, and how many octets
         #: those have had that were a part of another (`text_within`).
         self.texts = self.inner = 0
@@ -150,14 +152,21 @@ MAX_EMPTY_ELEMENTS = 1 << 20
 
 def empty_element(rail: str, kind, many: int = 1) -> None:
     """Count `many` elements of the list, or characters of the string, `kind` that take no bits, refused
-    past MAX_EMPTY_ELEMENTS."""
+    past MAX_EMPTY_ELEMENTS, or past what a caller has set below it for this message."""
     message = _MESSAGE.get()
     message.empty += many
-    if message.empty > MAX_EMPTY_ELEMENTS:
+    if message.empty > message.most:
         raise BoundReached(
-            f"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements "
+            f"{rail}: {kind.name}: the message has more than {message.most} list elements "
             f"that take no bits, or characters that take none, the bound this decoder keeps on them"
         )
+
+
+def fewer_empty(most: int) -> None:
+    """A caller's bound on the list elements and the characters without bits of the message that is being read. A
+    bound is made tighter and never wider: above the one that the message has, it changes nothing."""
+    message = _MESSAGE.get()
+    message.most = min(message.most, max(most, 0))
 
 
 def elements_to_read(count: int, octets: int) -> int:

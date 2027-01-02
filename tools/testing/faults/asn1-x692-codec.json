@@ -21,7 +21,8 @@
   "bcir.tests.test_asn1_x692_bits:test_what_a_plan_says_of_the_sizes_of_pers_constructors",
   "bcir.tests.test_asn1_x692_bits:test_what_is_no_value_is_refused_whatever_it_is",
   "bcir.tests.test_asn1_x692_bits:test_a_field_asks_for_no_more_of_a_space_than_a_bound",
-  "bcir.tests.test_asn1_ecn_checksum:test_an_encoder_sets_a_checksum_and_a_decoder_checks_it"
+  "bcir.tests.test_asn1_ecn_checksum:test_an_encoder_sets_a_checksum_and_a_decoder_checks_it",
+  "bcir.tests.test_asn1_x692_bits:test_a_caller_keeps_a_message_to_fewer_elements_without_bits"
  ],
  "faults": [
   {
@@ -3810,6 +3811,48 @@
    "path": "bcir/asn1/ecn_codec.py",
    "old": "                    f\"{self.op.name}: {len(bits)} bits are no whole number of units (X.692 22.12.3.1)\"",
    "new": "                    f\"{len(bits)} bits are no whole number of units (X.692 22.12.3.1)\""
+  },
+  {
+   "label": "XE-1135 a caller's bound on what takes no bits that a decoder does not take",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        if bounds is not None:\n            fewer_empty(bounds.empty)\n",
+   "new": "        if False:\n            fewer_empty(bounds.empty)\n"
+  },
+  {
+   "label": "XE-1136 nor does the decoder of octets pass it on",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/ecn_codec.py",
+   "old": "        value, used = self.read(bits, bounds)\n",
+   "new": "        value, used = self.read(bits)\n"
+  },
+  {
+   "label": "XE-1137 a caller's bound that makes the bound of every message wider",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/schema.py",
+   "old": "    message.most = min(message.most, max(most, 0))\n",
+   "new": "    message.most = max(most, 0)\n"
+  },
+  {
+   "label": "XE-1138 a bound below none",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/schema.py",
+   "old": "    message.most = min(message.most, max(most, 0))\n",
+   "new": "    message.most = min(message.most, most)\n"
+  },
+  {
+   "label": "XE-1139 the bound of every message in the place of the one that this message has",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/schema.py",
+   "old": "    if message.empty > message.most:\n",
+   "new": "    if message.empty > MAX_EMPTY_ELEMENTS:\n"
+  },
+  {
+   "label": "XE-1140 a refusal that names the bound of every message, not the caller's",
+   "expects": "test_a_caller_keeps_a_message_to_fewer_elements_without_bits",
+   "path": "bcir/asn1/schema.py",
+   "old": "            f\"{rail}: {kind.name}: the message has more than {message.most} list elements \"\n",
+   "new": "            f\"{rail}: {kind.name}: the message has more than {MAX_EMPTY_ELEMENTS} list elements \"\n"
   }
  ]
 }

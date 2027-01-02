@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 from bcir.asn1 import cgen_ecn_codec as cgen
 from bcir.asn1.cgen_ecn_codec import NOTHING, NotGenerated, Shape, Shapes, Tree
-from bcir.asn1.ecn_codec import MISSING, Codec
+from bcir.asn1.ecn_codec import MISSING, Bounds, Codec, Containing
 from bcir.asn1.ecn_spec import Specification, link
 from bcir.asn1.schema import BoundReached, Contained
 from bcir.asn1.tlv import Asn1Error
@@ -31,11 +31,13 @@ _POSIX = "-D_POSIX_C_SOURCE=200809L"
 
 #: Each line of the input asks a codec by its number for one thing,
 #:
-#:     <codec> e|d|a|g <octets for the encoding> <octets of scratch memory> <a value, or octets in hex>
+#:     <codec> e|d|a|g <octets for the encoding> <octets of scratch memory> <elements without bits> <a value, or octets in hex>
 #:
 #: `e` to encode a value, `d` to decode octets, `a` to encode again what was decoded from them, and `g` the same without
 #: what the decoder says that nobody has to give. Values are as `ecn_codec_text.h` has them. `TOLD` octets of scratch
-#: memory ask for as many as the runtime tells ahead of each call. An answer is the status, the number of bits, the
+#: memory ask for as many as the runtime tells ahead of each call. A number of elements without bits is the caller's
+#: bound on them for a decoder, which is then asked by `bcir_ecn_decode_within`, and `TOLD` there is no bound of the
+#: caller's. An answer is the status, the number of bits, the
 #: octets or the value, where something is wrong and what, and how much scratch memory was told for the last call, 0
 #: where that was not asked for, with tabs between them. All that the runtime is given has its own memory of just its size, so that a
 #: sanitizer sees a step beyond any of it.
@@ -61,17 +63,29 @@ static void answer(const char *at) {
   bcir_ecn_value given;
   ecn_text shown = {NULL, 0, 0}, less = {NULL, 0, 0};
   char way = *at;
-  size_t capacity, scratch, asked, told = 0;
+  size_t capacity, scratch, asked, most, told = 0;
+  bcir_ecn_bounds bounds = {0};
+  const bcir_ecn_bounds *within = NULL;
   at += 2;
   capacity = ecn_read_size(&at);
   scratch = asked = ecn_read_size(&at);
+  most = ecn_read_size(&at);
+  if (most != (size_t)-1) {
+    bounds.empty = (uint32_t)most;
+    within = &bounds;
+  }
   if (way == 'e') {
     ecn_read_value(&at, &given);
     read = &given;
   } else {
     size_t size = strlen(at) / 2u;
-    if (asked == (size_t)-1) scratch = told = bcir_ecn_decode_scratch(codec, size);
-    status = bcir_ecn_decode(codec, ecn_read_octets(&at, size), size, &read, &bits, ecn_room(scratch), scratch, &why);
+    const uint8_t *octets = ecn_read_octets(&at, size);
+    if (asked == (size_t)-1 && within == NULL) scratch = told = bcir_ecn_decode_scratch(codec, size);
+    if (asked == (size_t)-1 && within != NULL) scratch = told = bcir_ecn_decode_scratch_within(codec, within, size);
+    if (within == NULL)
+      status = bcir_ecn_decode(codec, octets, size, &read, &bits, ecn_room(scratch), scratch, &why);
+    else
+      status = bcir_ecn_decode_within(codec, within, octets, size, &read, &bits, ecn_room(scratch), scratch, &why);
   }
   if (way == 'g' && status == BCIR_ECN_OK) {
     ecn_show_value(&less, read, ECN_NEEDED);
@@ -148,6 +162,8 @@ class Question(NamedTuple):
     marked: str | None = None
     capacity: int = 1 << 16
     scratch: int = 1 << 17
+    #: The caller's bound on the elements without bits of a message that is read (`bcir_ecn_bounds`), where it has one.
+    empty: int | None = None
 
 
 def written(tree: Tree) -> str:
@@ -255,12 +271,30 @@ def _runtime(compiler: str, flags: tuple[str, ...]) -> tempfile.TemporaryDirecto
     return place
 
 
+def contents_as_one(codec: Codec) -> bool:
+    """Whether PER encodes as one a string of the plan with what it contains. The Python rail reads what such a string
+    contains once it has read all that stands around it (`PerLeaf._read`), and the runtime where the string stands. Both
+    count the same of a message, which is within a caller's bound for both or for neither. But of a message that is
+    beyond the bound and refused besides, each says what it meets first."""
+    seen, waiting = set(), [codec.whole.op]
+    while waiting:
+        op = waiting.pop()
+        if id(op) in seen:
+            continue
+        seen.add(id(op))
+        if isinstance(op, Containing) and getattr(op, "as_one", False):
+            return True
+        waiting += cgen._parts_of(op)
+    return False
+
+
 class Rail:
     """The program that has the tables of some codecs."""
 
     def __init__(self, codecs: Iterable[Codec], compiler: str, flags=("-O0",)):
         codecs = list(codecs)
         self.shapes = [Shapes().of(codec.whole.op) for codec in codecs]
+        self.later = [contents_as_one(codec) for codec in codecs]
         self.made = cgen.generate({f"c{i}": codec for i, codec in enumerate(codecs)}, prefix="t_")
         self._place = tempfile.TemporaryDirectory(prefix="bcir-ecn-")
         names = ", ".join(f"&{one}" for one in self.made.entry_points)
@@ -279,9 +313,9 @@ class Rail:
         _compiled(compiler, flags, *given)
 
     def _line(self, question: Question) -> str:
-        i, way, given, _, capacity, scratch = question
+        i, way, given, _, capacity, scratch, empty = question
         body = written(self.shapes[i].tree(given)) if way == "e" else octets_of(given).hex()
-        return f"{i} {way} {capacity} {scratch} {body}\n"
+        return f"{i} {way} {capacity} {scratch} {TOLD if empty is None else empty} {body}\n"
 
     def ask(self, questions: list[Question]) -> list[Answer]:
         lines = [self._line(one) for one in questions]
@@ -317,13 +351,15 @@ def specification(text: str, types: str = "", extensions=()) -> Specification:
     return link(text, modules, set(extensions))
 
 
-def told(codec: Codec, way: str, given) -> tuple[str, object]:
+def told(codec: Codec, way: str, given, empty: int | None = None) -> tuple[str, object]:
     """What the oracle says to a question: "OK" with bits, or with a value and how many bits it has, or the verdict of
-    the runtime that its refusal is, and that."""
+    the runtime that its refusal is, and that. `empty` is the caller's bound on the elements without bits of what is
+    read."""
     try:
         if way == "e":
             return "OK", codec.bits(given)
-        got = codec.read(given + "0" * (-len(given) % 8))
+        bounds = None if empty is None else Bounds(empty)
+        got = codec.read(given + "0" * (-len(given) % 8), bounds)
         return "OK", got if way == "d" else codec.bits(got[0])
     except BoundReached as refusal:
         return "BOUND", str(refusal)
@@ -363,14 +399,21 @@ def _needed(shape: Shape, value, shown: tuple):
 
 
 def answered(
-    shape: Shape, codec: Codec, question: Question, got: Answer, read: Answer | None = None
+    shape: Shape,
+    codec: Codec,
+    question: Question,
+    got: Answer,
+    read: Answer | None = None,
+    later: bool = False,
 ) -> tuple[bool, tuple]:
     """Whether the program answers as the oracle, whose verdict that is. Where the oracle reads a value that the runtime has
     no form for, that is RANGE. An absent component has its DEFAULT whole there, with those of its own components. What is
-    left of a value without its marks is written as the oracle writes just that; `read` is what the program has read then."""
+    left of a value without its marks is written as the oracle writes just that; `read` is what the program has read then.
+    Under a caller's bound a message that is refused without it too is wrong in two ways; where the two rails read in
+    another order (`later`, which is `contents_as_one`), each may say either."""
     way, given = question.way, question.given
     marks = read is not None and read.status == "OK"
-    verdict, said = told(codec, "d" if marks else way, given)
+    verdict, said = told(codec, "d" if marks else way, given, question.empty)
     if marks and verdict == "OK":
         verdict, said = told(codec, "e", _needed(shape, said[0], _parsed(read.body)))
     fine = got.status == verdict
@@ -385,6 +428,9 @@ def answered(
         fine = fine and question.marked in (None, got.body)
     elif fine and verdict == "OK":
         fine = (got.bits, got.body) == (len(said), octets_of(said).hex())
+    if not fine and later and question.empty is not None and way != "e":
+        twice = {"BOUND", "REFUSED"}
+        fine = {verdict, got.status} == twice and told(codec, "d", given)[0] == "REFUSED"
     return fine, (verdict, value_shown(said, 300))
 
 
@@ -399,14 +445,15 @@ def differences(
     differ, read, again = [], {}, {}
     for question, got in zip(questions, rail.ask(questions)):
         i, way, given, *_ = question
+        asked = i, given, question.empty
         if way == "d":
-            read[i, given] = got
+            read[asked] = got
         elif way == "a":
-            again[i, given] = got.status
-        before = read.get((i, given)) if way == "g" else None
-        fine, said = answered(rail.shapes[i], codecs[i], question, got, before)
+            again[asked] = got.status
+        before = read.get(asked) if way == "g" else None
+        fine, said = answered(rail.shapes[i], codecs[i], question, got, before, rail.later[i])
         fine = fine or (damaged and way != "e" and (got.status, said[0]) == ("RANGE", "REFUSED"))
-        if way == "g" and again.get((i, given)) == "OK":
+        if way == "g" and again.get(asked) == "OK":
             fine = fine and got.status == "OK"
         counts[way, got.status] += 1
         if not fine:

@@ -381,6 +381,10 @@ typedef struct bcir_ecn_parts {
   const bcir_ecn_align *each;
   uint8_t bitmap;
   uint8_t canonical; /* 0 for the rules that leave a DEFAULT to the sender */
+  /* Whether PER encodes the type as one, with all that is in it. What takes no bits is counted for the whole message
+   * (BCIR_ECN_BOUND): each element that is read, and within such a type the elements of lists and the characters of
+   * strings alone, as the Python rail counts them there. */
+  uint8_t as_one;
 } bcir_ecn_parts;
 
 typedef struct bcir_ecn_chosen { /* 22.6 */
@@ -493,6 +497,7 @@ struct bcir_ecn_whole { /* 25 */
 typedef struct bcir_ecn_contents { /* 22.11: a string of bits, or of `octets`, contains a complete encoding */
   const bcir_ecn_whole *whole;
   uint8_t octets;
+  uint8_t as_one; /* whether PER encodes the string as one with what it contains, as `bcir_ecn_parts` has it */
 } bcir_ecn_contents;
 
 typedef struct bcir_ecn_per { /* what a set of PER encodes itself */
@@ -614,12 +619,44 @@ const bcir_ecn_value *bcir_ecn_part(const bcir_ecn_value *value, size_t i);
  * What is told is enough for every message or value of the size that is given, so it is more than most of them take:
  * about two to four times for one whose size is fixed or bounded. Three things make it more than that. A structure
  * that stands within itself is counted as deep as the bits of the message, or the values of the value, let it go, up
- * to the 64 levels that every rail has. An element of a list counts by the fewest bits that it can have. And where the
+ * to the 64 levels that every rail has: of a message the bits that stand before the next level, since one that is cut
+ * has nothing of what stands behind. An element of a list counts by the fewest bits that it can have. And where the
  * tables have elements that take no bits, a decoder is told what 2^20 of them take, which is how many a message may
- * have (BCIR_ECN_BOUND beyond them): no smaller amount is enough for every message, whatever its size. */
+ * have (BCIR_ECN_BOUND beyond them): no smaller amount is enough for every message, whatever its size. A caller that
+ * takes fewer of them says so with its own bounds, below, and is told what is enough for the messages that it takes. */
 
 /* For `bcir_ecn_decode` of a message of `size` octets. */
 size_t bcir_ecn_decode_scratch(const bcir_ecn_codec *codec, size_t size);
+
+/* --- bounds that a caller sets ------------------------------------------------------------------------------------ *
+ *
+ * A bound of this runtime is for any message of any specification, so it is wide: 2^20 elements that take no bits.
+ * A caller that knows its messages to have fewer of them sets its own. A message beyond it is answered as one beyond
+ * the runtime's bound is, with BCIR_ECN_BOUND, and `bcir_ecn_decode_scratch_within` tells what is enough for every
+ * message of a size that is within it, which for tables with such elements is far less than for any message. A
+ * message within the bound is read as it is without one.
+ *
+ * What is counted is what the runtime counts for its own bound, and what the Python rail counts (`ecn_codec.Bounds`):
+ * each element that is read in no bits, the message itself among them, and each character of a string of PER that
+ * takes none. Within a type that PER encodes as one, with all that is in it, these are the elements of its lists and
+ * such characters alone: no component, no alternative and not what a string contains. Where an object of the
+ * specification encodes a part, each component and alternative that takes no bits counts as well. No message has
+ * more of them than it has values and characters, so a caller that knows how many those are at the most has a bound.
+ *
+ * A bound is made tighter and never wider: one above the runtime's is the runtime's. Bounds that are NULL are the
+ * runtime's, and a call with them is the call without. */
+typedef struct bcir_ecn_bounds {
+  uint32_t empty; /* the most elements that take no bits, and characters that take none, that one message may have */
+} bcir_ecn_bounds;
+
+/* `bcir_ecn_decode` of a message within `bounds`. */
+bcir_ecn_status bcir_ecn_decode_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, const uint8_t *data,
+                                       size_t size, const bcir_ecn_value **value, uint64_t *bits, void *scratch,
+                                       size_t room, bcir_ecn_why *why);
+
+/* For `bcir_ecn_decode_within` of a message of `size` octets within the same `bounds`: no more than
+ * `bcir_ecn_decode_scratch` tells, and no more for tighter bounds than for wider ones. */
+size_t bcir_ecn_decode_scratch_within(const bcir_ecn_codec *codec, const bcir_ecn_bounds *bounds, size_t size);
 
 /* For `bcir_ecn_encode` of a value that is made of `values` values in all, itself and each element, alternative and
  * component among them, a component whether it is there or not, into `capacity` octets. A value whose encoding is

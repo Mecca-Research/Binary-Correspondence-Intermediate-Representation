@@ -40,6 +40,12 @@ the tables have what `per` and `ecn_builtin` have:
   object of the specification encodes something within the set, `ecn_builtin` refuses the plan, and so does this module,
   in its words. A DEFAULT that is written is refused when the structure has been read where the Python rail has the
   structure as one, and at once where it has each component by itself; the tables say which (`canonical`).
+* What takes no bits is counted as the Python rail counts it, for the bound that every message has and for one that a
+  caller sets (`ecn_codec.Bounds`, `bcir_ecn_bounds`): each element that is read, and within a type that the Python
+  rail has as one operation the elements of lists and the characters of strings alone, as `per` counts them. The
+  tables say where that is (`as_one`). What a string contains the Python rail reads once it has read the type that
+  it has as one, and the runtime where the string stands: a message that is beyond a bound and refused besides is
+  refused by both, and each says what it meets first.
 
 The shape of the values comes from the plan as well (`Shape`). It says in which order the runtime has the components of a
 structure, and gives a value of the Python rail in the form that the runtime has. A set in order is read in the order of
@@ -51,6 +57,7 @@ at once, and what lasts of a message for each octet and of a value for each of i
 
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
@@ -633,7 +640,8 @@ class _Needs:
     times is an element of a list, or a structure within itself: each such time takes bits of its own, no fewer than
     `_least` finds, or it is an element without bits, which the runtime counts for the whole message; an encoder has a
     value for each. The octets of strings are counted by their elements, and what is kept of whole encodings by the
-    octets of these."""
+    octets of these. How deep a decoder is within a structure is another count: a message that is cut has nothing of
+    what stands behind the next level, so a level pays with the bits that stand before it (`_lap`)."""
 
     def __init__(self, plan: _Plan, whole: Whole):
         self.plan, self.ops = plan, plan.ops
@@ -642,6 +650,7 @@ class _Needs:
             one.category == "characterstring" for op in self.ops for one in _told_by(op)
         )
         self.loops = plan._loops()
+        self._sures: dict[int, int] = {}
         #: What an operation leads to each time that it is at work; of these the elements of a list, and what leads
         #: back into a structure that the plan is within already.
         self.parts: dict[int, list[Op]] = {}
@@ -696,7 +705,7 @@ class _Needs:
         every += _RECORD * any(_in_order(op) for op in self.ops)
         self.deep = at_work[id(first)] + run + max(read.values())
         self.again = max((at_work[id(one)] for one in again), default=0) * max(plan.within.values())
-        self.lap = self._lap(again, least)
+        self.lap = self._lap()
         self.read = read[id(first)] + standing + 2 * _VALUE + 64
         self.read_each = 8 * rate + data * (1 + strings) + turns
         self.read_empty = max(
@@ -733,30 +742,66 @@ class _Needs:
             out[id(op)] = of(op, [out[id(one)] for one in parts])
         return out
 
-    def _lap(self, units: list[Op], least: dict[int, int]) -> int:
-        """The fewest bits of one time around the plan: each of the structures that it leads through on a way back to
-        where it was takes its own."""
+    def _lap(self) -> int:
+        """The fewest bits of one time around the plan: on the lightest way that leads back to where it began, what
+        stands before each part that the way goes through (`_before`). A decoder is within a structure as often as the
+        bits that it has read pay for, also where the message is cut and what stands behind never comes."""
+        before = {id(op): self._before(op) for op in self.ops if id(op) in self.loops}
         far = float("inf")
-        reach: dict[int, set[int]] = {}
-        for unit in units:
-            seen, waiting, found = {id(unit)}, [unit], set()
-            for op in waiting:
-                cut = self.back[id(op)] + self.elements[id(op)]
-                found |= {id(one) for one in cut}
+        best = far
+        for start in self.ops:
+            if id(start) not in self.loops or not best:
+                continue
+            reached = {id(start): 0}
+            waiting: list[tuple[int, int, Op]] = [(0, 0, start)]
+            while waiting:
+                bits, _, op = heapq.heappop(waiting)
+                if bits > reached[id(op)] or bits >= best:
+                    continue
                 for one in self.parts[id(op)]:
-                    if id(one) not in seen and not _among(one, cut):
-                        seen.add(id(one))
-                        waiting.append(one)
-            reach[id(unit)] = found
-        names = list(reach)
-        dist = {a: {b: least[a] if b in reach[a] else far for b in names} for a in names}
-        for k in names:
-            for a in names:
-                for b in names:
-                    if dist[a][k] + dist[k][b] < dist[a][b]:
-                        dist[a][b] = dist[a][k] + dist[k][b]
-        around = min((dist[a][a] for a in names), default=far)
-        return 0 if around == far else int(around)
+                    if id(one) not in self.loops:
+                        continue
+                    more = bits + before[id(op)].get(id(one), 0)
+                    if one is start:
+                        best = min(best, more)
+                    elif more < reached.get(id(one), far):
+                        reached[id(one)] = more
+                        heapq.heappush(waiting, (more, len(reached), one))
+        return 0 if best == far else int(best)
+
+    def _before(self, op: Op) -> dict[int, int]:
+        """For the parts of an operation no more bits than stand before each where a decoder comes to it. Of a
+        structure of PER these are the bits that say which components are there, and the components that stand before
+        it and are always there; of a choice the bits that say the alternative, of a list those that say how many
+        elements it has. Nothing else is counted on: what an object of a specification encodes stands where that
+        says, and what a string contains stands in the string."""
+        if isinstance(op, PerParts):
+            out: dict[int, int] = {}
+            bits = self._least(op)
+            for _, member in op._sequence():
+                out.setdefault(id(member.op), bits)  # the first place at which it stands
+                if member.optional is None and not member.mapped:
+                    bits += self._sure(member.op)
+            return out
+        if isinstance(op, (PerChoice, PerList)):
+            return dict.fromkeys(map(id, self.parts[id(op)]), self._least(op))
+        return {}
+
+    def _sure(self, op: Op) -> int:
+        """No more bits than a type always has that PER encodes: its own, and of a structure those of the components
+        that are always there. What leads back into itself has none to count on."""
+        held = self._sures.get(id(op))
+        if held is not None:
+            return held
+        self._sures[id(op)] = 0
+        bits = self._least(op) if isinstance(op, (PerLeaf, PerParts, PerChoice, PerList)) else 0
+        if isinstance(op, PerParts):
+            there = (one for one in op.members if one.optional is None and not one.mapped)
+            bits += sum(self._sure(member.op) for member in there)
+        elif isinstance(op, PerChoice):
+            bits += min((self._sure(member.op) for member in op.members), default=0)
+        self._sures[id(op)] = bits
+        return bits
 
     @staticmethod
     def _all(op: Op, parts: list[int]) -> int:
@@ -997,17 +1042,17 @@ def _element(op: Op, wants: tuple[Want, ...]) -> tuple[bool, list[tuple[Op, tupl
 #: The members of the header's structures that have fewer than 64 bits, all of them without a sign.
 _NARROW = {
     8: """align.any blank.filled box.fixed box.option box.reversal box.sure chain.count chain.reversible checksum.how
-        checksum.octets checksum.whole chosen.aligned chosen.led code.count code.size contents.octets gone.side
-        limits.form limits.least limits.most link.chosen list.aligned list.ends list.known list.most list.sorted
-        mapping.chosen mapping.each mapping.how mapping.to member.eager member.given member.mapped member.whole
-        number.backwards number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless order.how
-        pads.left pair.size pair.to_size parts.bitmap parts.canonical pattern.any pattern.other per.aligned per.bits
-        per.form per.least per.most per.octets per.on_octet replaced.whole row.size step.flag step.op step.text
-        string.form string.turned string.width told.by told.form told.sets value.form value.mark want.used
-        whole.ignore whole.reversal whole.strict""",
+        checksum.octets checksum.whole chosen.aligned chosen.led code.count code.size contents.as_one contents.octets
+        gone.side limits.form limits.least limits.most link.chosen list.aligned list.ends list.known list.most
+        list.sorted mapping.chosen mapping.each mapping.how mapping.to member.eager member.given member.mapped
+        member.whole number.backwards number.is_signed number.tag op.carries op.frames op.kind op.noted order.endless
+        order.how pads.left pair.size pair.to_size parts.as_one parts.bitmap parts.canonical pattern.any pattern.other
+        per.aligned per.bits per.form per.least per.most per.octets per.on_octet replaced.whole row.size step.flag
+        step.op step.text string.form string.turned string.width told.by told.form told.sets value.form value.mark
+        want.used whole.ignore whole.reversal whole.strict""",
     16: """codec.keys codec.withins frame.key frame.slots head.key op.within replaced.absent replaced.key
         replaced.layers told.key told.slot want.first want.slots want.ways""",
-    32: """align.unit bits.size box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
+    32: """align.unit bits.size bounds.empty box.unit handle.positions handle.spans handle.unit held.at held.parts layer.at
         layer.parts layer.strays letters.ranges limits.numbers mapping.count mapping.given mapping.parts mapping.rest
         mapping.strays member.gones member.number order.parts pads.aside parts.heads parts.members per.codes
         needs.lap per.numbers pointer.unit share.part step.count step.pad step.size string.backs string.codes
@@ -1771,6 +1816,7 @@ class _Tables:
             each=self._align(op.each),
             bitmap=mapped,
             canonical=canonical,
+            as_one=isinstance(op, PerParts) and op.as_one,
         )
 
     def _chosen(self, op: Alternatives) -> str:
@@ -1788,6 +1834,7 @@ class _Tables:
             member=self._array("member", members),
             order=self._indices(order),
             members=len(members),
+            as_one=isinstance(op, PerChoice) and op.as_one,
         )
         led = any(one.shown is not None and one.shown.led for one in op.members)
         return _struct("chosen", parts=parts, by=by, aligned=aligned, led=led)
@@ -1985,7 +2032,8 @@ class _Tables:
                 f"{op.name}: BCIR writes no tables for contents by the rules after ENCODED BY (X.692 22.11.2.2)"
             )
         octets = op.kind.universal == Universal.OCTET_STRING
-        return _struct("contents", whole=self._whole(op.whole), octets=octets)
+        as_one = getattr(op, "as_one", False)
+        return _struct("contents", whole=self._whole(op.whole), octets=octets, as_one=as_one)
 
     def _op(self, op: Op) -> str:
         return f"&{self._ops}[{self.plan.number[id(op)]}]"

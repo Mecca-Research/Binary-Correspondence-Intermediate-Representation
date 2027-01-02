@@ -56,7 +56,9 @@
 >   were taken up: no rule of the standards writes the header.
 >   The C codec tells ahead how much scratch memory is enough: the generator counts it into the tables, and
 >   `bcir_ecn_decode_scratch` and `bcir_ecn_encode_scratch` add it up for a message or a value of a size
->   (2027-01-01).
+>   (2027-01-01). A caller that lets a message have fewer elements without bits than the 2^20 of every message
+>   says so, and is told what is enough for those messages (`bcir_ecn_decode_within`,
+>   `bcir_ecn_decode_scratch_within`, the oracle's `ecn_codec.Bounds`; 2027-01-02).
 >
 > **Where each rule fits (2027-01-01).** [`research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md`](research/BCIR_ENCODING_RULE_PLACEMENT_2027-01-01.md)
 > places each encoding rule on the boundaries of BCIR's own system, by what a boundary requires and then by octets: ECN

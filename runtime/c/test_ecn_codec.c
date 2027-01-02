@@ -83,6 +83,19 @@ static answer decode(const bcir_ecn_codec *codec, const uint8_t *octets, size_t 
   return a;
 }
 
+/* The same within a caller's bound on the elements that take no bits. */
+static answer decode_within(const bcir_ecn_codec *codec, uint32_t empty, const uint8_t *octets, size_t size,
+                            size_t scratch) {
+  bcir_ecn_bounds bounds;
+  answer a;
+  memset(&a, 0, sizeof a);
+  bounds.empty = empty;
+  a.why.where = a.why.what = "";
+  a.status = bcir_ecn_decode_within(codec, &bounds, octets, size, &a.value, &a.bits, ecn_room(scratch), scratch, &a.why);
+  has_a_cause(&a);
+  return a;
+}
+
 static answer encode(const bcir_ecn_codec *codec, const bcir_ecn_value *value, size_t capacity, size_t scratch) {
   answer a;
   memset(&a, 0, sizeof a);
@@ -245,6 +258,7 @@ static void test_arguments_that_are_missing(void) {
   uint8_t out[1] = {0};
   uint64_t bits = 9;
   bcir_ecn_why why = {"before", "before"};
+  const bcir_ecn_bounds few = {0};
   CHECK(bcir_ecn_encode(NULL, value, out, 1, &bits, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no codec");
   CHECK(bits == 0 && why.where == NULL && why.what == NULL, "what an answer without a cause has");
   CHECK(bcir_ecn_encode(codec, NULL, out, 1, &bits, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no value");
@@ -261,6 +275,20 @@ static void test_arguments_that_are_missing(void) {
   CHECK(bcir_ecn_decode(codec, NULL, 0, &read, &bits, scratch, SCRATCH, &why) == BCIR_ECN_REFUSED && read == NULL,
         "no octets are an encoding that is cut");
   CHECK(bcir_ecn_decode(codec, out, 1, &read, &bits, scratch, SCRATCH, NULL) == BCIR_ECN_OK && reads(read, text), text);
+  /* within bounds: the same, and no bounds are the runtime's own */
+  bits = 9;
+  CHECK(bcir_ecn_decode_within(NULL, &few, out, 1, &read, &bits, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no codec");
+  CHECK(bits == 0 && read == NULL && why.where == NULL && why.what == NULL, "what such an answer has");
+  CHECK(bcir_ecn_decode_within(codec, &few, NULL, 1, &read, &bits, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no octets");
+  CHECK(bcir_ecn_decode_within(codec, &few, out, 1, NULL, &bits, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no place");
+  CHECK(bcir_ecn_decode_within(codec, &few, out, 1, &read, NULL, scratch, SCRATCH, &why) == BCIR_ECN_ARG, "no bits");
+  CHECK(bcir_ecn_decode_within(codec, &few, out, 1, &read, &bits, NULL, 0, &why) == BCIR_ECN_ARG, "no scratch memory");
+  CHECK(bcir_ecn_decode_within(codec, NULL, out, 1, &read, &bits, scratch, SCRATCH, NULL) == BCIR_ECN_OK &&
+            reads(read, text),
+        "no bounds");
+  CHECK(bcir_ecn_decode_within(codec, &few, out, 1, &read, &bits, scratch, SCRATCH, NULL) == BCIR_ECN_OK &&
+            reads(read, text),
+        "a bound that the message is within");
   ecn_clean();
 }
 
@@ -437,6 +465,7 @@ static size_t values_in(const bcir_ecn_value *value) {
  * encoding its value, and what is refused is refused for what it is. A longer message is told no less. Nothing is told
  * without a codec or for tables without their needs, and more than a machine can address is SIZE_MAX. */
 static void test_the_scratch_memory_that_is_told(void) {
+  static const uint32_t kMost[] = {0u, 1u, 7u, 65535u, (1u << 20) - 1u, 1u << 20, (1u << 20) + 1u, UINT32_MAX};
   bcir_ecn_needs needs = *ecn_fixture_tree.needs;
   patched p;
   size_t i, size, told;
@@ -510,6 +539,17 @@ static void test_the_scratch_memory_that_is_told(void) {
   needs.read_empty = 40; /* elements without bits: as many as a message may have, and the one that is one too many */
   CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == told + 11u + 2u * 13u + 40u * (((size_t)1 << 20) + 1u),
         "elements without bits");
+  /* within a caller's bound as many as that lets a message have: no bounds, and a bound beyond the runtime's, are the
+   * runtime's own */
+  for (i = 0; i < COUNT(kMost); i++) {
+    bcir_ecn_bounds bounds;
+    size_t most = kMost[i] > ((size_t)1 << 20) ? (size_t)1 << 20 : kMost[i];
+    bounds.empty = kMost[i];
+    CHECK(bcir_ecn_decode_scratch_within(&p.codec, &bounds, 2) == told + 11u + 2u * 13u + 40u * (most + 1u),
+          "elements without bits within a bound");
+  }
+  CHECK(bcir_ecn_decode_scratch_within(&p.codec, NULL, 2) == bcir_ecn_decode_scratch(&p.codec, 2), "no bounds");
+  CHECK(bcir_ecn_decode_scratch_within(NULL, NULL, 2) == 0u, "no codec and no bounds");
   CHECK(bcir_ecn_encode_scratch(&p.codec, 2, 3) == told + 17u + 2u * 19u + 3u * 23u, "which an encoder has values for");
   needs.read_each = UINT64_MAX / 2u; /* more than any memory */
   CHECK(bcir_ecn_decode_scratch(&p.codec, 2) == SIZE_MAX && bcir_ecn_decode_scratch(&p.codec, 3) == SIZE_MAX, "more");
@@ -528,6 +568,58 @@ static void test_the_scratch_memory_that_is_told(void) {
   CHECK(bcir_ecn_encode_scratch(&p.codec, 9, 0) == SIZE_MAX && bcir_ecn_decode_scratch(&p.codec, 0) == SIZE_MAX,
         "more levels");
   ecn_clean();
+}
+
+/* A caller's bound on the elements that take no bits (`bcir_ecn_bounds`): each encoding of the cases has a least bound
+ * within which it is read. Within that and any greater one it is read as without a bound, with the scratch memory that
+ * is told for the bound, which is no more than is told without one and no less than for a smaller bound; within any
+ * smaller one it is refused for the bound, and for nothing else. What is refused without a bound is refused within
+ * one. */
+static void test_a_bound_that_a_caller_sets(void) {
+  enum { MOST = 12 };
+  size_t i, size, counted = 0;
+  uint32_t most;
+  for (i = 0; i < COUNT(kWritten); i++, ecn_clean()) {
+    const sample *of = &kWritten[i];
+    const uint8_t *octets = octets_of(of->octets, &size);
+    const size_t all = bcir_ecn_decode_scratch(of->codec, size);
+    size_t before = 0;
+    uint32_t least = MOST + 1u;
+    for (most = 0; most <= MOST; most++) {
+      bcir_ecn_bounds bounds;
+      size_t told;
+      answer a;
+      bounds.empty = most;
+      told = bcir_ecn_decode_scratch_within(of->codec, &bounds, size);
+      a = decode_within(of->codec, most, octets, size, told);
+      CHECK(told > 0u && told >= before && told <= all, "what is told within a bound");
+      before = told;
+      if (a.status == BCIR_ECN_OK && least > MOST) least = most;
+      if (most < least) {
+        CHECK(a.status == BCIR_ECN_BOUND && a.value == NULL && a.bits == 0u, of->name);
+      } else {
+        CHECK(a.status == BCIR_ECN_OK && a.bits == of->bits && reads(a.value, of->read), of->name);
+      }
+    }
+    CHECK(least <= MOST, of->name);
+    counted += least;
+    for (most = 1u << 20; most != 0u; most = most == UINT32_MAX ? 0u : UINT32_MAX) {
+      bcir_ecn_bounds bounds;
+      answer a;
+      bounds.empty = most;
+      CHECK(bcir_ecn_decode_scratch_within(of->codec, &bounds, size) == all, "the runtime's own bound");
+      a = decode_within(of->codec, most, octets, size, all);
+      CHECK(a.status == BCIR_ECN_OK && a.bits == of->bits && reads(a.value, of->read), of->name);
+    }
+  }
+  CHECK(counted > 0u, "no case has an element without bits");
+  for (i = 0; i < COUNT(kUnread); i++, ecn_clean()) {
+    const uint8_t *octets = octets_of(kUnread[i].octets, &size);
+    for (most = 0; most <= MOST; most += 3u) {
+      answer a = decode_within(kUnread[i].codec, most, octets, size, SCRATCH);
+      CHECK(a.status == BCIR_ECN_BOUND || refused(&a, kUnread[i].where), kUnread[i].name);
+    }
+  }
 }
 
 /* What bcir/asn1/cgen_ecn_codec.py does not write: an operation that there is not, and nothing kept of a component that
@@ -616,6 +708,7 @@ int main(int argc, char **argv) {
   test_a_value_that_is_put_together_wrong();
   test_a_set_that_says_more_elements_than_the_memory_holds();
   test_the_scratch_memory_that_is_told();
+  test_a_bound_that_a_caller_sets();
   test_tables_that_nothing_generates();
   if (failures) {
     fprintf(stderr, "test_ecn_codec: %d failure(s)\n", failures);

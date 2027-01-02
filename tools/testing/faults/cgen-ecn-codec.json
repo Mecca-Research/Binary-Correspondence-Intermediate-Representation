@@ -39,7 +39,13 @@
   "bcir.tests.test_cgen_ecn_codec:test_an_output_that_is_too_small_takes_no_more_scratch_memory_than_is_told_for_it",
   "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_for_long_lists_of_small_elements",
   "bcir.tests.test_cgen_ecn_codec:test_a_type_that_contains_itself_by_compiled_tables",
-  "bcir.tests.test_cgen_ecn_codec:test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare"
+  "bcir.tests.test_cgen_ecn_codec:test_a_null_whose_space_the_whole_encoding_ends_has_no_bits_to_spare",
+  "bcir.tests.test_cgen_ecn_codec:test_a_callers_bound_on_what_takes_no_bits_is_the_oracles_for_random_specifications",
+  "bcir.tests.test_cgen_ecn_codec:test_a_callers_bound_on_what_takes_no_bits_is_the_oracles_for_random_types",
+  "bcir.tests.test_cgen_ecn_codec:test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_within_a_bound_is_small_and_enough",
+  "bcir.tests.test_cgen_ecn_codec:test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself",
+  "bcir.tests.test_cgen_ecn_codec:test_a_message_beyond_a_bound_and_refused_besides_is_refused_by_both_rails"
  ],
  "faults": [
   {
@@ -1285,7 +1291,7 @@
    "label": "CX-178 an element without bits that nobody counts",
    "expects": "test_what_a_message_announces_costs_what_the_header_says",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "    if (m->pos == f->pos && !count_empty(m, 1u, f->op->name)) return;\n",
+   "old": "    if (m->pos == f->pos && !f->uncounted && !count_empty(m, 1u, f->op->name)) return;\n",
    "new": ""
   },
   {
@@ -1376,8 +1382,8 @@
    "label": "CX-191 more elements of a string or a list than a message may have without bits (one more than the bound)",
    "expects": "test_what_a_message_announces_costs_what_the_header_says",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY - (uint32_t)many)\n",
-   "new": "  if (many > MAX_EMPTY || m->empties > MAX_EMPTY + 1u - (uint32_t)many)\n"
+   "old": "  if (many > m->most || m->empties > m->most - (uint32_t)many)\n",
+   "new": "  if (many > m->most || m->empties > m->most + 1u - (uint32_t)many)\n"
   },
   {
    "label": "CX-192 any other pattern than that of FALSE looked for where the space begins (23.3.3.1)",
@@ -1572,8 +1578,8 @@
    "label": "CX-219 a member of a list's table that the generator takes for wider",
    "expects": "test_the_generator_knows_the_numbers_and_the_widths_of_the_header",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "list.known list.most list.sorted\n",
-   "new": "list.known list.most\n"
+   "old": "list.known list.most\n        list.sorted mapping.chosen",
+   "new": "list.known list.most\n        mapping.chosen"
   },
   {
    "label": "CX-220 the zeros before an octet not written (X.691 11.1.4)",
@@ -2272,15 +2278,15 @@
    "label": "CX-319 a structure within itself taken for one that takes no bit each time",
    "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "        self.lap = self._lap(again, least)\n",
+   "old": "        self.lap = self._lap()\n",
    "new": "        self.lap = 0\n"
   },
   {
-   "label": "CX-320 the bits of a way around the plan taken from the first structure on it",
-   "expects": "test_what_the_generator_counts_for_small_plans_is_what_its_rules_say",
+   "label": "CX-320 a way around the plan that leads through more than one operation is not found",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself",
    "path": "bcir/asn1/cgen_ecn_codec.py",
-   "old": "                    if dist[a][k] + dist[k][b] < dist[a][b]:\n",
-   "new": "                    if False:\n"
+   "old": "                    elif more < reached.get(id(one), far):\n",
+   "new": "                    elif False:\n"
   },
   {
    "label": "CX-321 the value that a decoder tells not counted",
@@ -2510,15 +2516,15 @@
    "label": "CX-353 elements without bits counted one fewer than a message may have before it is refused",
    "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));\n",
-   "new": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY)));\n"
+   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)most_empty(bounds) + 1u)));\n",
+   "new": "  return told(and_more(total, times(n->read_empty, (uint64_t)most_empty(bounds))));\n"
   },
   {
    "label": "CX-354 elements without bits not counted by the runtime",
    "expects": "test_the_scratch_memory_that_is_told_is_enough_as_deep_and_as_empty_as_a_message_may_be",
    "path": "runtime/c/bcir_ecn_codec.c",
-   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));\n",
-   "new": "  return told(total);\n"
+   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)most_empty(bounds) + 1u)));\n",
+   "new": "  (void)bounds;\n  return told(total);\n"
   },
   {
    "label": "CX-355 a value counted 63 levels deep at the most for an encoder",
@@ -2589,6 +2595,104 @@
    "path": "runtime/c/bcir_ecn_codec.c",
    "old": "  if (!least(m, op, size, at, &last)) return;\n  if (!b->filled && !spare(m, op, stop - at - size)) return;\n",
    "new": "  if (!least(m, op, size, at, &last)) return;\n  stop = last;\n  if (!b->filled && !spare(m, op, stop - at - size)) return;\n"
+  },
+  {
+   "label": "CX-365 a caller's bound on what takes no bits that the decoder does not take",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  m->most = most_empty(bounds);\n",
+   "new": "  (void)bounds;\n"
+  },
+  {
+   "label": "CX-366 a caller's bound beyond the runtime's own taken as it is, which makes it wider",
+   "expects": "test_the_harness_in_c_says_that_all_holds_and_answers_as_the_oracle",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return bounds == NULL || bounds->empty > MAX_EMPTY ? MAX_EMPTY : bounds->empty;\n",
+   "new": "  return bounds == NULL ? MAX_EMPTY : bounds->empty;\n"
+  },
+  {
+   "label": "CX-367 what is told within a bound is what is told without one",
+   "expects": "test_the_scratch_memory_that_is_told_within_a_bound_is_small_and_enough",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "  return told(and_more(total, times(n->read_empty, (uint64_t)most_empty(bounds) + 1u)));\n",
+   "new": "  (void)bounds;\n  return told(and_more(total, times(n->read_empty, (uint64_t)MAX_EMPTY + 1u)));\n"
+  },
+  {
+   "label": "CX-368 a component that takes no bits counted in a type that PER encodes as one, where the oracle counts none",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (m->pos == f->pos && !f->uncounted && !count_empty(m, 1u, f->op->name)) return;\n",
+   "new": "    if (m->pos == f->pos && !count_empty(m, 1u, f->op->name)) return;\n"
+  },
+  {
+   "label": "CX-369 the components of a structure that PER encodes as one not known as such",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "      if (made != NULL) made->uncounted = p->as_one;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-370 the alternative of a choice that PER encodes as one not known as such",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    made->uncounted = c->parts.as_one;\n",
+   "new": ""
+  },
+  {
+   "label": "CX-371 what a string contains counted where PER encodes the string as one with it",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (made != NULL) made->uncounted = c->as_one;\n",
+   "new": "    if (made != NULL) made->uncounted = 0;\n"
+  },
+  {
+   "label": "CX-372 nor is that said to the element that the contained encoding is",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "runtime/c/bcir_ecn_codec.c",
+   "old": "    if (made != NULL) made->uncounted = f->uncounted;\n",
+   "new": "    if (made != NULL) made->uncounted = 0;\n"
+  },
+  {
+   "label": "CX-373 the tables do not say that PER encodes a structure as one",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            as_one=isinstance(op, PerParts) and op.as_one,\n",
+   "new": "            as_one=False,\n"
+  },
+  {
+   "label": "CX-374 nor that it encodes a choice as one",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            as_one=isinstance(op, PerChoice) and op.as_one,\n",
+   "new": "            as_one=False,\n"
+  },
+  {
+   "label": "CX-375 nor that it encodes a string as one with what the string contains",
+   "expects": "test_what_takes_no_bits_is_counted_as_the_oracle_counts_it",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "        as_one = getattr(op, \"as_one\", False)\n",
+   "new": "        as_one = False\n"
+  },
+  {
+   "label": "CX-376 a structure within itself counted by all the bits that a level always has, not by those before the next level",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            bits = self._least(op)\n            for _, member in op._sequence():\n",
+   "new": "            bits = self._sure(op)\n            for _, member in op._sequence():\n"
+  },
+  {
+   "label": "CX-377 a component that may be absent counted among the bits that stand before the next level",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "                if member.optional is None and not member.mapped:\n                    bits += self._sure(member.op)\n",
+   "new": "                if True:\n                    bits += self._sure(member.op)\n"
+  },
+  {
+   "label": "CX-378 the bits that say an alternative or the number of elements not counted before what they lead to",
+   "expects": "test_the_scratch_memory_that_is_told_is_enough_for_a_message_that_is_cut_within_itself",
+   "path": "bcir/asn1/cgen_ecn_codec.py",
+   "old": "            return dict.fromkeys(map(id, self.parts[id(op)]), self._least(op))\n",
+   "new": "            return {}\n"
   }
  ]
 }
