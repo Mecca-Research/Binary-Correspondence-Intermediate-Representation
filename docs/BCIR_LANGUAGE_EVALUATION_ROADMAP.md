@@ -207,3 +207,15 @@ proofs when comparing the execution plans. Measure full training separately
 on the original L1 shards. Require repeated placements and check serialized
 weight identity before considering any default change. Do not promote
 a quantized shortlist or an approximate activation based on a microbenchmark.
+
+## Intel Phase 2
+
+The [Intel driver profile](../database/tools/intel_driver/phase2/README.md)
+collects the earlier Haswell kernels, HAM measurements, native hybrid
+pilot and size and memory controls. Compare scoped DER execution against
+the same frozen service on every profile. Validate measured projection
+choices on the full trainer. Report the matched 240-step WG11 pair
+separately from the B0 projection and activation trial. Keep the 960
+known temporal repairs separate from transfer to unseen constructions
+and dated public letters. Any production promotion requires repeated
+end-to-end wins on the intended CPU and the original numerical contract.

@@ -91,3 +91,9 @@ Run the focused tests from the repository root with
 `python -m unittest database.tests.test_intel_driver`.
 The training fixtures, driver calibrations and performance records
 belong in Modular AI.
+
+## Phase 2
+
+See the [Intel driver profile](phase2/README.md) for the Haswell and
+HAM research register, optional projection unit, guarded timing choices,
+native StreamPack preparation and scoped evidence engine.
