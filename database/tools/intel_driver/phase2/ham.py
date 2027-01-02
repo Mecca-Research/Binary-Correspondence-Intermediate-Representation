@@ -308,7 +308,7 @@ class Prepared:
         )
 
 
-def prepare(trainer, profile, program_budget):
+def prepare(trainer, profile, program_budget, *, arena=None):
     """Lower the trainer's own placed program once, verifying every output word.
 
     A trainer on ABI 6 explicitly supplies its hybrid description. A dense
@@ -322,7 +322,7 @@ def prepare(trainer, profile, program_budget):
     if getattr(trainer, "hybrid", None) is not None:
         decisions["hybrid"] = trainer.hybrid
     tp = pack.training_pack(trainer.spec, trainer.batch_size, trainer.context_length, **decisions)
-    placed = pack.place_by_lifetime(tp)
+    placed = pack.place_by_lifetime(tp) if arena is None else arena.bind(tp, trainer)
     data, plan, _, pl = pack.pack_artifacts(tp, placements=placed.placements, target=target)
     words = trainer.lower_pack(data, plan)
     expected = pack.placed_words(tp, placed.placements, pack.plan_dispatch(pl))

@@ -103,3 +103,9 @@ native StreamPack preparation and scoped evidence engine.
 See [training and layout calibration](phase3/README.md) for tied-input
 gradient cancellation, blocked backward projection, StreamPack lifetimes,
 per-batch evidence reuse and measured compiler decisions.
+
+## Phase 4
+
+See [compiler calibration and arena reuse](phase4/README.md) for the
+bounded transpose option, full-update comparison, cache-line pricing
+and learned evidence refusal.

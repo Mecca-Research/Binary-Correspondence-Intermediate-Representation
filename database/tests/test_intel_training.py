@@ -79,6 +79,8 @@ class Admission(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("cc"), "optional native unit")
 class Training(unittest.TestCase):
+    options: tuple[str, ...] = ()
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
@@ -93,6 +95,7 @@ class Training(unittest.TestCase):
                 "-std=c11",
                 "-O3",
                 "-ffp-contract=off",
+                *cls.options,
                 root / "bcir_intel_projection.c",
                 root / "bcir_intel_tiles.c",
                 "-lm",
@@ -220,3 +223,9 @@ class Training(unittest.TestCase):
             self.assertEqual(list(out), list(range(34)))
         self.assertEqual(self.tile(*args), 0)
         self.assertEqual(list(out), [0] * 34)
+
+
+class AlignedTranspose(Training):
+    """Apply the identical scalar, tail, alias and bounds checks to the opt-in panel."""
+
+    options = ("-DBCIR_TILE_PANEL=1", "-DBCIR_TILE_UNROLL=2")
