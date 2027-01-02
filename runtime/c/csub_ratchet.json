@@ -110,6 +110,9 @@
     "bcir_hydrate.c": {
       "verdict": "clean"
     },
+    "bcir_intel_projection.c": {
+      "verdict": "clean"
+    },
     "bcir_intel_q15.c": {
       "verdict": "clean"
     },

@@ -166,6 +166,12 @@
       "link": ["m", "pthread"],
       "options": ["-ffp-contract=off", "-fno-math-errno", "-O3"]
     },
+    "bcir_intel_projection": {
+      "class": "hosted_tool",
+      "sources": ["bcir_intel_projection.c"],
+      "link": ["m"],
+      "options": ["-O3", "-ffp-contract=off"]
+    },
     "bcir_intel_q15": {
       "class": "hosted_tool",
       "sources": ["bcir_intel_q15.c"],
